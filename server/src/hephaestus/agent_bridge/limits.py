@@ -25,9 +25,11 @@ from hephaestus.core.limits import limits_path as core_limits_path
 
 __all__ = [
     "LIMITS",
+    "TURN_SECONDS",
     "ImageDims",
     "ImageError",
     "LimitError",
+    "enforce_binary_budget",
     "enforce_max_utf8_bytes",
     "limits_path",
     "parse_image_header",
@@ -82,6 +84,20 @@ MAX_JSON_MEMBERS: Final[int] = int(_JSON["max_members"])
 MAX_JSON_ARRAY_ITEMS: Final[int] = int(_JSON["max_array_items"])
 MAX_STRING_BYTES: Final[int] = int(_JSON["max_string_bytes"])
 MAX_BINARY_BYTES: Final[int] = int(_BINARY["max_binary_bytes"])
+
+#: One model TURN's budget, in seconds — the bound on a ``session.prompt`` call.
+#:
+#: A turn is not a tool. ``timeouts.tool_seconds`` bounds ONE tool call, and a
+#: turn runs a model round trip plus however many tools the model asks for, one
+#: of which may be a build the sidecar itself allows ``cad_build_seconds``
+#: (300 s). Defaulting the turn call to the tool bound therefore placed a
+#: 120 s ceiling around a thing that legitimately takes longer, and the
+#: watchdog's remedy for an overdue call is to kill the whole sidecar — every
+#: session in the process — over latency that was never a fault. Set to the
+#: delegated child's own default (``delegation.deadline_default_seconds``)
+#: because a delegated child turn IS a turn: the two must not disagree about
+#: how long one is allowed to take.
+TURN_SECONDS: Final[float] = float(LIMITS["timeouts"]["turn_seconds"])
 MAX_IMAGE_BYTES: Final[int] = int(_IMAGE["max_image_bytes"])
 MAX_IMAGE_WIDTH: Final[int] = int(_IMAGE["max_width"])
 MAX_IMAGE_HEIGHT: Final[int] = int(_IMAGE["max_height"])
@@ -181,6 +197,30 @@ def _utf8_len_strict(s: str) -> int:
                 f"unpaired UTF-16 surrogate U+{o:04X} is not a valid scalar",
             )
     return len(s.encode("utf-8"))
+
+
+def enforce_binary_budget(total_bytes: int, *, field: str = "result") -> None:
+    """Enforce the AGGREGATE binary budget of one tool result (J-http-limits-9).
+
+    ``binary.max_binary_bytes`` was exported on both sides of the bridge and
+    validated by nothing — a grep over the whole tree returned this export, the
+    TypeScript export, and the test that pinned it as dead. It has exactly one
+    defensible subject here: the only binary payloads that cross this bridge are
+    the base64 image blocks of a tool result, and ``max_image_bytes`` (8 MiB)
+    times ``max_images_per_result`` (4) is precisely this cap, so the intended
+    meaning is the per-result *aggregate*. Nothing summed them, so a result with
+    four maximal images passed four per-image checks and no aggregate one.
+
+    The mirror is ``agent/src/limits.ts``'s ``enforceBinaryBudget``, called from
+    the sidecar's image loop; this side is enforced where a result's image
+    blocks are assembled, because a limit enforced on one side of this bridge is
+    not enforced.
+    """
+    if total_bytes > MAX_BINARY_BYTES:
+        raise LimitError(
+            "binary_too_large",
+            f"{field} carries {total_bytes} binary bytes (max {MAX_BINARY_BYTES})",
+        )
 
 
 def enforce_max_utf8_bytes(value: str, max_bytes: int, *, field: str = "value") -> int:

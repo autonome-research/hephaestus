@@ -77,6 +77,7 @@ from hephaestus.testing.workflow_harness import (
     SHELF_INTERFERING_SRC,
     RunnerHarness,
     Wiring,
+    assert_slots_drain_to,
     completing_prompter,
     request_for,
     scaffold_workflow_project,
@@ -547,6 +548,58 @@ def agent_dist() -> Path:
     return built[1]
 
 
+def test_a_branch_slot_orphaned_by_a_dead_process_is_released_at_the_terminal(
+    tmp_path: Path, agent_dist: Path
+) -> None:
+    """A branch its dispatching process never settled must not hold a slot forever.
+
+    `WorkflowBridge._delegate` settles a branch in a ``finally``, in the process
+    that dispatched it. A process that dies mid-branch never reaches that line
+    and the durable admission row outlives it, so the replaying process used to
+    finish the workflow and release only the workflow's own slot — a store that
+    admits sixteen runs losing one per crashed branch, permanently. Observed as
+    ``'…:bracket:0'`` still occupied after a workflow completed.
+
+    The orphan is simulated rather than produced by a real crash because the
+    crash's timing is exactly what makes the leak rare: what has to be true is
+    that the workflow's TERMINAL releases a branch nothing else will.
+    """
+    root = scaffold_workflow_project(tmp_path / "proj")
+    harness = RunnerHarness(root, agent_dist, completing_prompter())
+    harness.wiring.build("bracket", "shelf")
+    try:
+        run = harness.service.launch(
+            request_for(root, parts=[("bracket", "PART: build", "REPAIR")])
+        )
+        assert run.status == "completed", run.summary
+        # The branch a dead process would have left behind, named the way
+        # `_delegate` names one, admitted after the workflow's own terminal.
+        orphan = f"{run.run_id}:ghost:0"
+        harness.wiring.admission.admit_run(orphan)
+        assert orphan in harness.wiring.admission.occupancy()
+
+        harness.service.launch(
+            request_for(root, parts=[("bracket", "PART: build again", "REPAIR")])
+        )
+        # The orphan belongs to the FIRST run, so a second workflow must not
+        # touch it: the sweep is scoped to the terminal's own run id.
+        assert orphan in harness.wiring.admission.occupancy()
+
+        # Finishing the run the orphan belongs to is what releases it. Called
+        # directly because the public path already ran: what is under test is
+        # the sweep the terminal performs, not how the terminal is reached.
+        harness.service._finish(  # pyright: ignore[reportPrivateUsage]
+            run.run_id, TerminalState.COMPLETED, {"status": "completed"}
+        )
+        assert_slots_drain_to(
+            harness.wiring.admission,
+            0,
+            label="a branch orphaned by a dead process must not outlive its workflow",
+        )
+    finally:
+        harness.close()
+
+
 def test_workflow_runs_to_a_durable_terminal_and_replays_after_both_processes_die(
     tmp_path: Path, agent_dist: Path
 ) -> None:
@@ -565,14 +618,22 @@ def test_workflow_runs_to_a_durable_terminal_and_replays_after_both_processes_di
         # Delegation went out over py.delegate — never the model-visible tool.
         assert harness.bridge.methods.count("py.delegate") == 2
         assert "py.tool_dispatch" in harness.bridge.methods
-        assert harness.bridge.branch_runs == [
-            f"{run.run_id}:bracket:0",
-            f"{run.run_id}:shelf:0",
-        ]
+        # Sorted: the two round-0 branches fan out CONCURRENTLY (and, since
+        # `py.*` dispatch moved onto a bounded worker pool, genuinely reach the
+        # bridge in either order), so an ordered comparison asserts a
+        # serialization the runner does not promise. What is being pinned is
+        # "one branch run per part, both in round 0" (J-mirrors-and-dx-24).
+        assert sorted(harness.bridge.branch_runs) == sorted(
+            [f"{run.run_id}:bracket:0", f"{run.run_id}:shelf:0"]
+        )
         # One durable, acknowledged bridge terminal; every slot released.
         terminal = harness.wiring.admission.get_terminal(run.run_id)
         assert terminal is not None and terminal.state is TerminalState.COMPLETED
-        assert harness.wiring.admission.active_count() == 0
+        assert_slots_drain_to(
+            harness.wiring.admission,
+            0,
+            label="the workflow's own terminal must release every branch slot",
+        )
         # Every phase checkpointed with the workflow version + input/output hashes.
         checkpoints = harness.service.checkpoints(run.job_id)
         assert {record.checkpoint_key for record in checkpoints} == {
@@ -976,11 +1037,14 @@ def test_g2_capped_two_part_cross_check_repair_workflow(g2: G2Harness) -> None:
 
     # -- delegation went through Python, never the model-visible tool --------
     assert g2.bridge.methods.count("py.delegate") == 3  # bracket, shelf, shelf-repair
-    assert g2.bridge.branch_runs == [
-        f"{run.run_id}:bracket:0",
-        f"{run.run_id}:shelf:0",
-        f"{run.run_id}:shelf:1",
-    ]
+    # The ROUND ORDER is a real sequencing clause (round 1 cannot start before
+    # round 0 finishes) and stays ordered; the two round-0 branches fan out
+    # concurrently and their relative order is not promised, so they are
+    # compared as a set (J-mirrors-and-dx-24).
+    assert sorted(g2.bridge.branch_runs[:2]) == sorted(
+        [f"{run.run_id}:bracket:0", f"{run.run_id}:shelf:0"]
+    )
+    assert g2.bridge.branch_runs[2:] == [f"{run.run_id}:shelf:1"]
     assert not any("delegate_part_agent" in text for _part, text in g2.agents.prompted)
 
     # -- fan-out never exceeded the live admission capacity ------------------
@@ -995,7 +1059,11 @@ def test_g2_capped_two_part_cross_check_repair_workflow(g2: G2Harness) -> None:
     # -- one durable acknowledged terminal; every slot released --------------
     terminal = g2.wiring.admission.get_terminal(run.run_id)
     assert terminal is not None and terminal.state is TerminalState.COMPLETED
-    assert g2.wiring.admission.active_count() == 0
+    assert_slots_drain_to(
+        g2.wiring.admission,
+        0,
+        label="the two-part cross-check run must release every branch slot",
+    )
 
     # -- the orchestration history is durable and ordered --------------------
     replay = g2.service.replay(run.job_id)

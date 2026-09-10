@@ -55,7 +55,7 @@ from hephaestus.core.errors import (
     InvalidCheckGenerationError,
     ValidationError,
 )
-from hephaestus.core.types import CheckReport, CheckResult
+from hephaestus.core.types import CheckReport, CheckResult, CheckScope
 from opstore.types import JSONValue, OwnerId
 from opstore.wal import POINTER_TARGET_PREFIX
 
@@ -243,25 +243,37 @@ def run_checks(
     """Evaluate every check against a fresh facade; never raises (§6).
 
     A predicate exception (including addressing errors) fails that check's
-    report entry with the error recorded as its measured value. Two exceptions
-    are discriminated further, the same rule twice: a measurement whose
-    bounded subprocess hit the wall-clock ceiling makes the check
-    **unverifiable** — the predicate was never answered, so the entry records
-    the named refusal (with whatever partial facts arrived) under
-    ``measured.unverifiable`` instead of an ``error``. Not a pass, and not a
-    crash: the report says the measurement was cut short, not that it failed.
-    The four classes are ``compare_timeout`` (``COMPARE.md`` §5, an
-    ``m.diff``), ``motion_timeout`` (``KINEMATICS.md`` §4, an ``m.sweep`` whose
-    grid was ceiling-killed — the partial per-sample facts ride the refusal),
-    ``scan_timeout`` (``MESH_INGEST.md`` §7.3, an ``m.scan_diff`` whose distance
-    computation was ceiling-killed — the §3 quality record, both bboxes and
-    whichever direction completed ride the refusal) and ``cam_sim_timeout``
-    (``CAM.md`` §5.8, an ``m.program`` whose removal simulation was
-    ceiling-killed — the per-op progress and the cheap facts ride the refusal).
+    report entry with the error recorded as its measured value. One family is
+    discriminated further: a measurement whose bounded subprocess produced no
+    answer makes the check **unverifiable** — the predicate was never answered,
+    so the entry records the named refusal (with whatever partial facts
+    arrived) under ``measured.unverifiable`` instead of an ``error``. Never a
+    pass: the report says the measurement was cut short, not that it failed.
+
+    Cut short has **two** reasons and the entry keeps them apart, which is the
+    whole point of catching the carriage rather than one of its spellings. A
+    ceiling (``compare_timeout``, ``motion_timeout``) says the measurement was
+    slow; a dead child (``compare_child_died``, ``motion_child_died``) says it
+    crashed. Both reasons stay unverifiable — a crash decides nothing either —
+    but a predicate whose compare or motion child keeps crashing is now
+    diagnosable instead of looking merely slow, which it was not while both
+    lived under one reason.
+
+    ``scan_timeout`` still covers both facts: ``scan_compare`` was kept as
+    the behaviour-preserving control in the upstream change and its split is
+    recorded as open in the janky ledger. ``cam_sim_timeout`` also retains
+    its existing ceiling-or-child-death spelling.
+
+    The measurements this covers are ``m.diff`` (``COMPARE.md`` §5),
+    ``m.sweep`` (``KINEMATICS.md`` §4 — the partial per-sample facts ride the
+    refusal), ``m.scan_diff`` (``MESH_INGEST.md`` §7.3 — the §3 quality
+    record, both bboxes and whichever direction completed ride it) and
+    ``m.program`` (``CAM.md`` §5.8 — the removal simulation's per-op progress
+    and the cheap facts ride the refusal).
     """
     from hephaestus.core.cam_check import CamSimTimeout
-    from hephaestus.core.motion import MotionTimeout
-    from hephaestus.core.project_compare import CompareTimeout
+    from hephaestus.core.motion import MotionCutShort
+    from hephaestus.core.project_compare import CompareCutShort
     from hephaestus.core.scan_compare import ScanTimeout
 
     results: dict[str, CheckResult] = {}
@@ -271,7 +283,7 @@ def run_checks(
         try:
             passed = bool(predicate(measurement))
             measured = measurement.measured_json()
-        except (CamSimTimeout, CompareTimeout, MotionTimeout, ScanTimeout) as exc:
+        except (CamSimTimeout, CompareCutShort, MotionCutShort, ScanTimeout) as exc:
             passed = False
             measured = {"unverifiable": cast("JSONValue", exc.to_json())}
         except HephaestusError as exc:
@@ -390,7 +402,9 @@ def run_bundle(
     bundle: CheckBundle,
     sources: Mapping[str, GeometrySource],
     *,
-    part: str,
+    part: str | None,
+    scope: CheckScope = "part",
+    project: str | None = None,
     ops: KernelOps | None = None,
     densities: Mapping[str, float] | None = None,
     project_snapshot_ref: str | None = None,
@@ -412,6 +426,14 @@ def run_bundle(
     ``m.diff`` could outlive the session. (Part-scope ``CHECKS`` inside the
     sandboxed build worker call :func:`run_checks` directly and keep the
     unbounded in-process diff: the worker itself is the killable subprocess.)
+
+    The report's SUBJECT is declared, not inferred (J-agent-results-9).
+    ``scope`` says which kind of run this was and ``part`` is the part a
+    part-scope run measured — ``None`` in project scope, because a project is
+    not a part and writing the project's name into the part field made every
+    project-scope report claim a part that does not exist. ``project`` carries
+    the project either scope belongs to, in its own field. The defaults are the
+    part-scope run, so an existing call site keeps its meaning.
 
     ``imports`` resolves an ``m.diff(..., "import:<path>")`` target to a shape
     (``COMPARE.md`` §2: acceptance checks may assert against a seeded import).
@@ -485,6 +507,8 @@ def run_bundle(
     results = run_checks(checks, _factory)
     return CheckReport(
         part=part,
+        scope=scope,
+        project=project,
         check_set_generation=bundle.state.generation,
         check_bundle_ref=bundle.state.bundle_ref,
         file_hashes=dict(bundle.state.files),
@@ -622,10 +646,11 @@ class CheckSet:
 
     def _recover_check_ops(self) -> None:
         """Resolve every PREPARED check WAL row before exposing generation/files."""
-        rows = self._store.db.conn.execute(
-            "SELECT op_key, target_path FROM operations WHERE state = 'PREPARED' "
-            "ORDER BY created_at, op_key"
-        ).fetchall()
+        with self._store.db.reading() as conn:
+            rows = conn.execute(
+                "SELECT op_key, target_path FROM operations WHERE state = 'PREPARED' "
+                "ORDER BY created_at, op_key"
+            ).fetchall()
         checks_root = str(self.checks_dir.resolve())
         for row in rows:
             target = row["target_path"]
@@ -846,7 +871,9 @@ class CheckSet:
         self,
         sources: Mapping[str, GeometrySource],
         *,
-        part: str,
+        part: str | None,
+        scope: CheckScope = "part",
+        project: str | None = None,
         ops: KernelOps | None = None,
         densities: Mapping[str, float] | None = None,
         project_snapshot_ref: str | None = None,
@@ -862,6 +889,8 @@ class CheckSet:
             bundle,
             sources,
             part=part,
+            scope=scope,
+            project=project,
             ops=ops,
             densities=densities,
             project_snapshot_ref=project_snapshot_ref,
