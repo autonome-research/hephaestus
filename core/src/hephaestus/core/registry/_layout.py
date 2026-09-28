@@ -10,14 +10,15 @@ from __future__ import annotations
 
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass
-from pathlib import Path
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 from typing import Any, Final, Literal, cast
 
 from hephaestus.core.errors import ValidationError
 from opstore.types import JSONValue
 
-from ._digest import merkle_digest
+from ._digest import snapshot_digest, snapshot_tree
 from ._errors import RegistryIntegrityError, RegistryRefusal
 from ._fields import entries, opt_str, req_str, table
 
@@ -75,6 +76,15 @@ def parse_manifest(text: str, *, source: str = MANIFEST_FILENAME) -> RegistryMan
             f"{source}: registry kind {kind!r} is not one of {', '.join(sorted(_KINDS))}",
             kind="contract",
         )
+
+    def frozen_entries(key: str) -> tuple[Mapping[str, JSONValue], ...]:
+        return tuple(
+            MappingProxyType(dict(item))
+            for item in cast(
+                "tuple[Mapping[str, JSONValue], ...]", entries(data, key, source=source)
+            )
+        )
+
     license_text = opt_str(header, "license")
     if not license_text:
         # PARTS_STORE.md §1, tightening 2 (mission rule 1): `PUBLISHING.md:28`
@@ -97,11 +107,9 @@ def parse_manifest(text: str, *, source: str = MANIFEST_FILENAME) -> RegistryMan
         description=opt_str(header, "description"),
         skills=cast("tuple[Mapping[str, JSONValue], ...]", entries(data, "skills", source=source)),
         parts=cast("tuple[Mapping[str, JSONValue], ...]", entries(data, "parts", source=source)),
-        materials=cast(
-            "tuple[Mapping[str, JSONValue], ...]", entries(data, "materials", source=source)
-        ),
-        packs=cast("tuple[Mapping[str, JSONValue], ...]", entries(data, "packs", source=source)),
-        tools=cast("tuple[Mapping[str, JSONValue], ...]", entries(data, "tools", source=source)),
+        materials=frozen_entries("materials"),
+        packs=frozen_entries("packs"),
+        tools=frozen_entries("tools"),
     )
 
 
@@ -113,6 +121,25 @@ class Registry:
     manifest: RegistryManifest
     digest: str
     pinned: bool
+    content: Mapping[str, bytes] = field(default_factory=dict[str, bytes])
+
+    def read_text(self, relative: str) -> str:
+        """Read exclusively from captured, digest-covered bytes; never the live tree."""
+        path = PurePosixPath(relative)
+        if (
+            path.is_absolute()
+            or relative != path.as_posix()
+            or any(p in ("..", "__pycache__") or p.startswith(".") for p in path.parts)
+        ):
+            raise ValidationError(
+                f"registry path {relative!r} is not confined content", kind="contract"
+            )
+        try:
+            return self.content[relative].decode("utf-8")
+        except (KeyError, UnicodeDecodeError) as exc:
+            raise ValidationError(
+                f"{self.root / relative}: missing digest-covered UTF-8 content", kind="contract"
+            ) from exc
 
     @property
     def name(self) -> str:
@@ -135,7 +162,8 @@ def load_registry(root: Path, *, expected_digest: str | None = None) -> Registry
     manifest_path = root / MANIFEST_FILENAME
     if not manifest_path.is_file():
         raise ValidationError(f"{root} has no {MANIFEST_FILENAME}", kind="contract")
-    digest = merkle_digest(root)
+    content = MappingProxyType(snapshot_tree(root))
+    digest = snapshot_digest(content)
     if expected_digest is not None and digest != expected_digest:
         raise RegistryIntegrityError(
             f"registry at {root} hashes to {digest} but is pinned at {expected_digest}; "
@@ -144,5 +172,17 @@ def load_registry(root: Path, *, expected_digest: str | None = None) -> Registry
             actual=digest,
             root=root,
         )
-    manifest = parse_manifest(manifest_path.read_text(encoding="utf-8"), source=str(manifest_path))
-    return Registry(root=root, manifest=manifest, digest=digest, pinned=expected_digest is not None)
+    try:
+        text = content[MANIFEST_FILENAME].decode("utf-8")
+    except (KeyError, UnicodeDecodeError) as exc:
+        raise ValidationError(
+            f"{root}: missing digest-covered UTF-8 manifest", kind="contract"
+        ) from exc
+    manifest = parse_manifest(text, source=str(manifest_path))
+    return Registry(
+        root=root,
+        manifest=manifest,
+        digest=digest,
+        pinned=expected_digest is not None,
+        content=content,
+    )

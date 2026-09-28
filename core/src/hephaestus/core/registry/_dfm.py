@@ -21,16 +21,19 @@ error at index time rather than a surprise inside the sandbox:
 
 from __future__ import annotations
 
+import math
 import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Final, Literal, cast, get_args
 
 from hephaestus.core.errors import ValidationError
 from opstore.types import JSONValue
 
+from ._digest import snapshot_tree
 from ._errors import RegistryError
 from ._fields import entries, opt_str, req_str, table
 from ._layout import MANIFEST_FILENAME, Registry
@@ -94,6 +97,7 @@ class DfmRule:
     predicate_path: Path
     registry: str = ""
     digest: str = ""
+    predicate_source: str | None = None
 
     @property
     def values(self) -> dict[str, float]:
@@ -102,7 +106,11 @@ class DfmRule:
 
     def read_predicate(self) -> str:
         """The predicate source (untrusted registry content; sandbox it)."""
-        return self.predicate_path.read_text(encoding="utf-8")
+        if self.predicate_source is None:
+            raise ValidationError(
+                f"{self.predicate_path}: no captured predicate source", kind="contract"
+            )
+        return self.predicate_source
 
     def to_json(self) -> dict[str, JSONValue]:
         return {
@@ -158,11 +166,21 @@ class DfmPack:
         }
 
 
+def _finite(value: int | float, *, source: str) -> float:
+    try:
+        number = float(value)
+    except OverflowError:
+        number = math.inf
+    if not math.isfinite(number):
+        raise ValidationError(f"{source}: parameter must be finite", kind="contract")
+    return number
+
+
 def _param(name: str, raw: object, *, source: str) -> DfmParam:
     if isinstance(raw, bool):
         raise ValidationError(f"{source}: parameter {name!r} must be a number", kind="contract")
     if isinstance(raw, int | float):
-        return DfmParam(name=name, value=float(raw))
+        return DfmParam(name=name, value=_finite(raw, source=f"{source} {name}"))
     if isinstance(raw, dict):
         record = cast("Mapping[str, Any]", raw)
         value = record.get("value")
@@ -172,7 +190,7 @@ def _param(name: str, raw: object, *, source: str) -> DfmParam:
             )
         return DfmParam(
             name=name,
-            value=float(value),
+            value=_finite(value, source=f"{source} {name}"),
             unit=opt_str(record, "unit"),
             description=opt_str(record, "description"),
         )
@@ -215,18 +233,34 @@ def _parse_pack(text: str, *, source: str) -> _PackHeader:
         name=opt_str(header, "name", process),
         version=req_str(header, "version", source=source),
         description=opt_str(header, "description"),
-        params=params,
+        params=MappingProxyType(params),
         rules=entries(data, "rules", source=source),
     )
 
 
-def load_pack(directory: Path, *, registry: str = "", digest: str = "") -> DfmPack:
-    """Load and validate one pack directory (``pack.toml`` plus its predicates)."""
+def load_pack(
+    directory: Path,
+    *,
+    registry: str = "",
+    digest: str = "",
+    read_text: Callable[[str], str] | None = None,
+) -> DfmPack:
+    """Load a pack and freeze its predicates from the same captured bytes."""
+    if read_text is None:
+        captured = snapshot_tree(directory)
+
+        def read_local(relative: str) -> str:
+            try:
+                return captured[relative].decode("utf-8")
+            except (KeyError, UnicodeDecodeError) as exc:
+                raise ValidationError(
+                    f"{directory / relative}: captured content is missing", kind="contract"
+                ) from exc
+
+        read_text = read_local
     manifest_path = directory / PACK_FILENAME
-    if not manifest_path.is_file():
-        raise ValidationError(f"{directory} has no {PACK_FILENAME}", kind="contract")
     source = str(manifest_path)
-    header = _parse_pack(manifest_path.read_text(encoding="utf-8"), source=source)
+    header = _parse_pack(read_text(PACK_FILENAME), source=source)
     process = header.process
     params = header.params
     rules: list[DfmRule] = []
@@ -252,12 +286,9 @@ def load_pack(directory: Path, *, registry: str = "", digest: str = "") -> DfmPa
                 + ", ".join(SEVERITIES),
                 kind="contract",
             )
-        predicate_path = directory / opt_str(record, "predicate", f"{rule_id.split('.', 1)[1]}.py")
-        if not predicate_path.is_file():
-            raise ValidationError(
-                f"{source}: rule {rule_id!r} predicate {predicate_path} is missing",
-                kind="contract",
-            )
+        relative = opt_str(record, "predicate", f"{rule_id.split('.', 1)[1]}.py")
+        predicate_path = directory / relative
+        predicate_source = read_text(relative)
         reads: dict[str, DfmParam] = {}
         for read in _reads(record, source=f"{source} [[rules]] {rule_id}"):
             param = params.get(read)
@@ -276,8 +307,9 @@ def load_pack(directory: Path, *, registry: str = "", digest: str = "") -> DfmPa
                 severity=severity,
                 process=process,
                 description=opt_str(record, "description"),
-                params=reads,
+                params=MappingProxyType(reads),
                 predicate_path=predicate_path,
+                predicate_source=predicate_source,
                 registry=registry,
                 digest=digest,
             )
@@ -324,8 +356,14 @@ class DfmIndex:
         for item in registry.manifest.packs:
             record = cast("Mapping[str, Any]", item)
             process = req_str(record, "process", source=source)
-            directory = registry.root / opt_str(record, "dir", process)
-            pack = load_pack(directory, registry=registry.name, digest=registry.digest)
+            relative = opt_str(record, "dir", process)
+            directory = registry.root / relative
+            pack = load_pack(
+                directory,
+                registry=registry.name,
+                digest=registry.digest,
+                read_text=lambda path, prefix=relative: registry.read_text(f"{prefix}/{path}"),
+            )
             if pack.process != process:
                 raise ValidationError(
                     f"{source}: {directory / PACK_FILENAME} declares process "

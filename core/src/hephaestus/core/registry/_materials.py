@@ -12,12 +12,13 @@ import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Final, cast
 
 from hephaestus.core.errors import ValidationError
 from opstore.types import JSONValue
 
-from ._fields import num_tuple, opt_str, req_str, str_tuple
+from ._fields import opt_str, req_str, str_tuple
 from ._layout import MANIFEST_FILENAME, Registry
 from ._search import score
 
@@ -65,6 +66,16 @@ class Material:
         }
 
 
+def _positive(value: int | float, *, source: str) -> float:
+    try:
+        number = float(value)
+    except OverflowError:
+        number = math.inf
+    if not math.isfinite(number) or number <= 0:
+        raise ValidationError(f"{source} must be finite and positive", kind="contract")
+    return number
+
+
 class MaterialsIndex:
     """The ``materials`` registry's record index (``search_materials``)."""
 
@@ -77,10 +88,12 @@ class MaterialsIndex:
             record = cast("Mapping[str, Any]", item)
             source = f"{registry.root / MANIFEST_FILENAME} [[materials]]"
             material_id = req_str(record, "id", source=source)
-            path = registry.root / opt_str(record, "file", f"{material_id}.json")
-            if not path.is_file():
-                raise ValidationError(f"{source}: {path} is missing", kind="contract")
-            raw: object = json.loads(path.read_text(encoding="utf-8"))
+            relative = opt_str(record, "file", f"{material_id}.json")
+            path = registry.root / relative
+            try:
+                raw: object = json.loads(registry.read_text(relative))
+            except json.JSONDecodeError as exc:
+                raise ValidationError(f"{path}: invalid JSON: {exc}", kind="contract") from exc
             if not isinstance(raw, dict):
                 raise ValidationError(f"{path}: must be a JSON object", kind="contract")
             meta = cast("Mapping[str, Any]", raw)
@@ -89,6 +102,23 @@ class MaterialsIndex:
                 raise ValidationError(
                     f"{path}: 'density' must be a number (kg/m^3)", kind="contract"
                 )
+            if meta.get("id", material_id) != material_id or material_id in self._materials:
+                raise ValidationError(
+                    f"{path}: mismatched or duplicate material id {material_id!r}", kind="contract"
+                )
+            density_number = _positive(density, source=f"{path}: density")
+            raw_thicknesses = meta.get("thicknesses", [])
+            if not isinstance(raw_thicknesses, list) or any(
+                isinstance(t, bool) or not isinstance(t, int | float)
+                for t in cast("list[Any]", raw_thicknesses)
+            ):
+                raise ValidationError(
+                    f"{path}: thicknesses must be numeric lengths", kind="contract"
+                )
+            thicknesses = tuple(
+                _positive(t, source=f"{path}: thicknesses")
+                for t in cast("list[int | float]", raw_thicknesses)
+            )
             machining_raw = meta.get("machining")
             machining: dict[str, float] = {}
             if machining_raw is not None:
@@ -122,12 +152,12 @@ class MaterialsIndex:
             self._materials[material_id] = Material(
                 id=material_id,
                 name=opt_str(meta, "name", material_id),
-                density=float(density),
+                density=density_number,
                 forms=str_tuple(meta, "forms"),
-                thicknesses=num_tuple(meta, "thicknesses"),
+                thicknesses=thicknesses,
                 notes=opt_str(meta, "notes"),
                 keywords=str_tuple(meta, "keywords"),
-                machining=machining,
+                machining=MappingProxyType(machining),
                 registry=registry.name,
                 digest=registry.digest,
             )

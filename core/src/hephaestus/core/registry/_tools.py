@@ -185,6 +185,10 @@ def _parse_holder(record: Mapping[str, Any], *, tool_id: str, source: str) -> To
     if not isinstance(raw, dict):
         raise ValidationError(f"{source}: 'holder' must be an object", kind="contract")
     holder = cast("Mapping[str, Any]", raw)
+    if holder.get("envelope") != "cylinder" or holder.get("taper_deg", 0.0) != 0.0:
+        raise ValidationError(
+            f"{source}: holder envelope must be cylinder with taper_deg=0", kind="contract"
+        )
     return ToolHolder(
         kind=req_str(holder, "kind", source=f"{source} holder"),
         envelope=req_str(holder, "envelope", source=f"{source} holder"),
@@ -209,7 +213,7 @@ def _parse_feeds(
         entry = cast("Mapping[str, Any]", item)
         entry_source = f"{source} feeds[{index}]"
         source_text = entry.get("source")
-        if not isinstance(source_text, str) or not source_text:
+        if not isinstance(source_text, str) or not source_text.strip():
             raise RegistryRefusal(
                 "tool_feed_missing_source",
                 f"{entry_source}: tool {tool_id!r} carries a feeds entry with no 'source'; "
@@ -229,6 +233,12 @@ def _parse_feeds(
                 source=source_text,
             )
         )
+    keys = [(entry.material, entry.op) for entry in entries]
+    if len(set(keys)) != len(keys):
+        raise ValidationError(f"{source}: duplicate (material, op) feeds entry", kind="contract")
+    for entry in entries:
+        if entry.op not in ("drill", "pocket", "profile", "face"):
+            raise ValidationError(f"{source}: unsupported feed op {entry.op!r}", kind="contract")
     return tuple(entries)
 
 
@@ -240,7 +250,9 @@ def parse_tool_record(
     flutes_raw = record.get("flutes", 0)
     if isinstance(flutes_raw, bool) or not isinstance(flutes_raw, int):
         raise ValidationError(f"{source}: 'flutes' must be an integer", kind="contract")
-    return ToolRecord(
+    if flutes_raw < 1:
+        raise ValidationError(f"{source}: flutes must be positive", kind="contract")
+    tool = ToolRecord(
         id=tool_id,
         kind=req_str(record, "kind", source=source),
         diameter_mm=_req_num(record, "diameter_mm", source=source),
@@ -259,6 +271,20 @@ def parse_tool_record(
         registry=registry,
         digest=digest,
     )
+    if tool.kind not in ("end_mill", "drill", "face_mill"):
+        raise ValidationError(f"{source}: unsupported tool kind {tool.kind!r}", kind="contract")
+    if not tool.flute_length_mm <= tool.stickout_mm <= tool.overall_length_mm:
+        raise ValidationError(
+            f"{source}: require flute_length_mm <= stickout_mm <= overall_length_mm",
+            kind="contract",
+        )
+    if tool.corner_radius_mm > tool.diameter_mm / 2:
+        raise ValidationError(f"{source}: corner_radius_mm exceeds cutter radius", kind="contract")
+    if tool.max_doc_mm > tool.flute_length_mm or tool.max_woc_mm > tool.diameter_mm:
+        raise ValidationError(
+            f"{source}: max_doc_mm/max_woc_mm exceed cutter dimensions", kind="contract"
+        )
+    return tool
 
 
 class ToolsIndex:
@@ -273,11 +299,10 @@ class ToolsIndex:
         for item in registry.manifest.tools:
             listed = cast("Mapping[str, Any]", item)
             tool_id = req_str(listed, "id", source=source)
-            path = registry.root / opt_str(listed, "file", f"{tool_id}.json")
-            if not path.is_file():
-                raise ValidationError(f"{source}: {path} is missing", kind="contract")
+            relative = opt_str(listed, "file", f"{tool_id}.json")
+            path = registry.root / relative
             try:
-                raw: object = json.loads(path.read_text(encoding="utf-8"))
+                raw: object = json.loads(registry.read_text(relative))
             except json.JSONDecodeError as exc:
                 raise ValidationError(f"{path}: invalid JSON: {exc}", kind="contract") from exc
             if not isinstance(raw, dict):

@@ -9,6 +9,9 @@ everything ``heph registry update`` re-pins is a value produced here.
 from __future__ import annotations
 
 import hashlib
+import os
+import stat
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Final
 
@@ -32,33 +35,56 @@ def tree_leaves(root: Path) -> tuple[tuple[str, str], ...]:
     manifest itself is hashed like any other file, so tampering with
     ``registry.toml`` changes the digest too.
     """
-    if not root.is_dir():
-        raise ValidationError(f"registry root {root} is not a directory", kind="contract")
-    leaves: list[tuple[str, str]] = []
-    for path in sorted(root.rglob("*")):
-        rel = path.relative_to(root)
-        parts = rel.parts
-        if any(part.startswith(".") or part in _IGNORED_COMPONENTS for part in parts):
-            continue
-        if path.is_symlink() or not path.is_file():
-            continue
-        rel_posix = PurePosixPath(*parts).as_posix()
-        digest = hashlib.sha256(
-            _LEAF_TAG + rel_posix.encode("utf-8") + b"\x00" + path.read_bytes()
-        ).hexdigest()
-        leaves.append((rel_posix, digest))
-    return tuple(leaves)
+    return _leaves(snapshot_tree(root))
 
 
-def merkle_digest(root: Path) -> str:
-    """``sha256:<hex>`` Merkle root over the registry tree.
+def snapshot_tree(root: Path) -> dict[str, bytes]:
+    """Capture only digest-eligible regular files, without following symlinks.
 
-    Leaves are ``sha256(tag || relative-path || NUL || content)`` sorted by
-    relative path; interior nodes are ``sha256(tag || left || right)`` with an
-    odd trailing node promoted unchanged. Path *and* content are bound into each
-    leaf, so a rename is as detectable as an edit.
+    Directory descriptors bind traversal even if a component is concurrently
+    replaced. Consumers parse these bytes, never re-open their source paths.
+    The Merkle format and exclusion policy are unchanged.
     """
-    level: list[bytes] = [bytes.fromhex(digest) for _rel, digest in tree_leaves(root)]
+    content: dict[str, bytes] = {}
+    try:
+        root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            for directory, dirs, files, dir_fd in os.fwalk(".", dir_fd=root_fd):
+                dirs[:] = [
+                    d for d in dirs if not d.startswith(".") and d not in _IGNORED_COMPONENTS
+                ]
+                for name in sorted(files):
+                    if name.startswith(".") or name in _IGNORED_COMPONENTS:
+                        continue
+                    info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                    if not stat.S_ISREG(info.st_mode):
+                        continue
+                    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+                    with os.fdopen(fd, "rb") as stream:
+                        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                            raise OSError("registry content is not a regular file")
+                        content[PurePosixPath(directory, name).as_posix()] = stream.read()
+        finally:
+            os.close(root_fd)
+    except OSError as exc:
+        raise ValidationError(f"cannot capture registry {root}: {exc}", kind="contract") from exc
+    return content
+
+
+def _leaves(content: Mapping[str, bytes]) -> tuple[tuple[str, str], ...]:
+    return tuple(
+        (path, hashlib.sha256(_LEAF_TAG + path.encode("utf-8") + b"\x00" + data).hexdigest())
+        for path, data in sorted(content.items())
+    )
+
+
+def snapshot_digest(content: Mapping[str, bytes]) -> str:
+    """The existing Merkle algorithm, over the exact captured consumer bytes."""
+    return _root_digest(_leaves(content))
+
+
+def _root_digest(leaves: tuple[tuple[str, str], ...]) -> str:
+    level: list[bytes] = [bytes.fromhex(digest) for _rel, digest in leaves]
     if not level:
         return "sha256:" + hashlib.sha256(_EMPTY_TREE).hexdigest()
     while len(level) > 1:
@@ -69,3 +95,14 @@ def merkle_digest(root: Path) -> str:
             nxt.append(level[-1])
         level = nxt
     return "sha256:" + level[0].hex()
+
+
+def merkle_digest(root: Path) -> str:
+    """``sha256:<hex>`` Merkle root over the registry tree.
+
+    Leaves are ``sha256(tag || relative-path || NUL || content)`` sorted by
+    relative path; interior nodes are ``sha256(tag || left || right)`` with an
+    odd trailing node promoted unchanged. Path *and* content are bound into each
+    leaf, so a rename is as detectable as an edit.
+    """
+    return snapshot_digest(snapshot_tree(root))
