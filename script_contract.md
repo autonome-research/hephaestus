@@ -427,7 +427,9 @@ part-scope predicate calling it raises the same named refusal
 (`kind="contract"`) at evaluation, recorded as that check's failure; and an
 in-predicate CAM simulation timeout (`cam_sim_timeout`) makes that check
 **unverifiable**, the cheap facts and per-op progress attached. Nothing on
-this surface carries program text.
+this surface carries program text. The operator's `heph check --project` and
+the bridge both supply this frozen context; geometry sources and `m.program`
+use the same manifest's artifact and bundle identities.
 
 This is the load-bearing difference from the reference product: Smith's
 `Measure Overlap` verifies once, in-loop, and the evidence evaporates;

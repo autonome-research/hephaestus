@@ -23,9 +23,10 @@ Badge vocabulary (``INTERFACE.md`` §6.3, closed): ``pass``, ``fail``, ``error``
 
 from __future__ import annotations
 
+import json
 import tempfile
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 from hephaestus.core.checks.engine import CheckSet
 from hephaestus.core.checks.facade import GeometrySource
@@ -61,27 +62,54 @@ def project_check_report(
     a correct design, which is a worse failure than a refusal.
     """
     from hephaestus.core.executor.artifact_geometry import published_source_for
+    from hephaestus.core.project_store.store import blob_hash_of_ref
 
     publisher = Publisher(layout, store)
     layout.store_root.mkdir(parents=True, exist_ok=True)
     sources: dict[str, GeometrySource] = {}
     with tempfile.TemporaryDirectory(prefix="heph-check-", dir=layout.store_root) as scratch:
-        for part in layout.part_names():
-            current = publisher.current_result(part)
-            if current is None or current.artifact_ref is None:
-                continue
-            sources[part] = published_source_for(
-                store,
-                artifact_ref=current.artifact_ref,
-                part=part,
-                bundle=publisher.bundle_for_artifact(part, current.artifact_ref),
-                scratch_dir=Path(scratch),
-            )
-
         snapshot_ref: str | None = None
+        program = None
         if project:
+            from hephaestus.core.cam_check import SnapshotProgramContext
+            from hephaestus.core.registry import RegistrySet
+
             snapshot = publisher.projections.assemble_snapshot(layout.part_names())
             snapshot_ref = snapshot.ref
+            registries = RegistrySet.open(layout.root)
+            context = SnapshotProgramContext(
+                layout,
+                store,
+                snapshot_ref=snapshot_ref,
+                scratch=Path(scratch),
+                tools=registries.tools,
+                materials=registries.materials,
+            )
+            program = context.program
+            parts = cast("dict[str, dict[str, JSONValue]]", snapshot.manifest["parts"])
+            for part, entry in parts.items():
+                ref = str(entry["artifact_ref"])
+                bundle_ref = entry.get("bundle_ref")
+                bundle = (
+                    json.loads(store.blobs.get(blob_hash_of_ref(bundle_ref)))
+                    if isinstance(bundle_ref, str)
+                    else None
+                )
+                sources[part] = published_source_for(
+                    store, artifact_ref=ref, part=part, bundle=bundle, scratch_dir=Path(scratch)
+                )
+        else:
+            for part in layout.part_names():
+                current = publisher.current_result(part)
+                if current is None or current.artifact_ref is None:
+                    continue
+                sources[part] = published_source_for(
+                    store,
+                    artifact_ref=current.artifact_ref,
+                    part=part,
+                    bundle=publisher.bundle_for_artifact(part, current.artifact_ref),
+                    scratch_dir=Path(scratch),
+                )
 
         check_set = CheckSet(layout.checks_dir, store)
         # Both branches of this function are project-scope in the subject
@@ -97,6 +125,7 @@ def project_check_report(
             scope="project",
             project=layout.manifest.name,
             project_snapshot_ref=snapshot_ref,
+            program=program,
         )
 
 
