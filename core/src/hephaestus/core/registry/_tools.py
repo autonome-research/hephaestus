@@ -22,6 +22,7 @@ machinery is the existing one, unchanged.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, cast
@@ -42,7 +43,18 @@ def _req_num(record: Mapping[str, Any], key: str, *, source: str) -> float:
         raise ValidationError(
             f"{source}: {key!r} is required and must be a number", kind="contract"
         )
-    return float(value)
+    return _finite_num(value, key, source=source, positive=True)
+
+
+def _finite_num(value: int | float, key: str, *, source: str, positive: bool) -> float:
+    try:
+        number = float(value)
+    except OverflowError:
+        number = math.inf
+    if not math.isfinite(number) or number < 0 or (positive and number == 0):
+        domain = "positive" if positive else "nonnegative"
+        raise ValidationError(f"{source}: {key!r} must be finite and {domain}", kind="contract")
+    return number
 
 
 def _opt_num(record: Mapping[str, Any], key: str, default: float = 0.0, *, source: str) -> float:
@@ -51,7 +63,7 @@ def _opt_num(record: Mapping[str, Any], key: str, default: float = 0.0, *, sourc
         return default
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise ValidationError(f"{source}: {key!r} must be a number", kind="contract")
-    return float(value)
+    return _finite_num(value, key, source=source, positive=False)
 
 
 @dataclass(frozen=True)

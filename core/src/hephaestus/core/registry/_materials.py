@@ -8,6 +8,7 @@ because downstream mass estimates depend on it; everything else is optional.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -103,7 +104,21 @@ class MaterialsIndex:
                             "(CAM.md §6.2: the block exists so a predicate never reads notes)",
                             kind="contract",
                         )
-                    machining[str(key)] = float(value)
+                    try:
+                        number = float(value)
+                    except OverflowError:
+                        number = math.inf
+                    if (
+                        not math.isfinite(number)
+                        or number < 0
+                        or (key == "max_depth_diameter_ratio" and number == 0)
+                    ):
+                        raise ValidationError(
+                            f"{path}: machining.{key} must be finite and nonnegative "
+                            "(depth/diameter ratios must be positive)",
+                            kind="contract",
+                        )
+                    machining[str(key)] = number
             self._materials[material_id] = Material(
                 id=material_id,
                 name=opt_str(meta, "name", material_id),
