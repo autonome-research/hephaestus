@@ -112,6 +112,8 @@ class CamOps(CadOpsState):
                     )
                 state = ledger.withdraw(entry_id, reason, op_id=op_id)
             else:
+                if withdrawn is not None:
+                    cleaned["withdrawn"] = withdrawn
                 state = ledger.update(entry_id, cleaned, reason, op_id=op_id)
         except CamError as exc:
             raise _refusal(exc) from exc

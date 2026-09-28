@@ -50,7 +50,9 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from fractions import Fraction
+from itertools import product
 from pathlib import Path
 from typing import Any, Final, cast
 
@@ -58,19 +60,23 @@ from hephaestus.core.assembly import AnchorResolver, UnresolvableAnchorError
 from hephaestus.core.errors import ValidationError
 from hephaestus.core.limits import CAM_SIM_SAMPLES_MAX, cam_min_resolvable_mm3
 from hephaestus.core.project_store.cam import (
+    CamEntry,
     CamState,
+    FixtureEntry,
     OperationEntry,
     SetupEntry,
     StockEntry,
     WcsEntry,
 )
 from hephaestus.core.project_store.layout import ProjectLayout
+from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager
 from hephaestus.core.project_store.publication import Publisher
 from hephaestus.core.registry._tools import ToolRecord, ToolsIndex
 from hephaestus.geom.toolpath import (
     LadderTermination,
     Move,
     MoveList,
+    OffsetLoop,
     ToolpathRefusal,
     moves_for_rings,
     offset_ladder,
@@ -144,9 +150,7 @@ def spindle_axis_vector(axis: str) -> tuple[float, float, float]:
     try:
         return _AXIS_VECTORS[axis]
     except KeyError:  # pragma: no cover - the ledger refuses these at declaration
-        raise MachiningError(
-            f"unknown spindle axis {axis!r}", reason="invalid_setup"
-        ) from None
+        raise MachiningError(f"unknown spindle axis {axis!r}", reason="invalid_setup") from None
 
 
 def sim_step_mm(tool_radius_mm: float) -> float:
@@ -294,6 +298,49 @@ class ResolvedOperation:
 
 
 @dataclass(frozen=True)
+class WcsFrame:
+    """Right-handed WCS; +Z points from the work toward the declared spindle.
+
+    X is world X except for ±X spindles, where it is world Y. Y = Z cross X.
+    The datum's bounding-box minimum fixes lateral zero; the declared zero
+    mode fixes the axial coordinate. No machine placement is inferred.
+    """
+
+    origin: tuple[float, float, float]
+    x_axis: tuple[float, float, float]
+    z_axis: tuple[float, float, float]
+
+    @property
+    def plane(self) -> Any:
+        from build123d import Plane
+
+        return Plane(origin=self.origin, x_dir=self.x_axis, z_dir=self.z_axis)
+
+    def local_shape(self, shape: Any) -> Any:
+        return self.plane.to_local_coords(shape)
+
+    def world_point(self, point: tuple[float, float, float]) -> tuple[float, float, float]:
+        vector = self.plane.from_local_coords(point)
+        return (float(vector.X), float(vector.Y), float(vector.Z))
+
+    def local_bounds(
+        self, low: tuple[float, float, float], high: tuple[float, float, float]
+    ) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+        corners = [self.plane.to_local_coords(p) for p in product(*zip(low, high, strict=True))]
+        return (
+            (min(p.X for p in corners), min(p.Y for p in corners), min(p.Z for p in corners)),
+            (max(p.X for p in corners), max(p.Y for p in corners), max(p.Z for p in corners)),
+        )
+
+    def to_json(self) -> dict[str, JSONValue]:
+        return {
+            "origin_mm": list(self.origin),
+            "x_axis": list(self.x_axis),
+            "z_axis": list(self.z_axis),
+        }
+
+
+@dataclass(frozen=True)
 class ResolvedSetup:
     """One setup with every named record bound and every §4.3 resolution check run."""
 
@@ -308,6 +355,13 @@ class ResolvedSetup:
     binding_floor_operation: str | None
     stock_min_mm: tuple[float, float, float]
     stock_max_mm: tuple[float, float, float]
+    stock_wcs_min_mm: tuple[float, float, float]
+    stock_wcs_max_mm: tuple[float, float, float]
+    frame: WcsFrame
+    declaration_refs: Mapping[str, str | None]
+    declaration_generations: Mapping[str, int]
+    fixture: FixtureEntry
+    material_record: Mapping[str, JSONValue]
 
 
 def _anchor_refusal(
@@ -457,20 +511,41 @@ def resolve_setup(
     import tempfile
 
     cam = CamState(layout, store)
-    setup = cast("SetupEntry", cam.setups.get(setup_id))
-    stock = cast("StockEntry", cam.stock.get(setup.stock))
-    wcs = cast("WcsEntry", cam.wcs.get(setup.wcs))
-    cam.fixtures.get(setup.fixture)  # existence; the scene itself is 14C machinery
-    if materials is not None and materials.get(stock.material) is None:
+    # Capture the five immutable generations under the same lock writers use.
+    # Artifact/check-run snapshot capture remains the 14C caller's responsibility.
+    with LockManager(store).holding(PROJECT_CONFIG_LOCK):
+        states = {ledger.KIND_LABEL: ledger.state() for ledger in cam.ledgers()}
+
+    def active(kind: str, entry_id: str) -> CamEntry:
+        entry = states[kind].by_id.get(entry_id)
+        if entry is None or entry.withdrawn:
+            raise MachiningError(
+                f"{kind} {entry_id!r} is missing or withdrawn",
+                reason=f"invalid_{kind}",
+                data={"id": entry_id, "withdrawn": entry is not None and entry.withdrawn},
+            )
+        return entry
+
+    setup = cast("SetupEntry", active("setup", setup_id))
+    stock = cast("StockEntry", active("stock", setup.stock))
+    wcs = cast("WcsEntry", active("wcs", setup.wcs))
+    fixture = cast("FixtureEntry", active("fixture", setup.fixture))
+    if not tools.pinned or materials is None or not materials.pinned:
         raise MachiningError(
-            f"stock {stock.id}: material {stock.material!r} is not in the materials "
-            f"registry",
+            "CAM resolution requires pinned tools and materials registries",
+            reason="registry_unpinned",
+            data={"setup": setup_id},
+        )
+    material_record = materials.get(stock.material)
+    if material_record is None:
+        raise MachiningError(
+            f"stock {stock.id}: material {stock.material!r} is not in the materials registry",
             reason="stock_material_unknown",
             data={"stock": stock.id, "material": stock.material},
         )
     operations = tuple(
         cast("OperationEntry", entry)
-        for entry in cam.operations.state().active
+        for entry in states["operation"].active
         if cast("OperationEntry", entry).setup == setup_id
     )
     scratch_dir = scratch or Path(tempfile.mkdtemp(prefix="heph-cam-"))
@@ -485,7 +560,7 @@ def resolve_setup(
     wcs_selector = wcs_selector or "part"
     try:
         wcs_geometry, wcs_resolution = resolver.locate(wcs_part, wcs_selector)
-        wcs_geometry.shape_for(wcs_resolution)
+        datum_shape = wcs_geometry.shape_for(wcs_resolution)
     except UnresolvableAnchorError as exc:
         raise _anchor_refusal(
             exc, reason="wcs_anchor_unresolvable", subject=f"wcs {wcs.id}", anchor=wcs.datum
@@ -493,6 +568,28 @@ def resolve_setup(
 
     stock_min, stock_max = _check_stock_fits(stock, resolver)
     spindle = spindle_axis_vector(setup.spindle_axis)
+    stock_part = stock.origin_anchor.partition(":")[0]
+    if wcs_part != stock_part:
+        raise MachiningError(
+            "WCS datum must belong to the setup's stock part", reason="wcs_anchor_unresolvable"
+        )
+    datum_min, _ = _shape_bbox(datum_shape)
+    x_axis = (0.0, 1.0, 0.0) if spindle[0] else (1.0, 0.0, 0.0)
+    origin = datum_min
+    if wcs.z_zero != "datum":
+        low, high = (
+            (stock_min, stock_max) if wcs.z_zero == "stock_top" else _shape_bbox(wcs_geometry.shape)
+        )
+        axis = next(i for i, value in enumerate(spindle) if value)
+        origin = cast(
+            "tuple[float, float, float]",
+            tuple(
+                (high[i] if spindle[i] > 0 else low[i]) if i == axis else datum_min[i]
+                for i in range(3)
+            ),
+        )
+    frame = WcsFrame(origin, x_axis, spindle)
+    stock_wcs_min, stock_wcs_max = frame.local_bounds(stock_min, stock_max)
 
     resolved: list[ResolvedOperation] = []
     floor_mm3 = 0.0
@@ -507,6 +604,13 @@ def resolve_setup(
             )
         tool = tools.get(operation.tool)
         part, selector = operation.feature_parts
+        if part != stock_part:
+            raise MachiningError(
+                f"operation {operation.id}: feature belongs to {part!r}, "
+                f"not stock part {stock_part!r}",
+                reason="feature_anchor_unresolvable",
+                data={"operation": operation.id},
+            )
         try:
             geometry, resolution = resolver.locate(part, selector)
             feature_shape = geometry.shape_for(resolution)
@@ -517,6 +621,12 @@ def resolve_setup(
                 subject=f"operation {operation.id}",
                 anchor=operation.feature,
             ) from exc
+        if resolution.kind != "tag":
+            raise MachiningError(
+                f"operation {operation.id}: feature must resolve as a tag, not {resolution.kind}",
+                reason="feature_anchor_unresolvable",
+                data={"operation": operation.id},
+            )
         axis_info = _feature_axis(feature_shape)
         if axis_info is not None:
             axis, _directed = axis_info
@@ -546,7 +656,7 @@ def resolve_setup(
                 entry=operation,
                 tool=tool,
                 feeds=feeds,
-                feature_shape=feature_shape,
+                feature_shape=frame.local_shape(feature_shape),
                 feature_rule=resolution.kind,
                 artifact_ref=geometry.artifact_ref,
                 step_mm=step,
@@ -586,6 +696,13 @@ def resolve_setup(
         binding_floor_operation=binding_operation,
         stock_min_mm=stock_min,
         stock_max_mm=stock_max,
+        frame=frame,
+        stock_wcs_min_mm=stock_wcs_min,
+        stock_wcs_max_mm=stock_wcs_max,
+        declaration_refs={kind: state.artifact_ref for kind, state in states.items()},
+        declaration_generations={kind: state.generation for kind, state in states.items()},
+        fixture=fixture,
+        material_record=material_record.to_json(),
     )
 
 
@@ -658,8 +775,7 @@ def _boundary_wire(op: OperationEntry, shape: Any) -> Any:
 
     if isinstance(shape, Edge | Wire):
         raise MachiningError(
-            f"operation {op.id}: feature {op.feature!r} is an open path, not a closed "
-            f"boundary",
+            f"operation {op.id}: feature {op.feature!r} is an open path, not a closed boundary",
             reason="pocket_boundary_not_closed",
             data={"operation": op.id, "feature": op.feature},
         )
@@ -686,8 +802,74 @@ def _boundary_wire(op: OperationEntry, shape: Any) -> Any:
     return wire
 
 
+class _MoveBudget:
+    """Count generated segments before retaining them; allocate no sample grid."""
+
+    def __init__(self, operation: ResolvedOperation, limit: int) -> None:
+        self.operation = operation
+        self.limit = limit
+        self.moves: list[Move] = []
+        self.total = 0
+
+    def extend(self, moves: tuple[Move, ...]) -> None:
+        for move in moves:
+            if self.moves:
+                self.total += sample_count((self.moves[-1], move), self.operation.step_mm)
+            if self.total > self.limit:
+                raise MachiningError(
+                    f"operation {self.operation.entry.id}: generated prefix has {self.total} "
+                    "samples; generation stopped at the cap",
+                    reason="sample_cap_exceeded",
+                    data={
+                        "operation": self.operation.entry.id,
+                        "samples_total": self.total,
+                        "cap": CAM_SIM_SAMPLES_MAX,
+                        "total_is_prefix": True,
+                    },
+                )
+            self.moves.append(move)
+
+
+def _oriented(
+    points: tuple[tuple[float, float], ...], *, ccw: bool
+) -> tuple[tuple[float, float], ...]:
+    area = sum(
+        a[0] * b[1] - b[0] * a[1] for a, b in zip(points, (*points[1:], points[0]), strict=True)
+    )
+    return points if (area > 0) == ccw else (points[0], *reversed(points[1:]))
+
+
+def _check_cut_parameters(resolved: ResolvedOperation) -> None:
+    op, tool, feeds = resolved.entry, resolved.tool, resolved.feeds
+    stepdown = op.stepdown_mm if op.stepdown_mm is not None else feeds.doc_mm
+    engaged = min(stepdown, op.depth_mm)
+    if engaged > feeds.doc_mm or (tool.max_doc_mm > 0 and engaged > tool.max_doc_mm):
+        raise MachiningError(
+            f"operation {op.id}: stepdown {engaged:g} exceeds declared doc/tool limit",
+            reason="doc_exceeds_tool_limit",
+            data={
+                "operation": op.id,
+                "stepdown_mm": engaged,
+                "doc_mm": feeds.doc_mm,
+                "max_doc_mm": tool.max_doc_mm,
+            },
+        )
+    if op.stepover_mm is not None and (
+        (feeds.woc_mm is not None and op.stepover_mm > feeds.woc_mm)
+        or (tool.max_woc_mm > 0 and op.stepover_mm > tool.max_woc_mm)
+    ):
+        raise MachiningError(
+            f"operation {op.id}: stepover exceeds declared woc/tool limit",
+            reason="invalid_operation",
+        )
+
+
 def _generate_operation(
-    resolved: ResolvedOperation, setup: SetupEntry, spindle: tuple[float, float, float]
+    resolved: ResolvedOperation,
+    setup: SetupEntry,
+    spindle: tuple[float, float, float],
+    safe_z_floor: float,
+    sample_budget: int,
 ) -> OperationProgram:
     """One operation's moves, with every generation refusal filed by name."""
     op = resolved.entry
@@ -724,8 +906,15 @@ def _generate_operation(
                 },
             )
     if op.kind == "drill":
-        return _generate_drill(resolved)
+        return _generate_drill(resolved, safe_z_floor, sample_budget)
     boundary = _boundary_wire(op, resolved.feature_shape)
+    if op.kind == "pocket" and resolved.feature_shape.inner_wires():
+        raise MachiningError(
+            f"operation {op.id}: island-bearing pocket clearing is not represented "
+            "by the outer-ring ladder",
+            reason="unreachable_feature",
+            data={"operation": op.id},
+        )
     _, _, z_face = _face_top(resolved.feature_shape)
     # A POCKET operation's tag names the pocket FLOOR the design already
     # carries (§3.7's prefix table tags the feature, not the blank), so the
@@ -736,9 +925,10 @@ def _generate_operation(
     # consumer of the generated Z placements (the 14B clauses assert ladder
     # counts, which are Z-invariant).
     z_top = z_face + op.depth_mm if op.kind == "pocket" else z_face
-    safe_z = z_top + SAFE_Z_CLEARANCE_MM
+    safe_z = max(safe_z_floor, z_top + SAFE_Z_CLEARANCE_MM)
     if op.kind == "profile":
-        return _generate_profile(resolved, boundary, z_face, safe_z)
+        _check_cut_parameters(resolved)
+        return _generate_profile(resolved, boundary, z_face, safe_z, sample_budget)
     # pocket / face: the concentric clearing ladder (CAM.md §4.1)
     try:
         fits = tool_fits(boundary, radius)
@@ -759,23 +949,46 @@ def _generate_operation(
             reason="feature_below_tool_radius",
             data={"operation": op.id, "tool": tool.id, "tool_radius_mm": radius},
         )
-    stepover = op.stepover_mm if op.stepover_mm is not None else feeds.woc_mm or radius
+    _check_cut_parameters(resolved)
+    stepover = op.stepover_mm if op.stepover_mm is not None else feeds.woc_mm
+    if stepover is None:
+        raise MachiningError(f"operation {op.id}: no declared stepover", reason="no_declared_woc")
+    stepdown = op.stepdown_mm if op.stepdown_mm is not None else feeds.doc_mm
+    levels = math.ceil(Fraction(op.depth_mm) / Fraction(stepdown))
+    probe = _MoveBudget(resolved, sample_budget)
+
+    def count_loop(loop: OffsetLoop) -> None:
+        probe.extend(
+            moves_for_rings(
+                (loop,),
+                z_mm=z_top - min(op.depth_mm, stepdown),
+                safe_z_mm=safe_z,
+                feed_mm_min=feeds.feed_mm_min,
+                plunge_mm_min=feeds.plunge_mm_min,
+                feed_source=feeds.sources["feed_mm_min"],
+                op_id=op.id,
+            )
+        )
+
     try:
-        ladder = offset_ladder(boundary, tool_radius_mm=radius, stepover_mm=stepover)
+        ladder = offset_ladder(
+            boundary, tool_radius_mm=radius, stepover_mm=stepover, on_loop=count_loop
+        )
     except ToolpathRefusal as exc:
         raise MachiningError(
             f"operation {op.id}: {exc.message}",
             reason=exc.reason,
             data={"operation": op.id, **exc.data},
         ) from exc
-    stepdown = op.stepdown_mm if op.stepdown_mm is not None else op.depth_mm
-    levels = max(1, math.ceil(op.depth_mm / stepdown))
-    moves: list[Move] = []
+    moves = _MoveBudget(resolved, sample_budget)
+    rings = tuple(
+        replace(loop, points=_oriented(loop.points, ccw=not op.climb)) for loop in ladder.loops
+    )
     for level in range(levels):
         z = z_top - min(op.depth_mm, (level + 1) * stepdown)
         moves.extend(
             moves_for_rings(
-                ladder.loops,
+                rings,
                 z_mm=z,
                 safe_z_mm=safe_z,
                 feed_mm_min=feeds.feed_mm_min,
@@ -784,12 +997,12 @@ def _generate_operation(
                 op_id=op.id,
             )
         )
-    samples = sample_count(tuple(moves), resolved.step_mm)
+    samples = moves.total
     return OperationProgram(
         op_id=op.id,
         tool_id=tool.id,
         feeds=feeds,
-        moves=tuple(moves),
+        moves=tuple(moves.moves),
         loops_emitted=ladder.loops_emitted,
         termination=ladder.termination,
         samples=samples,
@@ -809,29 +1022,54 @@ def _tab_number(tabs: Mapping[str, JSONValue], key: str) -> float:
 
 
 def _generate_profile(
-    resolved: ResolvedOperation, boundary: Any, z_top: float, safe_z: float
+    resolved: ResolvedOperation, boundary: Any, z_top: float, safe_z: float, sample_budget: int
 ) -> OperationProgram:
     from hephaestus.core.cutfile import ring_points
 
     op = resolved.entry
     feeds = resolved.feeds
-    points = tuple(ring_points(boundary))
+    from build123d import Kind
+
+    try:
+        compensated = boundary.offset_2d(resolved.tool.diameter_mm / 2.0, kind=Kind.INTERSECTION)
+    except Exception as exc:
+        raise MachiningError(
+            f"operation {op.id}: profile offset failed",
+            reason="toolpath_offset_failed",
+            data={"operation": op.id, "ring": 0, "offset_mm": resolved.tool.diameter_mm / 2.0},
+        ) from exc
+    points = _oriented(tuple(ring_points(compensated)), ccw=op.climb)
     tabs = op.tabs or {}
     tab_count = int(_tab_number(tabs, "count"))
     depth = op.depth_mm
     tab_top = z_top - depth + _tab_number(tabs, "height_mm")
-    moves = profile_moves(
-        points,
-        z_mm=z_top - depth,
-        safe_z_mm=safe_z,
-        tab_count=tab_count,
-        tab_width_mm=_tab_number(tabs, "width_mm"),
-        tab_top_z_mm=tab_top,
-        feed_mm_min=feeds.feed_mm_min,
-        plunge_mm_min=feeds.plunge_mm_min,
-        feed_source=feeds.sources["feed_mm_min"],
-        op_id=op.id,
-    )
+    stepdown = op.stepdown_mm if op.stepdown_mm is not None else feeds.doc_mm
+    levels = math.ceil(Fraction(depth) / Fraction(stepdown))
+    budget = _MoveBudget(resolved, sample_budget)
+    if tab_count * 4 > CAM_SIM_SAMPLES_MAX:
+        raise MachiningError(
+            f"operation {op.id}: tab count exceeds the motion budget", reason="invalid_operation"
+        )
+    for level in range(levels):
+        z = z_top - min(depth, (level + 1) * stepdown)
+        try:
+            budget.extend(
+                profile_moves(
+                    points,
+                    z_mm=z,
+                    safe_z_mm=safe_z,
+                    tab_count=tab_count if z < tab_top else 0,
+                    tab_width_mm=_tab_number(tabs, "width_mm"),
+                    tab_top_z_mm=tab_top,
+                    feed_mm_min=feeds.feed_mm_min,
+                    plunge_mm_min=feeds.plunge_mm_min,
+                    feed_source=feeds.sources["feed_mm_min"],
+                    op_id=op.id,
+                )
+            )
+        except ValueError as exc:
+            raise MachiningError(f"operation {op.id}: {exc}", reason="invalid_operation") from exc
+    moves = tuple(budget.moves)
     return OperationProgram(
         op_id=op.id,
         tool_id=resolved.tool.id,
@@ -843,13 +1081,18 @@ def _generate_profile(
     )
 
 
-def _generate_drill(resolved: ResolvedOperation) -> OperationProgram:
+def _generate_drill(
+    resolved: ResolvedOperation, safe_z_floor: float, sample_budget: int
+) -> OperationProgram:
     """Peck drilling on a tagged bore: matched diameter, explicit retracts."""
     op = resolved.entry
     tool = resolved.tool
     feeds = resolved.feeds
+    from hephaestus.geom.topology import cylindrical_faces
+
     facts = _cylinder_facts(resolved.feature_shape)
-    if facts is None:
+    cylinders = cylindrical_faces(resolved.feature_shape)
+    if facts is None or tool.kind != "drill" or not any(c.internal and c.full for c in cylinders):
         raise MachiningError(
             f"operation {op.id}: feature {op.feature!r} is not a cylindrical bore",
             reason="no_matching_tool",
@@ -876,32 +1119,35 @@ def _generate_drill(resolved: ResolvedOperation) -> OperationProgram:
             reason="tool_too_short",
             data={"operation": op.id, "tool": tool.id, "depth_mm": op.depth_mm},
         )
+    _check_cut_parameters(resolved)
     x, y = float(origin[0]), float(origin[1])
     z_top = float(resolved.feature_shape.bounding_box().max.Z)
-    safe_z = z_top + SAFE_Z_CLEARANCE_MM
-    peck = resolved.entry.stepdown_mm or op.depth_mm
-    moves: list[Move] = [Move(kind="rapid", x=x, y=y, z=safe_z, op_id=op.id)]
-    drilled = 0.0
-    while drilled < op.depth_mm:
-        drilled = min(op.depth_mm, drilled + peck)
-        moves.append(
-            Move(
-                kind="linear",
-                x=x,
-                y=y,
-                z=z_top - drilled,
-                feed_mm_min=feeds.plunge_mm_min,
-                feed_source=feeds.sources["plunge_mm_min"],
-                op_id=op.id,
+    safe_z = max(safe_z_floor, z_top + SAFE_Z_CLEARANCE_MM)
+    peck = resolved.entry.stepdown_mm or feeds.doc_mm
+    moves = _MoveBudget(resolved, sample_budget)
+    moves.extend((Move(kind="rapid", x=x, y=y, z=safe_z, op_id=op.id),))
+    for level in range(math.ceil(Fraction(op.depth_mm) / Fraction(peck))):
+        drilled = min(op.depth_mm, (level + 1) * peck)
+        moves.extend(
+            (
+                Move(
+                    kind="linear",
+                    x=x,
+                    y=y,
+                    z=z_top - drilled,
+                    feed_mm_min=feeds.plunge_mm_min,
+                    feed_source=feeds.sources["plunge_mm_min"],
+                    op_id=op.id,
+                ),
             )
         )
-        moves.append(Move(kind="rapid", x=x, y=y, z=safe_z, op_id=op.id))
+        moves.extend((Move(kind="rapid", x=x, y=y, z=safe_z, op_id=op.id),))
     return OperationProgram(
         op_id=op.id,
         tool_id=tool.id,
         feeds=feeds,
-        moves=tuple(moves),
-        samples=sample_count(tuple(moves), resolved.step_mm),
+        moves=tuple(moves.moves),
+        samples=moves.total,
     )
 
 
@@ -914,16 +1160,44 @@ def generate_setup(resolved: ResolvedSetup) -> SetupProgram:
     computed total across every generated move, naming the total and the
     operation whose moves pushed it over (CAM.md §5.3).
     """
-    spindle = spindle_axis_vector(resolved.setup.spindle_axis)
+    # Resolved feature geometry is already in this setup's WCS.
+    spindle = (0.0, 0.0, 1.0)
     programs: list[OperationProgram] = []
     setup_refusals: list[dict[str, JSONValue]] = []
     all_moves: list[Move] = []
     total = 0
     over_cap_op: str | None = None
     for operation in resolved.operations:
+        if total > CAM_SIM_SAMPLES_MAX:
+            programs.append(
+                OperationProgram(
+                    op_id=operation.entry.id,
+                    tool_id=operation.tool.id,
+                    feeds=operation.feeds,
+                    refusals=(
+                        {
+                            "reason": "sample_cap_exceeded",
+                            "message": "setup generation already stopped at the sample cap",
+                            "data": {"operation": operation.entry.id},
+                        },
+                    ),
+                )
+            )
+            continue
         try:
-            program = _generate_operation(operation, resolved.setup, spindle)
+            program = _generate_operation(
+                operation,
+                resolved.setup,
+                spindle,
+                resolved.stock_wcs_max_mm[2] + SAFE_Z_CLEARANCE_MM,
+                CAM_SIM_SAMPLES_MAX - total,
+            )
         except MachiningError as exc:
+            if exc.reason == "sample_cap_exceeded":
+                total += int(cast("int", exc.data["samples_total"]))
+                exc.data["samples_total"] = total
+                setup_refusals.append(exc.to_json())
+                over_cap_op = operation.entry.id
             programs.append(
                 OperationProgram(
                     op_id=operation.entry.id,
@@ -935,12 +1209,14 @@ def generate_setup(resolved: ResolvedSetup) -> SetupProgram:
             continue
         previous_total = total
         total += program.samples
+        if all_moves and program.moves:
+            total += sample_count((all_moves[-1], program.moves[0]), operation.step_mm)
         over = total > CAM_SIM_SAMPLES_MAX
         if over and over_cap_op is None and previous_total <= CAM_SIM_SAMPLES_MAX:
             over_cap_op = operation.entry.id
         programs.append(program)
         all_moves.extend(program.moves)
-    if total > CAM_SIM_SAMPLES_MAX:
+    if total > CAM_SIM_SAMPLES_MAX and not setup_refusals:
         setup_refusals.append(
             MachiningError(
                 f"setup {resolved.setup.id}: the computed sample total {total} across every "
@@ -958,7 +1234,7 @@ def generate_setup(resolved: ResolvedSetup) -> SetupProgram:
     return SetupProgram(
         setup_id=resolved.setup.id,
         operations=tuple(programs),
-        move_list=MoveList(moves=tuple(all_moves)),
+        move_list=MoveList(moves=tuple(all_moves) if not setup_refusals else ()),
         samples_total=total,
         refusals=tuple(setup_refusals),
     )

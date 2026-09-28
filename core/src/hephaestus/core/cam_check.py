@@ -335,7 +335,9 @@ def _shape_descriptor(shape: Any) -> str:
 
         if isinstance(shape, Face):
             if shape.geom_type == GeomType.CYLINDER:
-                from OCP.BRepAdaptor import BRepAdaptor_Surface  # pyright: ignore[reportAttributeAccessIssue]
+                from OCP.BRepAdaptor import (
+                    BRepAdaptor_Surface,  # pyright: ignore[reportAttributeAccessIssue]
+                )
                 from OCP.TopoDS import TopoDS  # pyright: ignore[reportAttributeAccessIssue]
 
                 adaptor = BRepAdaptor_Surface(TopoDS.Face_s(shape.wrapped))
@@ -602,7 +604,11 @@ def resolve_scene(
                 data={"fixture": fixture.id, "anchor": member.anchor},
             ) from exc
         placed = Pos(*member.offset_mm) * shape
-        bodies.append(SceneBody(name=f"fixture:{fixture.id}:{member.part}", shape=placed))
+        bodies.append(
+            SceneBody(
+                name=f"fixture:{fixture.id}:{member.part}", shape=resolved.frame.local_shape(placed)
+            )
+        )
     seen_parts = {resolved.stock.origin_anchor.partition(":")[0]}
     for operation in resolved.operations:
         seen_parts.add(operation.entry.feature_parts[0])
@@ -612,18 +618,22 @@ def resolve_scene(
         except UnresolvableAnchorError:
             continue
         for tag in sorted(geometry.index.tags):
-            prefix, kind = operation_kind_for_tag(tag)
+            _prefix, kind = operation_kind_for_tag(tag)
             if kind != "keepout":
                 continue
             try:
                 shape = geometry.shape_for(resolver.locate(part, tag)[1])
             except UnresolvableAnchorError:
                 continue
-            bodies.append(SceneBody(name=f"keepout:{part}:{tag}", shape=shape))
+            bodies.append(
+                SceneBody(name=f"keepout:{part}:{tag}", shape=resolved.frame.local_shape(shape))
+            )
     return tuple(bodies)
 
 
-def _placed_body(body: Any, rotation: tuple[float, float, float], point: tuple[float, float, float]) -> Any:
+def _placed_body(
+    body: Any, rotation: tuple[float, float, float], point: tuple[float, float, float]
+) -> Any:
     from build123d import Pos, Rotation
 
     oriented = body if rotation == (0.0, 0.0, 0.0) else Rotation(*rotation) * body
@@ -706,8 +716,8 @@ def collision_check(
             grid.append((operation.entry.id, move_index, point))
     collision_grid = grid[::subsample]
 
-    rotation = _AXIS_ROTATIONS[resolved.setup.spindle_axis]
-    stock_top = resolved.stock_max_mm[2]
+    rotation = (0.0, 0.0, 0.0)  # tool, motion and scene all use resolved WCS
+    stock_top = resolved.stock_wcs_max_mm[2]
     booleans = 0
     events: list[Mapping[str, JSONValue]] = []
     findings: list[Mapping[str, JSONValue]] = []
@@ -736,13 +746,11 @@ def collision_check(
                         }
                     )
         # The cheap declared-numbers advisory (§5.5): the holder envelope's
-        # lowest point below the declared stock top. No boolean; +Z only,
-        # because "below the stock top plane" has a meaning only along it.
-        if resolved.setup.spindle_axis == "+Z":
-            holder_low = point[2] + solid.holder_extent_mm[0]
-            depth = stock_top - holder_low
-            if depth > 0.0 and (holder_worst is None or depth > holder_worst[1]):
-                holder_worst = (sample_index, depth)
+        # lowest point below the stock top in WCS, for every spindle axis.
+        holder_low = point[2] + solid.holder_extent_mm[0]
+        depth = stock_top - holder_low
+        if depth > 0.0 and (holder_worst is None or depth > holder_worst[1]):
+            holder_worst = (sample_index, depth)
 
     for event in events:
         findings.append(
@@ -763,9 +771,7 @@ def collision_check(
                 "depth_mm": holder_worst[1],
             }
         )
-    verdict = (
-        "collision_at_samples" if events else "no_collision_at_samples_in_declared_scene"
-    )
+    verdict = "collision_at_samples" if events else "no_collision_at_samples_in_declared_scene"
     return CollisionReport(
         state="checked",
         verdict=verdict,
@@ -863,6 +869,7 @@ def _sim_child(conn: Any, spec: Mapping[str, Any]) -> None:  # pragma: no cover
     ``("full", record)`` or ``("refusal", (reason, detail))``.
     """
     from build123d import Align, Box, Cylinder, Pos
+    from build123d.topology import Shape
     from hephaestus.core.executor.artifact_geometry import load_brep_shape
     from hephaestus.geom.compare import solid_diff
 
@@ -873,10 +880,14 @@ def _sim_child(conn: Any, spec: Mapping[str, Any]) -> None:  # pragma: no cover
         # subprocess, and the gate proves it by pid rather than by trust.
         Path(pid_file).write_text(str(os.getpid()), encoding="utf-8")
     target = load_brep_shape(Path(str(spec["target_brep"])).read_bytes())
+    if not isinstance(target, Shape):
+        raise ValueError("CAM target is not a BRep shape")
     stock_min: Sequence[float] = spec["stock_min"]
     stock_max: Sequence[float] = spec["stock_max"]
     extents = [stock_max[axis] - stock_min[axis] for axis in range(3)]
-    stock = Pos(*stock_min) * Box(*extents, align=(Align.MIN, Align.MIN, Align.MIN))
+    stock = Pos(*stock_min) * Box(
+        extents[0], extents[1], extents[2], align=(Align.MIN, Align.MIN, Align.MIN)
+    )
     fault: Mapping[str, JSONValue] = spec.get("fault") or {}
 
     swept_parts: list[Any] = []
@@ -959,7 +970,9 @@ def _bounded_sim(
     setup_id: str,
     timeout_s: float,
     cheap: Mapping[str, JSONValue] | None,
-) -> tuple[dict[str, JSONValue] | None, tuple[str, str] | None, tuple[Mapping[str, JSONValue], ...]]:
+) -> tuple[
+    dict[str, JSONValue] | None, tuple[str, str] | None, tuple[Mapping[str, JSONValue], ...]
+]:
     """Run the removal simulation under the wall-clock ceiling (§5.8).
 
     Returns ``(record, refusal, per_op progress)``. A ceiling kill or child
@@ -1202,7 +1215,7 @@ def check_setup(
         resolver = AnchorResolver(layout, store, Publisher(layout, store), scratch_dir)
     subsample = CAM_COLLISION_SUBSAMPLE if collision_subsample is None else collision_subsample
     if collision_subsample is not None:
-        if not isinstance(collision_subsample, int) or collision_subsample < 1:
+        if type(collision_subsample) is not int or collision_subsample < 1:
             raise CamCheckError(
                 f"setup {setup_id}: collision subsample must be a positive integer "
                 f"(got {collision_subsample!r})",
@@ -1223,7 +1236,6 @@ def check_setup(
                 },
             )
 
-    cam = CamState(layout, store)
     try:
         resolved = resolve_setup(
             layout,
@@ -1279,9 +1291,7 @@ def check_setup(
         )
 
     # -- the cheap, exhaustive halves FIRST (§5.8) --------------------------
-    active_ops = tuple(
-        cast("OperationEntry", entry.entry) for entry in resolved.operations
-    )
+    active_ops = tuple(entry.entry for entry in resolved.operations)
     coverage = coverage_check(resolved, active_ops, refused_ops, resolver)
     trip = round_trip(program.move_list, post) if program.move_list.moves else None
     op_facts = _feed_facts(resolved, program)
@@ -1306,20 +1316,24 @@ def check_setup(
         )
     records: dict[str, JSONValue] = {
         "stock": resolved.stock.to_json(),
+        "wcs_frame": resolved.frame.to_json(),
+        "declaration_refs": dict(resolved.declaration_refs),
         "wcs": resolved.wcs.to_json(),
-        "fixture": cam.fixtures.get(resolved.setup.fixture).to_json(),
+        "fixture": resolved.fixture.to_json(),
+        "material": dict(resolved.material_record),
         "tools": tools_records,
         "post": post.to_json(),
-        "generations": {
-            ledger.KIND_LABEL: ledger.state().generation for ledger in cam.ledgers()
-        },
+        "generations": dict(resolved.declaration_generations),
     }
     cheap: dict[str, JSONValue] = {
         "coverage": coverage.verdict,
         "round_trip": None if trip is None else trip.verdict,
         "moves": len(program.move_list),
         "feed_sources": [
-            {"op": fact["op"], "sources": cast("Mapping[str, JSONValue]", fact["feeds"]).get("sources")}
+            {
+                "op": fact["op"],
+                "sources": cast("Mapping[str, JSONValue]", fact["feeds"]).get("sources"),
+            }
             for fact in op_facts
             if "feeds" in fact
         ],
@@ -1328,7 +1342,7 @@ def check_setup(
     # -- collision (declared scene only, §5.5) ------------------------------
     collision: CollisionReport | None = None
     if not collision_capped:
-        fixture = cast("FixtureEntry", cam.fixtures.get(resolved.setup.fixture))
+        fixture = resolved.fixture
         try:
             scene = resolve_scene(resolved, fixture, resolver)
         except CamCheckError as exc:
@@ -1347,19 +1361,21 @@ def check_setup(
 
     # -- the removal simulation, bounded (§5.3/§5.8) ------------------------
     simulation: SimulationReport | None = None
-    if simulate and program.move_list.moves and not any(
-        r.get("reason") == "sample_cap_exceeded" for r in refusals
+    if (
+        simulate
+        and program.move_list.moves
+        and not any(r.get("reason") == "sample_cap_exceeded" for r in refusals)
     ):
         target_part = resolved.stock.origin_anchor.partition(":")[0]
         try:
             geometry, _ = resolver.locate(target_part, "part")
             target_path = scratch_dir / f"cam-target-{setup_id}.brep"
-            write_brep_shape(geometry.shape, target_path)
+            write_brep_shape(resolved.frame.local_shape(geometry.shape), target_path)
             ceiling = timeout_s if timeout_s is not None else cam_sim_timeout_s()
             spec: dict[str, Any] = {
                 "target_brep": str(target_path),
-                "stock_min": list(resolved.stock_min_mm),
-                "stock_max": list(resolved.stock_max_mm),
+                "stock_min": list(resolved.stock_wcs_min_mm),
+                "stock_max": list(resolved.stock_wcs_max_mm),
                 "fault": dict(fault or {}),
                 "ops": [
                     {
@@ -1454,9 +1470,7 @@ def check_program(
     from hephaestus.core.errors import AddressingError
 
     cam = CamState(layout, store)
-    active = [
-        entry.id for entry in cam.setups.state().active
-    ]
+    active = [entry.id for entry in cam.setups.state().active]
     partial = setup_ids is not None
     targets: Sequence[str]
     if setup_ids is None:

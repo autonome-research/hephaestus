@@ -42,7 +42,9 @@ import json
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from fractions import Fraction
 from typing import Final, Literal, cast
 
 from hephaestus.core.errors import AddressingError, ValidationError
@@ -295,11 +297,21 @@ def _parse_number(
         if required:
             raise refuse(f"{entry_id}: {key} is required")
         return None
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
-        raise refuse(f"{entry_id}: {key} must be a finite number")
-    number = float(value)
+    number = _finite_number(value, f"{entry_id}: {key}", refuse)
     if positive and number <= 0.0:
         raise refuse(f"{entry_id}: {key} must be positive (got {number})")
+    return number
+
+
+def _finite_number(value: JSONValue, label: str, refuse: Callable[[str], CamError]) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise refuse(f"{label} must be a finite number")
+    try:
+        number = float(value)
+    except OverflowError:
+        number = math.inf
+    if not math.isfinite(number):
+        raise refuse(f"{label} must be a finite number")
     return number
 
 
@@ -592,9 +604,7 @@ def _parse_triple(
         raise refuse(f"{entry_id}: {fieldname} must be a [x, y, z] triple in millimetres")
     values: list[float] = []
     for item in cast("list[JSONValue]", raw):
-        if isinstance(item, bool) or not isinstance(item, int | float) or not math.isfinite(item):
-            raise refuse(f"{entry_id}: {fieldname} components must be finite numbers")
-        number = float(item)
+        number = _finite_number(item, f"{entry_id}: {fieldname} component", refuse)
         if positive and number <= 0.0:
             raise refuse(f"{entry_id}: {fieldname} components must be positive")
         values.append(number)
@@ -907,8 +917,10 @@ def operation_pass_bound(
     """
     stepdown = entry.stepdown_mm if entry.stepdown_mm is not None else entry.depth_mm
     stepover = entry.stepover_mm if entry.stepover_mm is not None else entry.depth_mm
-    levels = math.ceil(entry.depth_mm / stepdown)
-    loops_bound = math.ceil(min(stock_extents_mm[0], stock_extents_mm[1]) / (2.0 * stepover))
+    levels = math.ceil(Fraction(entry.depth_mm) / Fraction(stepdown))
+    loops_bound = math.ceil(
+        Fraction(min(stock_extents_mm[0], stock_extents_mm[1])) / (2 * Fraction(stepover))
+    )
     return levels, loops_bound, levels * loops_bound
 
 
@@ -1155,12 +1167,10 @@ class CamLedger:
             merged: dict[str, JSONValue] = dict(existing.to_json())  # type: ignore[attr-defined]
             merged.update(cleaned)
             updated = self.parse_entry(merged)
-            if not existing.withdrawn:
+            if not updated.withdrawn:
                 self.validate_declaration(
                     updated,
-                    replace(
-                        current, entries=tuple(e for e in current.entries if e.id != entry_id)
-                    ),
+                    replace(current, entries=tuple(e for e in current.entries if e.id != entry_id)),
                 )
             return tuple(updated if e.id == entry_id else e for e in current.entries)
 
@@ -1279,10 +1289,8 @@ class CamLedger:
     def _replayed(self, response: str | None) -> CamLedgerState:
         if response is not None:
             decoded: Mapping[str, JSONValue] = {}
-            try:
+            with suppress(ValueError, TypeError):
                 decoded = cast("Mapping[str, JSONValue]", json.loads(response))
-            except (ValueError, TypeError):  # pragma: no cover - responses are our own JSON
-                pass
             recorded = decoded.get("state")
             if isinstance(recorded, str) and self._store.blobs.has(recorded):
                 return self._state_from_blob(recorded)
@@ -1307,6 +1315,17 @@ class SetupSet(CamLedger):
 
     def parse_entry(self, data: Mapping[str, JSONValue]) -> SetupEntry:
         return SetupEntry.from_json(data)
+
+    def validate_declaration(self, entry: CamEntry, current: CamLedgerState) -> None:
+        setup = cast("SetupEntry", entry)
+        if setup.withdrawn:
+            return
+        for other in current.active:
+            if cast("SetupEntry", other).order == setup.order:
+                raise CamError(
+                    f"setup {setup.id}: order {setup.order} already belongs to {other.id}",
+                    reason="invalid_setup",
+                )
 
 
 class StockSet(CamLedger):
@@ -1369,6 +1388,8 @@ class OperationSet(CamLedger):
 
     def validate_declaration(self, entry: CamEntry, current: CamLedgerState) -> None:
         operation = cast("OperationEntry", entry)
+        if operation.withdrawn:
+            return
         for sibling in current.active:
             other = cast("OperationEntry", sibling)
             if other.setup == operation.setup and other.feature == operation.feature:

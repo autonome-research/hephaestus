@@ -155,6 +155,42 @@ def test_both_profiles_dispatch_the_whole_quartet_surface(wired: Project) -> Non
     assert withdrawn and withdrawn[0]["withdrawn_reason"] == "the gate withdraws"
 
 
+@pytest.mark.parametrize("principal", [ORCH, PART])
+def test_reactivation_has_the_same_validation_through_dispatch(
+    wired: Project, principal: Principal
+) -> None:
+    suffix = principal.session_id
+    first, second = f"reactivate-{suffix}", f"replacement-{suffix}"
+    feature = f"bracket:pocket_reactivation_{suffix}"
+    wired.call("declare_operation", operation_entry(id=first, feature=feature), principal=principal)
+    wired.call(
+        "update_operation",
+        {"id": first, "patch": {"withdrawn": True}, "reason": "replace"},
+        principal=principal,
+    )
+    wired.call(
+        "declare_operation", operation_entry(id=second, feature=feature), principal=principal
+    )
+    with pytest.raises(DispatchError) as error:
+        wired.call(
+            "update_operation",
+            {"id": first, "patch": {"withdrawn": False}, "reason": "reactivate"},
+            principal=principal,
+        )
+    assert error.value.reason == "duplicate_feature_claim"
+    wired.call(
+        "update_operation",
+        {"id": second, "patch": {"withdrawn": True}, "reason": "release claim"},
+        principal=principal,
+    )
+    result = wired.call(
+        "update_operation",
+        {"id": first, "patch": {"withdrawn": False}, "reason": "reactivate"},
+        principal=principal,
+    )
+    assert not next(row for row in result["entries"] if row["id"] == first).get("withdrawn", False)
+
+
 def test_the_reviewer_profile_is_refused(wired: Project) -> None:
     for tool in CAM_TOOLS:
         with pytest.raises(DispatchError) as caught:

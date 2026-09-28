@@ -205,6 +205,7 @@ def test_sample_cap_exceeded_fires_at_generation_naming_total_and_operation(
         stepdown_mm=0.05,
         stepover_mm=1.5,
         doc_mm=1.5,
+        woc_mm=1.5,  # explicit stepover source; vendor's default is only 1.2
     )
     # …and the declaration path accepts it: the cap is UNRAISABLE there,
     # because the declaration path has no move list (the clause's own words).

@@ -19,10 +19,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from _g14c import check_kwargs, declare_drill_setup, foul_members
+from _g14c import declare_drill_setup, foul_members
 from hephaestus.core.cli import main as heph_main
 from hephaestus.core.project_store.cam import CamState
-from hephaestus.core.project_store.layout import load_project, open_store
 
 
 @pytest.fixture
@@ -35,6 +34,20 @@ def project_cwd(bench_copy: tuple[Any, Any]) -> Any:
         yield layout, store
     finally:
         os.chdir(previous)
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_unpinned_cam_input_is_a_cli_failure(bench_copy, monkeypatch, capsys, as_json) -> None:
+    from hephaestus.core.registry._pins import write_pins
+
+    layout, store = bench_copy
+    declare_drill_setup(CamState(layout, store))
+    write_pins(layout.root, {})
+    monkeypatch.chdir(layout.root)
+    assert heph_main(["cam", "check", *(["--json"] if as_json else [])]) == 1
+    output = capsys.readouterr().out
+    assert "registry_unpinned" in output
+    assert not (layout.store_root / "exports").exists()
 
 
 def test_heph_cam_check_human(project_cwd: Any, capsys: pytest.CaptureFixture[str]) -> None:

@@ -64,7 +64,7 @@ from hephaestus.core.executor.runner import BuildRequest, run_build
 from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
 from hephaestus.core.project_store.cam import CamState
 from hephaestus.core.project_store.layout import ProjectLayout, load_project, open_store
-from hephaestus.core.registry import MaterialsIndex, load_registry
+from hephaestus.core.registry import MaterialsIndex, load_registry, merkle_digest
 from hephaestus.core.registry._tools import ToolsIndex
 from opstore.types import JSONValue
 
@@ -157,6 +157,17 @@ def make_project(root: Path, parts: Mapping[str, str], *, name: str = "g14c") ->
     parts_dir.mkdir(exist_ok=True)
     for part, script in parts.items():
         (parts_dir / f"{part}.py").write_text(script, encoding="utf-8")
+    # Valid engine/CLI/review fixtures explicitly pin consumed CAM registries.
+    # Unpinned negative cases remove these pins and assert registry_unpinned.
+    from hephaestus.core.registry._pins import RegistryPin, write_pins
+
+    write_pins(
+        root,
+        {
+            kind: RegistryPin(kind, f"bundled:{kind}", merkle_digest(REGISTRIES / kind))
+            for kind in ("tools", "materials")
+        },
+    )
     return load_project(root)
 
 
@@ -184,11 +195,17 @@ def open_bench_project(root: Path) -> tuple[ProjectLayout, OpStore]:
 
 
 def tools_index() -> ToolsIndex:
-    return ToolsIndex(load_registry(REGISTRIES / "tools"))
+    return ToolsIndex(
+        load_registry(REGISTRIES / "tools", expected_digest=merkle_digest(REGISTRIES / "tools"))
+    )
 
 
 def materials_index() -> MaterialsIndex:
-    return MaterialsIndex(load_registry(REGISTRIES / "materials"))
+    return MaterialsIndex(
+        load_registry(
+            REGISTRIES / "materials", expected_digest=merkle_digest(REGISTRIES / "materials")
+        )
+    )
 
 
 # --------------------------------------------------------------------------
@@ -348,7 +365,9 @@ def declare_occlusion_setup(cam: CamState) -> None:
     cam.fixtures.declare(fixture_entry(id="fx-occ"))
     cam.wcs.declare(wcs_entry("occpart", id="w-occ"))
     cam.setups.declare(setup_entry(id="s-occ", stock="st-occ", fixture="fx-occ", wcs="w-occ"))
-    cam.operations.declare(drill_op("occpart", "drill_deep", id="op-first", setup="s-occ", depth_mm=3.0))
+    cam.operations.declare(
+        drill_op("occpart", "drill_deep", id="op-first", setup="s-occ", depth_mm=3.0)
+    )
     cam.operations.declare(
         {
             "id": "op-second",
@@ -364,9 +383,7 @@ def declare_occlusion_setup(cam: CamState) -> None:
     )
 
 
-def declare_deep_setup(
-    cam: CamState, *, tall_stock: bool = True, stepdown_mm: float = 4.0
-) -> None:
+def declare_deep_setup(cam: CamState, *, tall_stock: bool = True, stepdown_mm: float = 1.5) -> None:
     """The §5.5 narrowing fixture on ``deep`` (shank inside the stock envelope)."""
     extents = [30.0, 20.0, 40.0] if tall_stock else [30.0, 20.0, 6.0]
     cam.stock.declare(stock_entry("deep", id="st-deep", extents_mm=extents))

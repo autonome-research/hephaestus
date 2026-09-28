@@ -322,6 +322,10 @@ class ToolsIndex:
                 raise ValidationError(f"{source}: duplicate tool id {tool_id!r}", kind="contract")
             self._tools[tool_id] = record
 
+    @property
+    def pinned(self) -> bool:
+        return self._registry is not None and self._registry.pinned
+
     def ids(self) -> tuple[str, ...]:
         return tuple(sorted(self._tools))
 

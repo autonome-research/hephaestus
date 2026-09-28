@@ -162,6 +162,10 @@ class MaterialsIndex:
                 digest=registry.digest,
             )
 
+    @property
+    def pinned(self) -> bool:
+        return self._registry is not None and self._registry.pinned
+
     def ids(self) -> tuple[str, ...]:
         return tuple(sorted(self._materials))
 

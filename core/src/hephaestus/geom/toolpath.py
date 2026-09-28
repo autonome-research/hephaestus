@@ -52,7 +52,9 @@ harness approximated.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any, Final, Literal
 
 from hephaestus.core.cutfile import COORD_DECIMALS, ring_points
@@ -151,10 +153,19 @@ class Move:
                 f"move kind {self.kind!r} is outside the closed vocabulary "
                 f"({', '.join(MOVE_KINDS)}) — CAM.md §4.2"
             )
+        for name in ("x", "y", "z", "i", "j", "feed_mm_min"):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            try:
+                valid = not isinstance(value, bool) and math.isfinite(value)
+            except (OverflowError, TypeError):
+                valid = False
+            if not valid or (name == "feed_mm_min" and value <= 0):
+                raise ValueError(f"move {name} must be finite (and feeds positive)")
         if (self.i is not None or self.j is not None) and self.kind not in ("arc_cw", "arc_ccw"):
             raise ValueError(
-                f"move kind {self.kind!r} carries no arc centre — i/j are arc fields "
-                "(CAM.md §4.2)"
+                f"move kind {self.kind!r} carries no arc centre — i/j are arc fields (CAM.md §4.2)"
             )
 
     def to_json(self) -> dict[str, JSONValue]:
@@ -262,8 +273,12 @@ def _kernel_offset(wire: Any, distance: float) -> list[Any]:
     gate injects into ``offset_2d``.
     """
     from build123d import Wire
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # pyright: ignore[reportAttributeAccessIssue]
-    from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffset  # pyright: ignore[reportAttributeAccessIssue]
+    from OCP.BRepBuilderAPI import (
+        BRepBuilderAPI_Transform,  # pyright: ignore[reportAttributeAccessIssue]
+    )
+    from OCP.BRepOffsetAPI import (
+        BRepOffsetAPI_MakeOffset,  # pyright: ignore[reportAttributeAccessIssue]
+    )
     from OCP.GeomAbs import GeomAbs_JoinType  # pyright: ignore[reportAttributeAccessIssue]
     from OCP.TopAbs import TopAbs_ShapeEnum  # pyright: ignore[reportAttributeAccessIssue]
     from OCP.TopExp import TopExp_Explorer  # pyright: ignore[reportAttributeAccessIssue]
@@ -345,7 +360,13 @@ def tool_fits(boundary: Any, tool_radius_mm: float) -> bool:
     return False
 
 
-def offset_ladder(boundary: Any, *, tool_radius_mm: float, stepover_mm: float) -> LadderResult:
+def offset_ladder(
+    boundary: Any,
+    *,
+    tool_radius_mm: float,
+    stepover_mm: float,
+    on_loop: Callable[[OffsetLoop], None] | None = None,
+) -> LadderResult:
     """The concentric clearing ladder over one closed boundary (CAM.md §4.1).
 
     Emits loop ``k`` at inward distance ``tool_radius_mm + k * stepover_mm``
@@ -390,7 +411,10 @@ def offset_ladder(boundary: Any, *, tool_radius_mm: float, stepover_mm: float) -
                     loop_index=index, distance_mm=distance, reason=reason
                 ),
             )
-        loops.extend(sorted(rung, key=lambda loop: loop.points))
+        for loop in sorted(rung, key=lambda loop: loop.points):
+            if on_loop is not None:
+                on_loop(loop)
+            loops.append(loop)
         index += 1
 
 
@@ -556,10 +580,8 @@ def sample_count(moves: MoveList | tuple[Move, ...], step_mm: float) -> int:
     for move in items:
         if move.kind in ("rapid", "linear", "arc_cw", "arc_ccw"):
             if previous is not None:
-                length = math.hypot(
-                    move.x - previous.x, move.y - previous.y, move.z - previous.z
-                )
-                total += max(2, math.ceil(length / step_mm) + 1)
+                length = math.hypot(move.x - previous.x, move.y - previous.y, move.z - previous.z)
+                total += max(2, math.ceil(Fraction(length) / Fraction(step_mm)) + 1)
             previous = move
     return total
 

@@ -62,7 +62,7 @@ it — amending a document before its machinery exists is doc drift
 | `script_contract.md` §6 | The project-scope `CHECKS` measurement facade gains `m.program(setup_id)` — the read surface of §5.9's result record — on the `m.sweep` precedent (`KINEMATICS.md` §4). The part-scope facade does not carry it. *(Landed 2026-09-02 with 14C: `ProgramFacts` on the facade, the `SnapshotProgramContext` frozen-snapshot resolver, the part-scope evaluation-time refusal, and `cam_sim_timeout` → unverifiable.)* | 14C (landed 2026-09-02) |
 | `VALIDATION.md` §5 | The termination reviewer receives `ProgramStatus` (§5.9); a CAM check in any non-success state, and any `unresolvable` setup, is a **blocking finding by rule**, stamped from the engine's status and never solicited from the reviewer — the never-green invariant extended a third time, the same mechanism as the constraint rule (`VALIDATION.md:308-315`) and the motion rule (`:317-330`). *(Landed 2026-09-02 with 14C: `program_status` / `program_review_findings` in the review layer, the context's `programs` field, and reviewer-supplied CAM verdicts filed as unknown.)* | 14C (landed 2026-09-02) |
 | `COMPARE.md` §1 | `solid_diff` gains no new function. The **amendment is a stated restriction**: for material-removal verification the `iou` field of `VolumeDiff` is not a legal threshold (§5.3), and §1's "thresholds do not live here" sentence gains the CAM-side owner. `COMPARE.md` §4's "no mesh-based comparison path" is unchanged and this spec adds none. *(Landed 2026-09-02 with 14C: the stated restriction sits in `COMPARE.md` §1 under the "thresholds do not live here" sentence, and the two line citations the insertion moved were re-resolved.)* | 14C (landed 2026-09-02) |
-| `architecture.md` §3.6 (registries) | A **fifth registry kind**, `tools`, added to `BUNDLED_KINDS` / `RegistryKind` (`core/src/hephaestus/core/registry/_layout.py:38-41`), and a **sixth**, `posts`, for controller dialects (§7). Both are content-hash-pinned by the existing Merkle digest (`registry/_digest.py:53-71`) and the existing `[registries]` pin table (`registry/_pins.py:41-52`); neither adds a fetch, verify or pin mechanism. *(The `tools` half landed 2026-09-02 with 14A: the fifth kind is in `BUNDLED_KINDS`/`RegistryKind`, the bundled `registries/tools/` tree ships, and `architecture.md` §3.6 carries the bullet. `posts` remains 14D, deferred.)* | 14A (`tools`, landed 2026-09-02), 14D (`posts`) |
+| `architecture.md` §3.6 (registries) | A **fifth registry kind**, `tools`, added to `BUNDLED_KINDS` / `RegistryKind` (`core/src/hephaestus/core/registry/_layout.py:38-44`), and a **sixth**, `posts`, for controller dialects (§7). Both are content-hash-pinned by the existing Merkle digest (`registry/_digest.py:74-108`) and the existing `[registries]` pin table (`registry/_pins.py:41-52`); neither adds a fetch, verify or pin mechanism. *(The `tools` half landed 2026-09-02 with 14A: the fifth kind is in `BUNDLED_KINDS`/`RegistryKind`, the bundled `registries/tools/` tree ships, and `architecture.md` §3.6 carries the bullet. `posts` remains 14D, deferred.)* | 14A (`tools`, landed 2026-09-02), 14D (`posts`) |
 | `registries/dfm/registry.toml` | Two new packs, `cnc_mill` and `cnc_router` (§6), closing the documented hole that `cnc_router` is the default `part.process` written by `heph init` (`core/src/hephaestus/core/cli_init.py:64`). **`cnc_router` shipped as issue #28** (existing DFM machinery, no CAM, no mill pack). *(`cnc_mill` landed 2026-09-02 with 14A: five §6.2 rules on the existing machinery, and the `core/tests/test_dfm_packs.py` index inversion is paid.)* | 14A (landed 2026-09-02) |
 | `registries/materials/*.json` | `al-6061.json` and `plywood-baltic-birch.json` gain a **declared** machining block (§6.2). The prose in `al-6061.json`'s `notes` — "3 mm end mill => 1.5 mm minimum internal radius", "pockets deeper than about 4x the tool diameter chatter", "thin webs below roughly 1 mm distort" — stays as prose *and* becomes numbers a predicate reads. Contextual notes are never machine-checkable (`architecture.md:406-410`); that is exactly the defect this closes. *(Landed 2026-09-02 with 14A: both records carry the block, `Material.machining` parses it as typed floats and refuses prose, and the mill predicates read the material's declared numbers over the pack defaults.)* | 14A (landed 2026-09-02) |
 | `verification.md` "Performance budgets (Tier 1)" (`verification.md:210-218`) | One new budget, and an honest one: **`check_program` on the reference setup ≤ 120 s wall clock**, which is 4× the reference-shelf full-build budget and is the first budget in the mission that is not sub-30 s. §5.8 states why, and states plainly that if the reference setup cannot meet it the *gate is tightened by shrinking the reference setup*, never by raising the budget — budgets tighten, never loosen, by amendment (`verification.md:218`). The budget is paired with clause (G14C-12), which counts the collision check's OCCT booleans as a function of sample count, so the number bounds a curve rather than one fixture. *(Landed 2026-09-02 with 14C: the budget row is in `verification.md`'s Tier 1 list, paired in its own text with the counted-curve clause.)* | 14C (landed 2026-09-02) |
@@ -254,7 +254,7 @@ and a thrown part.
 ### 1.3 The severity vocabulary is new, because the existing one means something else
 
 A DFM pack rule's `severity` is `error | warning | info`
-(`core/src/hephaestus/core/registry/_dfm.py:51`), and an `error` there means
+(`core/src/hephaestus/core/registry/_dfm.py:54`), and an `error` there means
 *"this will not manufacture well."* A CAM finding that borrowed that word for
 *"this will crash"* would collide two meanings inside one closed vocabulary and
 quietly degrade both — the DFM reader learns to treat `error` as survivable, and
@@ -574,6 +574,15 @@ taxonomy, extended, not replaced). `z_zero` is `stock_top | part_top | datum`,
 declared, never guessed — a Z zero the harness picked is the single fastest way
 to bury a cutter in a vise.
 
+Implementation coordinate convention: resolved motion is in a right-handed
+WCS, with +Z toward the declared spindle. X is world X except for ±X
+spindles, where it is world Y; Y is Z cross X. The resolved datum's
+bounding-box minimum fixes lateral zero. `datum` retains its axial zero;
+`stock_top` / `part_top` use the corresponding extreme toward the spindle.
+The resolved frame is reported, and stock, target, tool and scene are expressed
+in that same frame for checking. This convention defines arithmetic, not a
+machine placement or an operator-safety claim.
+
 ### 3.5 The tool library is a new registry kind, `tools`
 
 Shape precedent is exact: `registries/parts/screw_socket_head_m5/part.json`
@@ -613,7 +622,7 @@ is the same object with different fields:
   header verbatim.
 - The registry rides the existing machinery with no new mechanism: Merkle digest
   over path+content so "a rename is as detectable as an edit"
-  (`core/src/hephaestus/core/registry/_digest.py:53-71`), pinned in
+  (`core/src/hephaestus/core/registry/_digest.py:74-108`), pinned in
   `hephaestus.toml`'s `[registries]` table (`registry/_pins.py:41-52`),
   `heph registry list|pin|update|verify` unchanged.
 - **The `tools` registry carries no executable content.** Unlike `parts`
@@ -1226,7 +1235,7 @@ findings with correct rule ids, offending tags, and resolved source artifact"
 A controller dialect is exactly the shape the registry format was built for: a
 versioned directory with a manifest, fetched from a git URL or local path, pinned
 in `hephaestus.toml` by a Merkle digest over the tree, re-pinned only explicitly
-(`architecture.md` §3.6; `registry/_digest.py:53-71`; `registry/_pins.py:41-52`).
+(`architecture.md` §3.6; `registry/_digest.py:74-108`; `registry/_pins.py:41-52`).
 A post is materially the same kind of object as a DFM pack: a table of named
 parameters plus a small amount of emission behaviour. The laser pack states the
 governing principle for exactly this case: "Override them by publishing a fork of
@@ -1411,7 +1420,7 @@ assuming it.
 **Registries and data (14A)**
 
 1. A fifth registry kind `tools` — `BUNDLED_KINDS` and `RegistryKind`
-   (`registry/_layout.py:38-41`), its record schema, loader and validation.
+   (`registry/_layout.py:38-44`), its record schema, loader and validation.
    *(New. The digest, pin and verify machinery is reused unchanged.)*
 2. A bundled `tools` registry with at least the cutters the gate fixtures need,
    each with a mandatory `holder` block and `simplifications`. *(New content.)*
@@ -1599,7 +1608,7 @@ sub-stage.
    (`registry/_layout.py:70-72` shape).
 2. A tampered `tools` tree fails its Merkle digest and refuses to load; a
    **renamed** file fails it too (path is bound into the leaf,
-   `_digest.py:53-71`).
+   `_digest.py:74-108`).
 3. A tool record with no `holder` block is refused at load, by name.
 4. A tool record with a `feeds` entry lacking `source` is refused at load.
 5. Both new DFM packs load: every `rule_id` is `<process>.<name>` and unique, and
@@ -1807,7 +1816,7 @@ sub-stage.
     carries its `_at_samples` suffix. The header is **not** this clause's
     subject; it ships in 14D and clause (G14D-16) lints it.
 19. The CAM severity set and the DFM severity set are **disjoint**, asserted as
-    sets (`_dfm.py:51`).
+    sets (`_dfm.py:54`).
 20. Reviewer context carries `ProgramStatus`; each non-success verdict, each
     `crash_risk` finding and each `unresolvable` setup produces a blocking
     finding by rule under the FakeModel harness, and a reviewer-supplied verdict

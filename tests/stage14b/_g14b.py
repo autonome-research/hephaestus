@@ -62,7 +62,7 @@ from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
 from hephaestus.core.project_store.cam import CamState
 from hephaestus.core.project_store.layout import ProjectLayout, load_project, open_store
 from hephaestus.core.project_store.publication import Publisher
-from hephaestus.core.registry import MaterialsIndex, load_registry
+from hephaestus.core.registry import MaterialsIndex, load_registry, merkle_digest
 from hephaestus.core.registry._tools import ToolsIndex
 from opstore.types import JSONValue
 
@@ -152,11 +152,17 @@ def open_bench_project(root: Path) -> tuple[ProjectLayout, OpStore]:
 
 
 def tools_index() -> ToolsIndex:
-    return ToolsIndex(load_registry(REGISTRIES / "tools"))
+    return ToolsIndex(
+        load_registry(REGISTRIES / "tools", expected_digest=merkle_digest(REGISTRIES / "tools"))
+    )
 
 
 def materials_index() -> MaterialsIndex:
-    return MaterialsIndex(load_registry(REGISTRIES / "materials"))
+    return MaterialsIndex(
+        load_registry(
+            REGISTRIES / "materials", expected_digest=merkle_digest(REGISTRIES / "materials")
+        )
+    )
 
 
 # --------------------------------------------------------------------------

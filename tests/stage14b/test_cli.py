@@ -44,9 +44,7 @@ def project_cwd(tmp_path: Path) -> Any:
         os.chdir(previous)
 
 
-def test_heph_cam_human_tables(
-    project_cwd: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_heph_cam_human_tables(project_cwd: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert heph_main(["cam"]) == 0
     out = capsys.readouterr().out
     for section in ("setups:", "stock:", "fixtures:", "wcs:", "operations:"):
