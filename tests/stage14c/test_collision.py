@@ -223,7 +223,9 @@ def test_boolean_count_equals_samples_times_bodies_times_scene_exactly_twice(
     finer = _check(layout, store, collision_subsample=2).collision.to_json()
 
     # The collision grid is the DECLARED subsample of the simulation grid.
-    grid_total = 37  # the drill plunge's placements: ceil(9/0.25) + 1
+    # CAM.md §5.5: initial destination + plunge + rapid retract. Previously
+    # this assertion counted only cutting samples and missed travel entirely.
+    grid_total = 1 + 37 + 37  # each segment: ceil(9/0.25) + 1
     assert default["subsample"] == CAM_COLLISION_SUBSAMPLE
     assert default["samples_evaluated"] == len(range(0, grid_total, CAM_COLLISION_SUBSAMPLE))
     assert finer["samples_evaluated"] == len(range(0, grid_total, 2))
@@ -248,8 +250,8 @@ def test_a_coarser_subsample_override_is_refused_and_one_is_accepted(
     assert "downward only" in caught.value.message
     # An operator may declare 1 and pay for the full grid (§5.5).
     full = _check(layout, store, collision_subsample=1).collision.to_json()
-    assert full["samples_evaluated"] == 37
-    assert full["booleans_evaluated"] == 37 * 2 * 1
+    assert full["samples_evaluated"] == 75  # includes rapid retract and first destination
+    assert full["booleans_evaluated"] == 75 * 2 * 1
 
 
 def test_collision_sample_cap_exceeded_fires_at_generation_naming_the_total(
@@ -284,7 +286,9 @@ def test_the_collision_grid_is_the_declared_subsample_of_the_simulation_grid(
         layout, store, "s-op1", **check_kwargs(), scratch=scratch, resolver=resolver
     )
     program = generate_setup(resolved)
-    placements = grid_placements(program.operations[0].moves, resolved.operations[0].step_mm)
+    placements = grid_placements(
+        program.operations[0].moves, resolved.operations[0].step_mm, include_rapids=True
+    )
     expected = math.ceil(len(placements) / CAM_COLLISION_SUBSAMPLE)
     collision = _check(layout, store).collision.to_json()
     assert collision["samples_evaluated"] == expected

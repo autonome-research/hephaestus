@@ -52,12 +52,18 @@ import os
 import tempfile
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, cast
 
 from hephaestus.core.assembly import AnchorResolver, PartGeometry, UnresolvableAnchorError
-from hephaestus.core.cam_text import CamPost, RoundTripReport, parse_program, round_trip
+from hephaestus.core.cam_text import (
+    CamPost,
+    RoundTripReport,
+    emit_program,
+    parse_program,
+    round_trip,
+)
 from hephaestus.core.errors import ValidationError
 from hephaestus.core.machining import (
     MachiningError,
@@ -162,6 +168,7 @@ NOT_CHECKED: Final[tuple[str, ...]] = (
     "enclosure",
     "axis_travel_limits",
     "tool_changer",
+    "approach_before_first_declared_endpoint",
 )
 
 #: THE parser (CAM.md §5.2, §11 item 32): the simulator consumes exactly what
@@ -262,7 +269,7 @@ def simulation_provenance() -> dict[str, JSONValue]:
     import OCP
 
     return {
-        "container_image": os.environ.get("HEPHAESTUS_CI_IMAGE", "unpinned"),
+        "container_image": os.environ.get("HEPHAESTUS_CI_IMAGE_DIGEST", "unpinned"),
         "occt_version": str(getattr(OCP, "__version__", "unknown")),
     }
 
@@ -272,26 +279,50 @@ def simulation_provenance() -> dict[str, JSONValue]:
 
 
 def grid_placements(
-    moves: MoveList | Sequence[Move], step_mm: float
+    moves: MoveList | Sequence[Move],
+    step_mm: float,
+    *,
+    include_rapids: bool = False,
+    start: Move | None = None,
 ) -> tuple[tuple[int, tuple[float, float, float]], ...]:
     """The simulation grid: ``(move index, point)`` per sampled tool placement.
 
-    Exactly :func:`hephaestus.geom.toolpath.swept_solid`'s enumeration —
-    cutting segments only, ``max(2, ceil(length/step) + 1)`` samples per
-    segment — factored out so the collision grid can be a **declared
-    subsample of the simulation grid** (§5.5) rather than a second sampling
-    with its own drift.
+    ``max(2, ceil(length/step) + 1)`` samples per segment. Removal uses
+    cutting segments; collision includes rapid travel and the initial declared
+    destination. ``start`` carries the prior operation's last position so
+    inter-operation travel cannot disappear. Circular/helical moves follow
+    their declared centre and sweep, never the endpoint chord.
     """
     if step_mm <= 0.0 or not math.isfinite(step_mm):
         raise ValueError(f"step_mm must be a positive length (got {step_mm})")
     items = moves.moves if isinstance(moves, MoveList) else tuple(moves)
     out: list[tuple[int, tuple[float, float, float]]] = []
-    previous: Move | None = None
+    previous: Move | None = start
     for index, move in enumerate(items):
         if move.kind not in ("rapid", "linear", "arc_cw", "arc_ccw"):
             continue
-        if previous is not None and move.kind != "rapid":
+        if previous is None and include_rapids:
+            out.append((index, (move.x, move.y, move.z)))
+        if previous is not None and (include_rapids or move.kind != "rapid"):
             length = math.hypot(move.x - previous.x, move.y - previous.y, move.z - previous.z)
+            arc = move.kind in ("arc_cw", "arc_ccw")
+            angle = sweep = radius = cx = cy = 0.0
+            if arc:
+                if move.i is None or move.j is None:
+                    raise CamCheckError("arc has no declared centre", reason="unverifiable_motion")
+                cx, cy = previous.x + move.i, previous.y + move.j
+                radius = math.hypot(move.i, move.j)
+                if radius == 0 or not math.isclose(
+                    radius, math.hypot(move.x - cx, move.y - cy), abs_tol=1e-6
+                ):
+                    raise CamCheckError("arc radii disagree", reason="unverifiable_motion")
+                angle = math.atan2(previous.y - cy, previous.x - cx)
+                end = math.atan2(move.y - cy, move.x - cx)
+                sweep = ((angle - end) if move.kind == "arc_cw" else (end - angle)) % math.tau
+                sweep = sweep or math.tau
+                if move.kind == "arc_cw":
+                    sweep = -sweep
+                length = math.hypot(radius * sweep, move.z - previous.z)
             count = max(2, math.ceil(length / step_mm) + 1)
             for sample in range(count):
                 t = sample / (count - 1)
@@ -299,8 +330,12 @@ def grid_placements(
                     (
                         index,
                         (
-                            previous.x + t * (move.x - previous.x),
-                            previous.y + t * (move.y - previous.y),
+                            cx + radius * math.cos(angle + t * sweep)
+                            if arc
+                            else previous.x + t * (move.x - previous.x),
+                            cy + radius * math.sin(angle + t * sweep)
+                            if arc
+                            else previous.y + t * (move.y - previous.y),
                             previous.z + t * (move.z - previous.z),
                         ),
                     )
@@ -654,6 +689,25 @@ def _placed_body(
     return Pos(*point) * oriented
 
 
+def _collision_grid(
+    resolved: ResolvedSetup, program: SetupProgram
+) -> list[tuple[str, int, tuple[float, float, float]]]:
+    steps = {op.entry.id: op.step_mm for op in resolved.operations}
+    grid: list[tuple[str, int, tuple[float, float, float]]] = []
+    previous: Move | None = None
+    offset = 0
+    for op in program.operations:
+        for index, point in grid_placements(
+            op.moves, steps[op.op_id], include_rapids=True, start=previous
+        ):
+            grid.append((op.op_id, offset + index, point))
+        for move in op.moves:
+            if move.kind in ("rapid", "linear", "arc_cw", "arc_ccw"):
+                previous = move
+        offset += len(op.moves)
+    return grid
+
+
 def collision_check(
     resolved: ResolvedSetup,
     program: SetupProgram,
@@ -692,7 +746,6 @@ def collision_check(
     # Collect this setup's collision grid: the declared subsample of the
     # simulation grid, in program order, each sample bound to its operation's
     # own tool bodies.
-    grid: list[tuple[str, int, tuple[float, float, float]]] = []
     solids: dict[str, ToolSolid] = {}
     for op_program in program.operations:
         if not op_program.moves:
@@ -726,9 +779,7 @@ def collision_check(
                 holder_diameter_mm=holder.diameter_mm,
                 holder_length_mm=holder.length_mm,
             )
-        for move_index, point in grid_placements(op_program.moves, operation.step_mm):
-            grid.append((operation.entry.id, move_index, point))
-    collision_grid = grid[::subsample]
+    collision_grid = _collision_grid(resolved, program)[::subsample]
 
     rotation = (0.0, 0.0, 0.0)  # tool, motion and scene all use resolved WCS
     stock_top = resolved.stock_wcs_max_mm[2]
@@ -873,6 +924,15 @@ def _balanced_fuse(shapes: list[Any]) -> Any:
 
 
 def _sim_child(conn: Any, spec: Mapping[str, Any]) -> None:  # pragma: no cover
+    try:
+        _sim_child_run(conn, spec)
+    except Exception as exc:
+        conn.send(("refusal", ("removal_boolean_failed", str(exc))))
+    finally:
+        conn.close()
+
+
+def _sim_child_run(conn: Any, spec: Mapping[str, Any]) -> None:  # pragma: no cover
     """One setup's removal simulation, where a kill cannot take the session down.
 
     Runs in a spawned subprocess (the ``COMPARE.md`` §5 pattern, the
@@ -920,13 +980,18 @@ def _sim_child(conn: Any, spec: Mapping[str, Any]) -> None:  # pragma: no cover
                 x=float(item.get("x", 0.0)),
                 y=float(item.get("y", 0.0)),
                 z=float(item.get("z", 0.0)),
+                i=item.get("i"),
+                j=item.get("j"),
             )
             for item in cast("Sequence[Mapping[str, Any]]", op_spec["moves"])
         )
         placements = grid_placements(moves, float(op_spec["step_mm"]))
         placed = [Pos(*point) * cutter for _, point in placements]
         if placed:
-            swept_parts.append(_balanced_fuse(placed))
+            swept_op = _balanced_fuse(placed)
+            if not swept_op.is_valid:
+                raise ValueError(f"operation {op_spec['op']}: sampled tool union is invalid")
+            swept_parts.append(swept_op)
         samples_total += len(placements)
         conn.send(
             (
@@ -943,6 +1008,8 @@ def _sim_child(conn: Any, spec: Mapping[str, Any]) -> None:  # pragma: no cover
         conn.close()
         return
     swept = _balanced_fuse(swept_parts)
+    if not swept.is_valid:
+        raise ValueError("sampled tool union is invalid")
     removed = _removal_boolean(stock, swept, fault)
     volume = 0.0
     if removed is not None:
@@ -950,7 +1017,7 @@ def _sim_child(conn: Any, spec: Mapping[str, Any]) -> None:  # pragma: no cover
             volume = float(removed.volume)
         except Exception:
             volume = 0.0
-    if removed is None or volume <= 0.0:
+    if removed is None or volume <= 0.0 or not removed.is_valid:
         conn.send(
             (
                 "refusal",
@@ -1314,14 +1381,30 @@ def check_setup(
             refused_ops[op_program.op_id] = dict(refusal)
             refusals.append(dict(refusal))
 
+    trip: RoundTripReport | None = None
+    if program.move_list.moves:
+        text = emit_program(program.move_list, post)
+        trip = round_trip(program.move_list, post, emitter=lambda _moves, _post: text)
+        if trip.verdict == "round_trip_identical":
+            # Simulate the actual parsed bytes. Only provenance is reattached;
+            # unrounded internal coordinates must never bypass the parser.
+            parsed = PARSER(text)
+            moves = tuple(
+                replace(got, op_id=original.op_id, feed_source=original.feed_source)
+                for got, original in zip(parsed.moves, program.move_list.moves, strict=True)
+            )
+            program = replace(
+                program,
+                move_list=MoveList(moves=moves),
+                operations=tuple(
+                    replace(op, moves=tuple(m for m in moves if m.op_id == op.op_id))
+                    for op in program.operations
+                ),
+            )
+
     # Generation-time collision cap: the collision grid's own total in its own
     # dimension (§5.5) — checked here, before any boolean runs.
-    grid_total = 0
-    for op_program in program.operations:
-        if not op_program.moves:
-            continue
-        operation = next(op for op in resolved.operations if op.entry.id == op_program.op_id)
-        grid_total += len(grid_placements(op_program.moves, operation.step_mm))
+    grid_total = len(_collision_grid(resolved, program))
     collision_total = len(range(0, grid_total, subsample))
     collision_capped = collision_total > CAM_COLLISION_SAMPLES_MAX
     if collision_capped:
@@ -1344,7 +1427,6 @@ def check_setup(
     # -- the cheap, exhaustive halves FIRST (§5.8) --------------------------
     active_ops = tuple(entry.entry for entry in resolved.operations)
     coverage = coverage_check(resolved, active_ops, refused_ops, resolver)
-    trip = round_trip(program.move_list, post) if program.move_list.moves else None
     op_facts = _feed_facts(resolved, program)
     findings: list[Mapping[str, JSONValue]] = []
     for occlusion in coverage.occlusions:
@@ -1392,7 +1474,7 @@ def check_setup(
 
     # -- collision (declared scene only, §5.5) ------------------------------
     collision: CollisionReport | None = None
-    if not collision_capped:
+    if not collision_capped and trip is not None and trip.verdict == "round_trip_identical":
         fixture = resolved.fixture
         try:
             scene = resolve_scene(resolved, fixture, resolver)
@@ -1414,6 +1496,8 @@ def check_setup(
     simulation: SimulationReport | None = None
     if (
         simulate
+        and trip is not None
+        and trip.verdict == "round_trip_identical"
         and program.move_list.moves
         and not any(r.get("reason") == "sample_cap_exceeded" for r in refusals)
     ):
@@ -1445,13 +1529,18 @@ def check_setup(
                             for op in resolved.operations
                             if op.entry.id == op_program.op_id
                         ),
-                        # Untruncated coordinates on purpose: ``Move.to_json``
-                        # rounds to COORD_DECIMALS, and a swept surface
-                        # displaced ~1e-6 from the design face it should
-                        # coincide with turns an exact-coincidence boolean
-                        # into a sliver case the kernel can refuse.
+                        # Parsed coordinates, not the pre-post internal path.
+                        # A rounded sliver may refuse; it must not be hidden by
+                        # simulating a different path than the round-trip read.
                         "moves": [
-                            {"kind": move.kind, "x": move.x, "y": move.y, "z": move.z}
+                            {
+                                "kind": move.kind,
+                                "x": move.x,
+                                "y": move.y,
+                                "z": move.z,
+                                "i": move.i,
+                                "j": move.j,
+                            }
                             for move in op_program.moves
                         ],
                     }

@@ -824,6 +824,7 @@ correctly-cleared pocket end in a named refusal, and would put clause (G14B-2)
 and clause (G14B-16) in direct contradiction.
 
 **Verification time** — `invalid_cam_timeout` (a nonfinite, nonpositive, or above-default ceiling),
+`unverifiable_motion` (an arc with missing or inconsistent centre/radius),
 `cam_sim_child_died` (worker exit without a terminal result, distinct from an
 elapsed deadline), `removal_boolean_failed` (a null or failed boolean;
 `CompareBooleanError` at `core/src/hephaestus/geom/compare.py:433`, coined for
@@ -905,6 +906,12 @@ The emitted program text is parsed back by **the same parser the simulator
 uses**, and the parsed move list must equal the pre-post internal move list
 exactly. Verdict `round_trip_identical` / `round_trip_diverged`, with the first
 divergent move named on both sides.
+
+The simulation consumes those same parsed bytes, with operation and feed
+provenance reattached only after exact round-trip agreement. It never substitutes
+unrounded internal coordinates to avoid a kernel failure. Invalid intermediate
+tool unions or removal solids refuse `removal_boolean_failed` rather than
+reporting a partial or invalid solid as a measurement.
 
 Post-processor bugs are a large fraction of real crashes — a wrong plane select,
 an I/J-versus-R arc, a modal feed that never got cancelled, a work offset that
@@ -1050,6 +1057,12 @@ sample and the depth in mm. It is decidable from declared numbers with no
 boolean at all, it is the signal an operator actually wants ("your holder is
 going into the material"), and filing it as advisory rather than as a collision
 is what keeps §1.1's vocabulary honest: it is not evidence of contact.
+
+The placement grid follows declared arcs, not their endpoint chords. Collision
+includes rapid/retract and inter-operation travel, plus the first declared
+endpoint; removal consumes only cutting placements on that grid. No starting
+machine pose is declared: `approach_before_first_declared_endpoint` is explicitly
+not checked. This tightens coverage without increasing either cap.
 
 **The collision grid is its own grid, with its own cap.** Collision cost is
 exactly `collision_samples_evaluated × |checked bodies| × |scene bodies|` OCCT
