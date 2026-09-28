@@ -918,15 +918,11 @@ def _generate_operation(
             data={"operation": op.id},
         )
     _, _, z_face = _face_top(resolved.feature_shape)
-    # A POCKET operation's tag names the pocket FLOOR the design already
-    # carries (§3.7's prefix table tags the feature, not the blank), so the
-    # material to clear stands ABOVE the tagged face: the levels descend from
-    # ``floor + depth`` and finish exactly at the floor. A FACE operation's
-    # tag names the surface being faced, so its levels descend below the tag
-    # — found by Gate G14C's removal simulation, whose booleans are the first
-    # consumer of the generated Z placements (the 14B clauses assert ladder
-    # counts, which are Z-invariant).
-    z_top = z_face + op.depth_mm if op.kind == "pocket" else z_face
+    # The tagged floor is the design target, NOT the depth command's origin.
+    # Entry is the independently declared stock top in WCS. Deriving entry
+    # from floor + depth silently turns every shallow declaration into a
+    # full-depth plunge and defeats both the rest check and the DOC limit.
+    z_top = safe_z_floor - SAFE_Z_CLEARANCE_MM if op.kind == "pocket" else z_face
     safe_z = max(safe_z_floor, z_top + SAFE_Z_CLEARANCE_MM)
     if op.kind == "profile":
         _check_cut_parameters(resolved)
