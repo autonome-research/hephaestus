@@ -1605,7 +1605,7 @@ sub-stage.
 
 1. The `tools` registry kind loads, validates, and is refused when malformed;
    an unknown kind is refused naming the valid kinds
-   (`registry/_layout.py:70-72` shape).
+   (`registry/_layout.py:73-78` shape).
 2. A tampered `tools` tree fails its Merkle digest and refuses to load; a
    **renamed** file fails it too (path is bound into the leaf,
    `_digest.py:74-108`).
