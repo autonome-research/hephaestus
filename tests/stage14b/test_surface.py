@@ -38,6 +38,7 @@ from hephaestus.agent_bridge.dispatch import (
     ToolDispatcher,
 )
 from hephaestus.contract import toolgen, tools_decl
+from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
 from hephaestus.core.project_store.layout import load_project, open_store
 from hephaestus.core.project_store.store import ProjectStore
 from hephaestus.testing.tools_fixture import Project
@@ -73,7 +74,7 @@ def wired(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Project]:
     make_project(root, BENCH_PARTS)
     layout = load_project(root)
     store = open_store(layout)
-    cad = CadOps(layout, store)
+    cad = CadOps(layout, store, backend=UnsafeLocalBackend())
     project = Project(
         root=root,
         layout=layout,
@@ -167,9 +168,7 @@ def test_refusals_cross_the_surface_with_their_ledger_tokens(wired: Project) -> 
         wired.call("declare_stock", stock_entry(id="st-bad", origin_anchor="a/b"))
     assert caught.value.reason == "invalid_stock"
     with pytest.raises(DispatchError) as caught:
-        wired.call(
-            "update_setup", {"id": "s-none", "patch": {"note": "x"}, "reason": "r"}
-        )
+        wired.call("update_setup", {"id": "s-none", "patch": {"note": "x"}, "reason": "r"})
     assert caught.value.reason == "unknown_setup"
 
 

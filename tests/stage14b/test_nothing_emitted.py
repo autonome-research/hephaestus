@@ -38,6 +38,7 @@ from _g14b import (
     wcs_entry,
 )
 from hephaestus.contract import tools_decl
+from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
 from hephaestus.core.machining import generate_setup, resolve_setup
 from hephaestus.core.project_store.cam import CamState
 
@@ -109,7 +110,7 @@ def test_no_tool_in_the_surface_produces_program_text(bench_copy: tuple[Any, Any
     from hephaestus.testing.tools_fixture import Project
 
     layout, store = bench_copy
-    cad = CadOps(layout, store)
+    cad = CadOps(layout, store, backend=UnsafeLocalBackend())
     project = Project(
         root=Path(layout.root),
         layout=layout,
@@ -131,6 +132,25 @@ def test_no_tool_in_the_surface_produces_program_text(bench_copy: tuple[Any, Any
         ("read_wcs", {}),
         ("read_operations", {}),
     ]
+    for kind, entry in (
+        ("stock", stock_entry()),
+        ("fixture", fixture_entry()),
+        ("wcs", wcs_entry()),
+        ("setup", setup_entry()),
+        ("operation", operation_entry()),
+    ):
+        calls.append(
+            (
+                f"update_{kind}",
+                {
+                    "id": entry["id"],
+                    "patch": {"note": "revised"},
+                    "reason": "exercise every CAM mutation",
+                },
+            )
+        )
+    assert {tool for tool, _ in calls} == set(CAM_TOOLS)
+    before = _tree(Path(layout.root))
     for tool, arguments in calls:
         result = cast("dict[str, Any]", project.call(tool, dict(arguments), principal=orch))
         serialized = json.dumps(result)
@@ -141,6 +161,10 @@ def test_no_tool_in_the_surface_produces_program_text(bench_copy: tuple[Any, Any
         import re
 
         assert not re.search(r"\bG0?[0-3]\b\s+[XYZ]", serialized), tool
+    created = _tree(Path(layout.root)) - before
+    exports = Path(layout.root) / ".heph" / "exports"
+    assert not [path for path in created if exports in path.parents]
+    assert not [path for path in created if path.suffix.lower() in PROGRAM_SUFFIXES]
 
 
 def test_the_result_schemas_carry_no_program_shaped_field() -> None:
