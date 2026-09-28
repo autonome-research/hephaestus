@@ -103,17 +103,15 @@ def test_the_goldens_sidecar_names_the_image_and_occt_and_matches_or_pins(
     ref_root: Path,
 ) -> None:
     """The golden binds to a (container image, OCCT version) pair (§8): its
-    sidecar is asserted against the running provenance, and where the running
-    world is a different pair the comparison is SKIPPED naming the pinned
-    condition — never silently passed, never fabricated."""
+    sidecar is asserted against the running provenance. A mismatched pair
+    fails by name, never skips: required CI must not pass without evidence."""
     sidecar = json.loads(SIDECAR.read_text(encoding="utf-8"))
     running = simulation_provenance()
     assert set(sidecar) == {"container_image", "occt_version"}
-    if sidecar != running:
-        pytest.skip(
-            f"simulation golden is pinned to {sidecar} and this run is {running}; "
-            "the golden binds only inside its pinned image (CAM.md §8)"
-        )
+    assert sidecar == running, (
+        f"simulation golden is pinned to {sidecar} and this run is {running}; "
+        "the golden binds only inside its pinned image (CAM.md §8)"
+    )
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
     fresh = json.loads(_run_document(ref_root))["simulation"]
     assert fresh == golden, "the pinned-image simulation record drifted from its golden"

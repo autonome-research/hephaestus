@@ -160,7 +160,7 @@ touched anything.
 - `VALIDATION.md:392-396` — "blocking finding by rule"
 - `VALIDATION.md:67-77` — "insufficient_scan_seeds"
 - `VALIDATION.md:163-167` — "independent second solution"
-- `VALIDATION.md:510-516` — "budget = ceil"
+- `VALIDATION.md:520-530` — "budget = ceil"
 - `tool_schema.md:1076` — "No solver moves geometry"
 - `tool_schema.md:135-141` — "orchestrator-only"
 - `script_contract.md:119-140` — "PARAMS"
@@ -1384,7 +1384,7 @@ about a run, never about the design.
 
 ## 10. Bounded execution
 
-`COMPARE.md:165-189` is the pattern, and its measurement is the warning: a
+`COMPARE.md:162-187` is the pattern, and its measurement is the warning: a
 single boolean ground for ~19 h on a pathological B-rep, and five of six
 live-run infrastructure deaths ended on an unanswered `compare_solids`. The
 Stage 13 sharpening is that **the ceiling must be per iteration, not only per
@@ -1512,7 +1512,7 @@ three seeds per task is refused by name (`insufficient_solve_seeds`, the
 `insufficient_scan_seeds` construction) rather than written as a baseline.
 Each task ships prose + seeded variants (`VALIDATION.md:33-56`), dual
 independent solutions (`VALIDATION.md:163-167`), and hand-counted budgets on
-the calibration formula (`VALIDATION.md:510-516`).
+the calibration formula (`VALIDATION.md:520-530`).
 
 ## 12. What deliberately does NOT change
 

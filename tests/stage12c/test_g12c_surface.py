@@ -76,6 +76,8 @@ TOOLS_DECLARED_AFTER_STAGE_12: tuple[str, ...] = (
     "declare_operation",
     "update_operation",
     "read_operations",
+    # CAM.md §9, Stage 14C (72 -> 73): verification, still no emission.
+    "check_program",
 )
 
 

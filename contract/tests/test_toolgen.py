@@ -135,6 +135,7 @@ def test_full_tool_surface_is_73_tools() -> None:
     # one CAM measuring verb — simulate and verify, no file written, no
     # program text in any result. 14D adds ZERO — emission is an operator CLI
     # verb, and `emit_program` stays a refused reservation.
+    # Includes MESH_INGEST.md §7.2's compare_to_scan; Stage 14C adds check_program.
     assert len(tools_decl.tool_names()) == 73
     assert len(set(tools_decl.tool_names())) == 73
     assert {"record_requirements", "read_requirements", "update_requirement"} <= set(

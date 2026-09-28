@@ -505,10 +505,52 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: uv sync --dev
+      - run: uv sync --dev --frozen
       - name: review renderer prerequisites
         run: sudo apt-get install -y -q libegl1 libgl1 libgl1-mesa-dri libglx-mesa0
-      - run: uv run pytest tests/stage14a tests/stage14b tests/stage14c -q
+      - run: uv run pytest tests/stage14a tests/stage14b tests/stage14c -q --junitxml=cam-tests.xml
+      - name: retain CAM gate results, including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cam-stock-results
+          path: cam-tests.xml
+
+  # G14C-16/22 run on the declared image, not merely a stock OCCT wheel.
+  # The existing unpinned sidecar is deliberately NOT regenerated here: this
+  # required gate must stay red until genuine pinned evidence is reviewed.
+  stage14-pinned:
+    name: stage14 verification (pinned image)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: ghcr.io/autonome-research/hephaestus-ci@sha256:94dd58592d531dc6f93a18bb6d0757d553ecea6db29b963c1af38a440d06ce00
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: >-
+        --security-opt seccomp=unconfined
+        --security-opt apparmor=unconfined
+        --security-opt systempaths=unconfined
+        --cap-add SYS_ADMIN
+    env:
+      CI: "true"
+      HEPHAESTUS_CI_IMAGE_DIGEST: "sha256:94dd58592d531dc6f93a18bb6d0757d553ecea6db29b963c1af38a440d06ce00"
+    steps:
+      - uses: actions/checkout@v4
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: uv sync --dev --frozen
+      - name: pinned image identity and golden provenance
+        run: uv run pytest tests/stage14c/test_pinned_evidence.py -m pinned_image -q
+      - name: pinned determinism, boolean curve and reference budget
+        if: success() || failure()
+        run: uv run pytest tests/stage14c/test_bounded.py tests/stage14c/test_collision.py tests/stage14c/test_perf.py -q --junitxml=cam-pinned.xml
+      - name: retain pinned CAM results, including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cam-pinned-results
+          path: cam-pinned.xml
 
   # ------------------------------------ stage 12 measurements (pinned image) --
   # The lane that RE-TAKES, in the image CI pulls by digest, the four Stage 12
