@@ -57,6 +57,7 @@ import { formatRef } from "../../src/system";
 import { sessionPromptStore } from "../../src/stream/sessionPrompts";
 import { copy } from "../../src/copy";
 import { conversationStore, currentTurn } from "../../src/stream/conversation";
+import { canSendTurn, isComposable } from "../../src/stream/composerGate";
 const IDLE_EXECUTION = { epoch: "test", version: 1, run_id: null, active_run_id: null, admission_available: true, terminal: null } as const;
 import { ATTACH_CAUSES, attachDetailAdds, type AttachCause } from "../../src/api/attach";
 
@@ -415,6 +416,23 @@ describe("the DOM contract", () => {
         "images_unsupported",
       ]).toContain(reason);
     }
+  });
+
+  it("matches the authoritative disabled vocabulary and typing/Send partition in §7A.10", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const contract = readFileSync(join(here, "../../../INTERFACE.md"), "utf8")
+      .split("### 7A.10 DOM contract")[1]?.split("### 7A.11")[0] ?? "";
+    const documented = /data-disabled-reason="([^"]+)"/.exec(contract)?.[1]?.split(" | ");
+    expect(documented).toEqual([...DISABLED_REASONS, "null"]);
+    const partition = [...contract.matchAll(/^\| `([a-z_]+)` \| (yes|no) \| (blocked|create|allowed) \|/gm)]
+      .map(([, reason, typing, send]) => ({ reason, typing, send }));
+    expect(partition).toEqual([...DISABLED_REASONS, null].map(reason => ({
+      reason: reason ?? "null",
+      typing: isComposable(reason) ? "yes" : "no",
+      send: canSendTurn({ disabledReason: reason, text: "draft", sending: false })
+        ? reason === "no_session" ? "create" : "allowed"
+        : "blocked",
+    })));
   });
 
   it("mounts NO cancel while the run is not cancellable, and keeps the attribute", () => {
