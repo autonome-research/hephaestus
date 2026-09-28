@@ -485,23 +485,16 @@ jobs:
       - run: uv sync --dev
       - run: uv run pytest tests/stage13a tests/stage13b tests/stage13c -q
 
-  # ------------------------------------------------------ stage gates 14A-14B --
-  # Gates G14A (machining DFM packs and the tools registry, 10 clauses) and
-  # G14B (declared state and toolpath geometry, 24 clauses) - CAM.md "Gates",
-  # mission_plan.md Stage 14. The lane landed with 14A and was RENAMED here as
-  # 14B landed (the Stage 14 amendment's own rule, exactly as the 11-13 lanes
-  # were); it renames again when 14C lands.
-  #
-  # Prerequisites: bubblewrap plus unrestricted unprivileged user namespaces,
-  # because 14A clause 9 (predicate file IO denied) and the sandboxed halves
-  # of its clauses 6 and 10 run DFM predicates, which execute only under a
-  # probed secure sandbox. No Mesa: nothing here renders, and NOTHING here
-  # emits - G14B clause 24 is a filesystem assertion of exactly that. The 14B
-  # suite builds two real fixture parts through the executor and spawns
-  # second interpreters for its determinism clause, so the timeout carries
-  # headroom over the ~2 minutes the two suites take locally.
+  # ------------------------------------------------------ stage gates 14A-14C --
+  # CAM.md gates: registry/DFM, declarations/generation, and verification.
+  # Generate-and-verify only: no milling emission or manufacturing release.
+  # Bubblewrap is required for registry predicates; Mesa/EGL for the actual
+  # termination-review service's synthetic geometry renders. No model/provider
+  # credentials: the CAM reviewer fixture injects a deterministic caller.
+  # This stock lane does NOT establish G14C-16/22 pinned-image provenance;
+  # that acceptance evidence remains owed, not inferred from a green job.
   stages14:
-    name: stage gates 14A-14B
+    name: stage gates 14A-14C
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -513,7 +506,9 @@ jobs:
           sudo apt-get install -y -q bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: uv sync --dev
-      - run: uv run pytest tests/stage14a tests/stage14b -q
+      - name: review renderer prerequisites
+        run: sudo apt-get install -y -q libegl1 libgl1 libgl1-mesa-dri libglx-mesa0
+      - run: uv run pytest tests/stage14a tests/stage14b tests/stage14c -q
 
   # ------------------------------------ stage 12 measurements (pinned image) --
   # The lane that RE-TAKES, in the image CI pulls by digest, the four Stage 12
