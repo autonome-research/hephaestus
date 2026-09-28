@@ -823,7 +823,8 @@ Conflating the two, as an earlier draft of this section did, makes every
 correctly-cleared pocket end in a named refusal, and would put clause (G14B-2)
 and clause (G14B-16) in direct contradiction.
 
-**Verification time** — `invalid_cam_timeout` (a nonfinite, nonpositive, or above-default ceiling),
+**Verification time** — `incomplete_cam_snapshot` (a historical snapshot lacking the captured CAM input epoch),
+`invalid_cam_timeout` (a nonfinite, nonpositive, or above-default ceiling),
 `unverifiable_motion` (an arc with missing or inconsistent centre/radius),
 `cam_sim_child_died` (worker exit without a terminal result, distinct from an
 elapsed deadline), `removal_boolean_failed` (a null or failed boolean;
@@ -1099,6 +1100,11 @@ did not declare.
 
 ### 5.6 Remaining stock
 
+Pocket depth is measured from the declared stock entry plane in the resolved
+WCS, independently of the tagged design floor. Each step descends by at most
+the declared DOC; a shallow declaration leaves material rather than silently
+moving its entry plane downward to reach the floor.
+
 `a_only_mm3` above `rest_budget_mm3`, localized by the chamfer max-deviation, is
 `rest_at_samples`: the program does not finish the part. Cheap, deterministic
 given the simulation, and the clause most likely to catch a genuine planning
@@ -1342,6 +1348,15 @@ simplifications = [
   immutable bytes, including fixture bodies, never CURRENT. A publication after
   an intervening declaration edit or rebuild retains the captured generations
   and is marked stale; it cannot stamp older measurements with newer inputs.
+  CAM-bearing project snapshots additionally archive the five ledger refs,
+  config bytes and consumed tools/materials registry bytes. Historical CAM
+  reads replay that epoch, or refuse `incomplete_cam_snapshot` for an older
+  manifest that lacks it; they never combine historical geometry with live
+  declarations. Results and snapshots retain GC edges to these inputs and
+  captured build bundles. Projection reads compare current declarations,
+  config and registry digests as well as build freshness; stale records remain
+  readable but cannot count as current passing evidence. A long-lived bridge's
+  advisory registry cache supplies no pin authority for a new CAM run.
 - An emitted program carries `source_artifact_ref`, `source_input_hashes` and
   `export_hashes` under the existing `export_part` provenance contract
   (`tool_schema.md:1256-1275`): create-only confined targets beneath

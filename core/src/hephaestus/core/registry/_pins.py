@@ -87,14 +87,16 @@ class RegistryPin:
         return candidate if candidate.is_absolute() else (project_root / candidate)
 
 
-def read_pins(project_root: Path) -> dict[str, RegistryPin]:
+def read_pins(project_root: Path, *, config_text: str | None = None) -> dict[str, RegistryPin]:
     """Parse the ``[registries]`` table of ``<project_root>/hephaestus.toml``."""
     manifest_path = project_root / "hephaestus.toml"
-    if not manifest_path.is_file():
-        raise ValidationError(f"{manifest_path} does not exist", kind="contract")
+    if config_text is None:
+        if not manifest_path.is_file():
+            raise ValidationError(f"{manifest_path} does not exist", kind="contract")
+        config_text = manifest_path.read_text(encoding="utf-8")
     source = str(manifest_path)
     try:
-        raw = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        raw = tomllib.loads(config_text)
     except tomllib.TOMLDecodeError as exc:
         raise ValidationError(f"{source}: invalid TOML: {exc}", kind="contract") from exc
     entries = table(cast("Mapping[str, Any]", raw), REGISTRIES_TABLE, source=source)

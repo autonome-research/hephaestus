@@ -139,15 +139,15 @@ class CamOps(CadOpsState):
         """
         from hephaestus.core.cam_check import check_program as engine_check
 
-        registries = self.registries()
+        # CAM captures current pins with its declarations under the config
+        # lock. An ops object's advisory registry cache is not authorization
+        # for a later program check, especially after pin removal/replacement.
         with self._scratch("heph-cam-check-") as scratch:
             try:
                 statuses, partial = engine_check(
                     self.layout,
                     self._store,
                     setup_ids,
-                    tools=registries.tools,
-                    materials=registries.materials,
                     scratch=Path(scratch),
                 )
             except AddressingError as exc:

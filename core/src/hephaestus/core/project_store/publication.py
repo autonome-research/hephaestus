@@ -425,7 +425,7 @@ class Publisher:
         self._store = store
         self.locks = locks or LockManager(store, owner=owner)
         self.parts = ProjectStore(layout, store, locks=self.locks)
-        self.projections = Projections(store, locks=self.locks)
+        self.projections = Projections(store, locks=self.locks, layout=layout)
 
     # -- snapshot freeze ----------------------------------------------------
 

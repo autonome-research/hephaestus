@@ -225,19 +225,15 @@ def _cmd_check(args: argparse.Namespace) -> int:
     """``heph cam check [setups]`` — simulate and verify; writes nothing."""
     from hephaestus.core.cam_check import check_program
     from hephaestus.core.project_store.layout import load_project, open_store
-    from hephaestus.core.registry import RegistrySet
 
     root = project_root_or_refuse()
     layout = load_project(root)
     store = open_store(layout)
-    registries = RegistrySet.open(root)
     try:
         statuses, partial = check_program(
             layout,
             store,
             cast("list[str] | None", args.setups) or None,
-            tools=registries.tools,
-            materials=registries.materials,
         )
     finally:
         store.close()

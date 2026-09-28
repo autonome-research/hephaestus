@@ -23,6 +23,8 @@ def program_blockers(program: Mapping[str, JSONValue]) -> tuple[tuple[str, str],
     """Return stable finding ids and reasons; missing/unknown evidence blocks."""
     setup = str(program.get("setup") or "*setup*")
     out: list[tuple[str, str]] = []
+    if program.get("stale"):
+        out.append((f"{setup}:stale", "captured program inputs have changed"))
     if program.get("state") != "checked":
         out.append(
             (setup, f"could NOT be checked: {program.get('reason') or program.get('state')}")

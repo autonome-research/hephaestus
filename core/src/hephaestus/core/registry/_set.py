@@ -89,6 +89,7 @@ class RegistrySet:
         *,
         fallback_to_bundled: bool = True,
         require_pinned: bool = False,
+        config_text: str | None = None,
     ) -> RegistrySet:
         """Load the project's pinned registries (falling back to the bundled trees).
 
@@ -97,7 +98,7 @@ class RegistrySet:
         registry is refused the same way, so a serving runtime can insist that
         every byte of registry content was explicitly accepted.
         """
-        pins = dict(read_pins(project_root))
+        pins = dict(read_pins(project_root, config_text=config_text))
         if fallback_to_bundled:
             for name, pin in bundled_pins().items():
                 pins.setdefault(name, pin)

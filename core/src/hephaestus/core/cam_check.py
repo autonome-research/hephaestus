@@ -81,6 +81,7 @@ from hephaestus.core.project_store.cam import (
 )
 from hephaestus.core.project_store.layout import ProjectLayout
 from hephaestus.core.project_store.publication import Publisher
+from hephaestus.core.registry import RegistrySet
 from hephaestus.geom.toolpath import Move, MoveList, ToolSolid, tool_solid
 from opstore.types import JSONValue
 
@@ -426,6 +427,8 @@ def coverage_check(
     operations: Sequence[OperationEntry],
     refused: Mapping[str, Mapping[str, JSONValue]],
     resolver: AnchorResolver,
+    *,
+    all_operations: Sequence[OperationEntry] | None = None,
 ) -> CoverageReport:
     """§5.1: every CAM-tagged feature covered by exactly one operation, or named.
 
@@ -442,22 +445,56 @@ def coverage_check(
     parts = {resolved.stock.origin_anchor.partition(":")[0]}
     for operation in operations:
         parts.add(operation.feature_parts[0])
+
+    def feature_key(anchor: str) -> str:
+        part, _, tag = anchor.partition(":")
+        try:
+            geometry, resolution = resolver.locate(part, tag)
+            geometry.shape_for(resolution)  # a dangling placement is not an identity
+            placement = geometry.placements.get(tag)
+            if placement is not None:
+                return f"{part}:{placement.kind}:{placement.solid_index}:{placement.topo_index}"
+        except UnresolvableAnchorError:
+            pass
+        return anchor
+
     claims: dict[str, list[OperationEntry]] = {}
     for operation in operations:
-        claims.setdefault(operation.feature, []).append(operation)
+        claims.setdefault(feature_key(operation.feature), []).append(operation)
+
+    global_claims: dict[str, list[OperationEntry]] = {}
+    for operation in all_operations if all_operations is not None else operations:
+        global_claims.setdefault(feature_key(operation.feature), []).append(operation)
 
     covered: list[Mapping[str, JSONValue]] = []
     uncovered: list[Mapping[str, JSONValue]] = []
     for part in sorted(parts):
         try:
             geometry, _ = resolver.locate(part, "part")
-        except UnresolvableAnchorError:
-            continue  # resolution already filed its own named refusal
+        except UnresolvableAnchorError as exc:
+            uncovered.append(
+                {
+                    "part": part,
+                    "tag": None,
+                    "descriptor": exc.detail,
+                    "reason": "feature_anchor_unresolvable",
+                }
+            )
+            continue
         claimed_cylinders: set[tuple[float, float, float, float]] = set()
         for tag in sorted(geometry.index.tags):
+            prefix, kind = operation_kind_for_tag(tag)
             try:
                 shape = geometry.shape_for(resolver.locate(part, tag)[1])
-            except UnresolvableAnchorError:
+            except UnresolvableAnchorError as exc:
+                if prefix is not None and kind != "keepout":
+                    uncovered.append(
+                        {
+                            "tag": f"{part}:{tag}",
+                            "descriptor": exc.detail,
+                            "reason": "feature_anchor_unresolvable",
+                        }
+                    )
                 continue
             key = _cylinder_key(shape)
             if key is not None:
@@ -466,7 +503,19 @@ def coverage_check(
             if prefix is None or kind == "keepout":
                 continue  # not a CAM feature (keepouts are scene, §5.5)
             anchor = f"{part}:{tag}"
-            claiming = claims.get(anchor, [])
+            claiming = claims.get(feature_key(anchor), [])
+            global_claiming = global_claims.get(feature_key(anchor), [])
+            if len(global_claiming) > 1:
+                uncovered.append(
+                    {
+                        "tag": anchor,
+                        "descriptor": _shape_descriptor(shape),
+                        "reason": "duplicate_feature_claim",
+                        "operations": [op.id for op in global_claiming],
+                        "setups": [op.setup for op in global_claiming],
+                    }
+                )
+                continue
             if not claiming:
                 uncovered.append(
                     {
@@ -635,6 +684,12 @@ def resolve_scene(
     """
     from build123d import Pos
 
+    if not fixture.members:
+        raise CamCheckError(
+            f"fixture {fixture.id}: no members declared; keepouts are not a fixture",
+            reason="undeclared_scene",
+            data={"fixture": fixture.id},
+        )
     bodies: list[SceneBody] = []
     for member in fixture.members:
         part, _, selector = member.anchor.partition(":")
@@ -643,8 +698,7 @@ def resolve_scene(
             anchor_min, _ = _feature_bbox(geometry.shape_for(resolution))
             body_geometry, _ = resolver.locate(member.part, "part")
             shape = body_geometry.shape
-            if not shape.solids():
-                raise UnresolvableAnchorError("missing_artifact", "fixture body has no solids")
+            _scene_volume(shape, f"fixture:{fixture.id}:{member.part}")
         except UnresolvableAnchorError as exc:
             raise CamCheckError(
                 f"fixture {fixture.id}: member anchor {member.anchor!r} is unresolvable "
@@ -664,20 +718,44 @@ def resolve_scene(
     for part in sorted(seen_parts):
         try:
             geometry, _ = resolver.locate(part, "part")
-        except UnresolvableAnchorError:
-            continue
+        except UnresolvableAnchorError as exc:
+            raise CamCheckError(
+                f"scene part {part!r} is unresolvable: {exc.detail}",
+                reason="undeclared_scene",
+                data={"part": part},
+            ) from exc
         for tag in sorted(geometry.index.tags):
             _prefix, kind = operation_kind_for_tag(tag)
             if kind != "keepout":
                 continue
             try:
                 shape = geometry.shape_for(resolver.locate(part, tag)[1])
-            except UnresolvableAnchorError:
-                continue
+            except UnresolvableAnchorError as exc:
+                raise CamCheckError(
+                    f"keepout {part}:{tag} is unresolvable: {exc.detail}",
+                    reason="undeclared_scene",
+                    data={"tag": f"{part}:{tag}"},
+                ) from exc
+            _scene_volume(shape, f"keepout:{part}:{tag}")
             bodies.append(
                 SceneBody(name=f"keepout:{part}:{tag}", shape=resolved.frame.local_shape(shape))
             )
     return tuple(bodies)
+
+
+def _scene_volume(shape: Any, name: str) -> None:
+    """A scene member is a valid positive volume, never a face or failed solid."""
+    try:
+        volume = float(shape.volume)
+        valid = bool(shape.solids()) and shape.is_valid and math.isfinite(volume) and volume > 0
+    except Exception:
+        valid = False
+    if not valid:
+        raise CamCheckError(
+            f"{name}: declared scene member is not a valid positive volume",
+            reason="undeclared_scene",
+            data={"body": name},
+        )
 
 
 def _placed_body(
@@ -797,8 +875,32 @@ def collision_check(
         for body_name, body in bodies:
             placed = _placed_body(body, rotation, point)
             for scene_body in scene:
-                overlap = float(interference(placed, scene_body.shape))
+                try:
+                    overlap = float(interference(placed, scene_body.shape))
+                except Exception as exc:
+                    raise CamCheckError(
+                        f"invalid collision volume for {body_name} "
+                        f"against {scene_body.name}: {exc}",
+                        reason="undeclared_scene",
+                        data={
+                            "move": move_index,
+                            "sample": sample_index,
+                            "body": body_name,
+                            "scene_body": scene_body.name,
+                        },
+                    ) from exc
                 booleans += 1
+                if not math.isfinite(overlap) or overlap < 0:
+                    raise CamCheckError(
+                        f"invalid collision volume for {body_name} against {scene_body.name}",
+                        reason="undeclared_scene",
+                        data={
+                            "move": move_index,
+                            "sample": sample_index,
+                            "body": body_name,
+                            "scene_body": scene_body.name,
+                        },
+                    )
                 if overlap > 0.0:
                     events.append(
                         {
@@ -1298,7 +1400,7 @@ def check_setup(
     store: OpStore,
     setup_id: str,
     *,
-    tools: Any,
+    tools: Any = None,
     materials: Any | None = None,
     post: CamPost = REFERENCE_POST,
     collision_subsample: int | None = None,
@@ -1327,9 +1429,11 @@ def check_setup(
     ceiling = cam_sim_timeout_s() if timeout_s is None else _timeout(timeout_s)
     scratch_dir = scratch or Path(tempfile.mkdtemp(prefix="heph-cam-check-"))
     if states is None or resolver is None:
-        captured, pinned, _revision = _capture(layout, store, scratch_dir)
+        captured, pinned, _revision, registries = _capture(layout, store, scratch_dir)
         states = captured if states is None else states
         resolver = pinned if resolver is None else resolver
+        tools = registries.tools if tools is None else tools
+        materials = registries.materials if materials is None else materials
     subsample = CAM_COLLISION_SUBSAMPLE if collision_subsample is None else collision_subsample
     if collision_subsample is not None:
         if type(collision_subsample) is not int or collision_subsample < 1:
@@ -1426,7 +1530,13 @@ def check_setup(
 
     # -- the cheap, exhaustive halves FIRST (§5.8) --------------------------
     active_ops = tuple(entry.entry for entry in resolved.operations)
-    coverage = coverage_check(resolved, active_ops, refused_ops, resolver)
+    active_setups = {entry.id for entry in states["setup"].active}
+    all_ops = tuple(
+        cast("OperationEntry", entry)
+        for entry in states["operation"].active
+        if cast("OperationEntry", entry).setup in active_setups
+    )
+    coverage = coverage_check(resolved, active_ops, refused_ops, resolver, all_operations=all_ops)
     op_facts = _feed_facts(resolved, program)
     findings: list[Mapping[str, JSONValue]] = []
     for occlusion in coverage.occlusions:
@@ -1478,10 +1588,20 @@ def check_setup(
         fixture = resolved.fixture
         try:
             scene = resolve_scene(resolved, fixture, resolver)
+            collision = collision_check(resolved, program, scene, subsample=subsample)
         except CamCheckError as exc:
             refusals.append(exc.to_json())
-            scene = ()
-        collision = collision_check(resolved, program, scene, subsample=subsample)
+            collision = CollisionReport(
+                state="unresolvable",
+                verdict=None,
+                samples_evaluated=0,
+                subsample=subsample,
+                booleans_evaluated=0,
+                checked_bodies=(),
+                scene=(),
+                reason=exc.reason,
+                detail=exc.message,
+            )
         findings.extend(collision.findings)
         if collision.state == "unresolvable":
             refusals.append(
@@ -1581,6 +1701,8 @@ def check_setup(
             refusals.append({"reason": exc.reason, "message": exc.detail, "data": {}})
 
     records["artifact_refs"] = dict(resolver.artifact_refs())
+    if isinstance(resolver, _PinnedResolver):
+        records["input_refs"] = dict(resolver.input_refs)
     source_ref = resolved.wcs_artifact_ref
     return ProgramStatus(
         setup_id=setup_id,
@@ -1602,7 +1724,7 @@ def check_program(
     store: OpStore,
     setup_ids: Sequence[str] | None = None,
     *,
-    tools: Any,
+    tools: Any = None,
     materials: Any | None = None,
     post: CamPost = REFERENCE_POST,
     collision_subsample: int | None = None,
@@ -1623,7 +1745,9 @@ def check_program(
 
     cam = CamState(layout, store)
     scratch_dir = scratch or Path(tempfile.mkdtemp(prefix="heph-cam-check-"))
-    states, resolver, revision = _capture(layout, store, scratch_dir)
+    states, resolver, revision, registries = _capture(layout, store, scratch_dir)
+    tools = registries.tools if tools is None else tools
+    materials = registries.materials if materials is None else materials
     active = [entry.id for entry in states["setup"].active]
     partial = setup_ids is not None
     targets: Sequence[str]
@@ -1676,6 +1800,8 @@ def _project(
     document = canonical_json([status.to_json() for status in statuses]).encode("utf-8")
     blob = store.blobs.put(document)
     store.gc.pin(blob)
+    if isinstance(resolver, _PinnedResolver):
+        resolver.link_inputs(blob)
     locks = LockManager(store)
     projections = Projections(store, locks=locks)
     with locks.holding(PROJECT_CONFIG_LOCK):
@@ -1691,6 +1817,7 @@ def _project(
                 audit_revision=revision,
                 parts=resolver.artifact_refs(),
                 stale=("declarations",) if changed else (),
+                input_refs=resolver.input_refs if isinstance(resolver, _PinnedResolver) else {},
             )
         )
 
@@ -1706,7 +1833,10 @@ def projected_statuses(store: OpStore) -> tuple[Mapping[str, JSONValue], ...] | 
     if state.program is None:
         return None
     raw = json.loads(store.blobs.get(state.program.statuses_blob).decode("utf-8"))
-    return tuple(cast("Sequence[Mapping[str, JSONValue]]", raw))
+    rows = tuple(cast("Sequence[Mapping[str, JSONValue]]", raw))
+    if state.program.stale:
+        return tuple({**row, "stale": list(state.program.stale)} for row in rows)
+    return rows
 
 
 # --------------------------------------------------------------------------
@@ -1715,18 +1845,18 @@ def projected_statuses(store: OpStore) -> tuple[Mapping[str, JSONValue], ...] | 
 
 def _capture(
     layout: ProjectLayout, store: OpStore, scratch: Path
-) -> tuple[Mapping[str, CamLedgerState], AnchorResolver, int]:
+) -> tuple[Mapping[str, CamLedgerState], AnchorResolver, int, RegistrySet]:
     """Capture declarations and build/bundle identities under the writer lock.
 
     Missing builds stay missing, even if published before their first lazy read.
     Geometry is loaded later from immutable blobs, never from CURRENT.
     """
+    from hephaestus.core.project_store.cam_snapshot import capture
     from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager
 
     publisher = Publisher(layout, store)
-    cam = CamState(layout, store)
     with LockManager(store).holding(PROJECT_CONFIG_LOCK):
-        states = {ledger.KIND_LABEL: ledger.state() for ledger in cam.ledgers()}
+        input_refs, states, registries = capture(layout, store)
         projection = publisher.projections.state()
         parts: dict[str, Mapping[str, JSONValue]] = {}
         for name in layout.part_names():
@@ -1742,9 +1872,16 @@ def _capture(
     return (
         states,
         _PinnedResolver(
-            layout, store, publisher, scratch, pinned=parts, snapshot_ref="captured CAM run"
+            layout,
+            store,
+            publisher,
+            scratch,
+            pinned=parts,
+            snapshot_ref="captured CAM run",
+            input_refs=input_refs,
         ),
         projection.audit_revision,
+        registries,
     )
 
 
@@ -1767,10 +1904,23 @@ class _PinnedResolver(AnchorResolver):
         *,
         pinned: Mapping[str, Mapping[str, JSONValue]],
         snapshot_ref: str,
+        input_refs: Mapping[str, JSONValue] | None = None,
     ) -> None:
         super().__init__(layout, store, publisher, scratch)
         self._pinned = dict(pinned)
         self._snapshot_ref = snapshot_ref
+        self.input_refs = dict(input_refs or {})
+
+    def link_inputs(self, owner: str) -> None:
+        from hephaestus.core.project_store.cam_snapshot import link
+        from hephaestus.core.project_store.store import blob_hash_of_ref
+
+        link(self._store, owner, self.input_refs)
+        for part in self._pinned.values():
+            for key in ("artifact_ref", "bundle_ref"):
+                ref = part.get(key)
+                if isinstance(ref, str):
+                    self._store.gc.link(owner, blob_hash_of_ref(ref))
 
     def _load_part(self, part: str) -> PartGeometry:
         entry = self._pinned.get(part)
@@ -1849,7 +1999,13 @@ class SnapshotProgramContext:
         self._timeout_s = timeout_s
         manifest = json.loads(store.blobs.get(blob_hash_of_ref(snapshot_ref)).decode("utf-8"))
         parts = cast("Mapping[str, Mapping[str, JSONValue]]", manifest.get("parts", {}))
-        self._states, _unused, _revision = _capture(layout, store, scratch)
+        from hephaestus.core.project_store.cam_snapshot import restore
+
+        self._input_refs = manifest.get("cam_inputs")
+        self._states: Mapping[str, CamLedgerState] = {}
+        if isinstance(self._input_refs, dict):
+            self._states, registries = restore(layout, store, self._input_refs)
+            self._tools, self._materials = registries.tools, registries.materials
         self._resolver = _PinnedResolver(
             layout,
             store,
@@ -1857,10 +2013,18 @@ class SnapshotProgramContext:
             scratch,
             pinned=parts,
             snapshot_ref=snapshot_ref,
+            input_refs=self._input_refs,
         )
         self._results: dict[str, Mapping[str, JSONValue]] = {}
 
     def program(self, setup_id: str) -> Mapping[str, JSONValue]:
+        if not isinstance(self._input_refs, dict):
+            return ProgramStatus(
+                setup_id=setup_id,
+                state="unresolvable",
+                reason="incomplete_cam_snapshot",
+                detail="historical snapshot has no captured CAM declarations/config/registries",
+            ).to_json()
         result = self._results.get(setup_id)
         if result is None:
             result = check_setup(

@@ -25,6 +25,7 @@ from dataclasses import dataclass, field, replace
 from typing import Literal, cast
 
 from hephaestus.core.errors import IncoherentProjectSnapshotError, ValidationError
+from hephaestus.core.project_store.layout import ProjectLayout
 from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager, part_lock
 from hephaestus.core.project_store.store import blob_hash_of_ref
 from opstore.types import JSONValue
@@ -365,12 +366,14 @@ class ProgramProjection:
     audit_revision: int
     parts: Mapping[str, str] = field(default_factory=dict[str, str])
     stale: tuple[str, ...] = ()
+    input_refs: Mapping[str, JSONValue] = field(default_factory=dict[str, JSONValue])
 
     def to_json(self) -> dict[str, JSONValue]:
         return {
             "statuses_blob": self.statuses_blob,
             "setup_generation": self.setup_generation,
             "operation_generation": self.operation_generation,
+            "input_refs": dict(self.input_refs),
             "audit_revision": self.audit_revision,
             "parts": {name: self.parts[name] for name in sorted(self.parts)},
             "stale": list(self.stale),
@@ -413,6 +416,7 @@ class ProgramProjection:
             audit_revision=revision,
             parts=parts,
             stale=stale,
+            input_refs=cast("Mapping[str, JSONValue]", data.get("input_refs", {})),
         )
 
 
@@ -561,9 +565,12 @@ class ProjectSnapshot:
 class Projections:
     """Audit revisions, selective staleness, and snapshot assembly over opstore."""
 
-    def __init__(self, store: OpStore, *, locks: LockManager) -> None:
+    def __init__(
+        self, store: OpStore, *, locks: LockManager, layout: ProjectLayout | None = None
+    ) -> None:
         self._store = store
         self._locks = locks
+        self._layout = layout
 
     # -- persisted state ----------------------------------------------------
 
@@ -609,6 +616,18 @@ class Projections:
     def state(self) -> ProjectionState:
         """The current projection state (lock-free read)."""
         state, _ = self._load()
+        if state.program is not None:
+            from hephaestus.core.project_store.cam_snapshot import stale_inputs
+
+            stale = (
+                stale_inputs(self._store, state.program.input_refs)
+                if state.program.input_refs
+                else ("incomplete_input_epoch",)
+            )
+            state = replace(
+                state,
+                program=replace(state.program, stale=tuple(sorted({*state.program.stale, *stale}))),
+            )
         return state
 
     # -- audit revisions + selective staleness ------------------------------
@@ -976,7 +995,22 @@ class Projections:
                 for part in sorted(parts)
             },
         }
+        # Historical CAM replay must never mix this geometry with live ledgers
+        # or registry authority. Older/incomplete manifests remain readable for
+        # other consumers, but the CAM reader explicitly refuses them.
+        cam_inputs = None
+        if self._layout is not None:
+            from hephaestus.core.project_store.cam import CamState
+            from hephaestus.core.project_store.cam_snapshot import capture
+
+            if any(ledger.state().blob for ledger in CamState(self._layout, self._store).ledgers()):
+                cam_inputs, _states, _registries = capture(self._layout, self._store)
+                manifest["cam_inputs"] = cam_inputs
         blob = self._store.blobs.put(canonical_json(manifest).encode("utf-8"))
+        if cam_inputs is not None:
+            from hephaestus.core.project_store.cam_snapshot import link
+
+            link(self._store, blob, cam_inputs)
         expected = self._store.blobs.read_pointer(SNAPSHOT_POINTER)
         if expected != blob:
             self._store.blobs.cas_swap(SNAPSHOT_POINTER, expected, blob)
