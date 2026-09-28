@@ -100,6 +100,7 @@ def cam_banned_claims(text: str) -> tuple[str, ...]:
     """
     return tuple(token for token, pattern in _CAM_BANNED_RES if pattern.search(text))
 
+
 #: build123d names whose call results seed the geometry taint analysis.
 GEOMETRY_CALLS: frozenset[str] = frozenset(
     {

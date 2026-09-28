@@ -3825,8 +3825,7 @@ def _cam_patch(entry: JsonSchema) -> JsonSchema:
         if name == "id":
             continue
         already_nullable = "anyOf" in schema and any(
-            variant.get("type") == "null"
-            for variant in cast("list[JsonSchema]", schema["anyOf"])
+            variant.get("type") == "null" for variant in cast("list[JsonSchema]", schema["anyOf"])
         )
         props[name] = schema if already_nullable else {"anyOf": [schema, {"type": "null"}]}
     props["withdrawn"] = {"anyOf": [_BOOL, {"type": "null"}]}
@@ -3960,9 +3959,7 @@ def _update_wcs() -> ToolDecl:
 
 
 def _read_wcs() -> ToolDecl:
-    return _cam_read(
-        "read_wcs", "Read the WCS ledger, withdrawn entries included (CAM.md §3.4)."
-    )
+    return _cam_read("read_wcs", "Read the WCS ledger, withdrawn entries included (CAM.md §3.4).")
 
 
 def _declare_operation() -> ToolDecl:

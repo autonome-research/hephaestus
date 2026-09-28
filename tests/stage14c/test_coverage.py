@@ -127,7 +127,9 @@ def test_the_correct_order_raises_no_occlusion(bench_copy: tuple[Any, Any]) -> N
             "provenance": provenance(),
         }
     )
-    cam.operations.declare(drill_op("occpart", "drill_deep", id="op-first", setup="s-occ", depth_mm=3.0))
+    cam.operations.declare(
+        drill_op("occpart", "drill_deep", id="op-first", setup="s-occ", depth_mm=3.0)
+    )
     status = check_setup(layout, store, "s-occ", **check_kwargs(), simulate=False)
     assert status.coverage is not None
     assert status.coverage.to_json()["occlusions"] == []

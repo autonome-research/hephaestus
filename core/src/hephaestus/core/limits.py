@@ -90,6 +90,7 @@ def cam_min_resolvable_mm3(step_mm: float, r_mm: float, doc_mm: float) -> float:
     sagitta = r_mm - math.sqrt(max(0.0, r_mm * r_mm - (step_mm / 2.0) * (step_mm / 2.0)))
     return max(CAM_KERNEL_NOISE_MM3, CAM_RESOLUTION_K * step_mm * sagitta * doc_mm)
 
+
 #: Where ``core/hatch_build.py`` stages the repo's ``schemas/bridge_limits.json``.
 _DATA_NAME: Final[str] = "_data/bridge_limits.json"
 

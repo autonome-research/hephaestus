@@ -125,7 +125,7 @@ def test_a_tool_without_a_holder_is_undeclared_scene(bench: tuple[Any, Any], tmp
     from hephaestus.core.project_store.layout import load_project, open_store
     from hephaestus.core.project_store.publication import Publisher
 
-    layout0, store0 = bench
+    layout0, _store0 = bench
     root = tmp_path / "holderless"
     shutil.copytree(layout0.root, root)
     layout = load_project(root)
@@ -149,9 +149,7 @@ def test_a_tool_without_a_holder_is_undeclared_scene(bench: tuple[Any, Any], tmp
         program = generate_setup(holderless)
         fixture = cam.fixtures.get("fx-post")
         scene = resolve_scene(resolved, fixture, resolver)
-        report = collision_check(
-            holderless, program, scene, subsample=CAM_COLLISION_SUBSAMPLE
-        )
+        report = collision_check(holderless, program, scene, subsample=CAM_COLLISION_SUBSAMPLE)
         assert report.state == "unresolvable"
         assert report.reason == "undeclared_scene"
         assert report.verdict != "no_collision_at_samples_in_declared_scene"
@@ -234,11 +232,7 @@ def test_boolean_count_equals_samples_times_bodies_times_scene_exactly_twice(
     # sample counts, so the linear relation is checked rather than assumed —
     # this is what makes the §5.8 budget a bound on a curve (§5.5).
     for record in (default, finer):
-        product = (
-            record["samples_evaluated"]
-            * len(record["checked_bodies"])
-            * len(record["scene"])
-        )
+        product = record["samples_evaluated"] * len(record["checked_bodies"]) * len(record["scene"])
         assert record["booleans_evaluated"] == product
     assert finer["booleans_evaluated"] > default["booleans_evaluated"]
 
@@ -266,9 +260,7 @@ def test_collision_sample_cap_exceeded_fires_at_generation_naming_the_total(
     layout, store = bench_copy
     declare_deep_setup(CamState(layout, store), stepdown_mm=0.1)
     status = _check(layout, store, "s-deep", collision_subsample=1)
-    refusal = next(
-        r for r in status.refusals if r["reason"] == "collision_sample_cap_exceeded"
-    )
+    refusal = next(r for r in status.refusals if r["reason"] == "collision_sample_cap_exceeded")
     assert refusal["data"]["collision_samples"] > CAM_COLLISION_SAMPLES_MAX
     assert refusal["data"]["cap"] == CAM_COLLISION_SAMPLES_MAX
     # No boolean ran: the collision section was refused, not measured.
@@ -292,9 +284,7 @@ def test_the_collision_grid_is_the_declared_subsample_of_the_simulation_grid(
         layout, store, "s-op1", **check_kwargs(), scratch=scratch, resolver=resolver
     )
     program = generate_setup(resolved)
-    placements = grid_placements(
-        program.operations[0].moves, resolved.operations[0].step_mm
-    )
+    placements = grid_placements(program.operations[0].moves, resolved.operations[0].step_mm)
     expected = math.ceil(len(placements) / CAM_COLLISION_SUBSAMPLE)
     collision = _check(layout, store).collision.to_json()
     assert collision["samples_evaluated"] == expected

@@ -129,9 +129,7 @@ def test_a_null_boolean_is_removal_boolean_failed_never_a_partial_solid(
 ) -> None:
     layout, store = bench_copy
     declare_drill_setup(CamState(layout, store))
-    status = check_setup(
-        layout, store, "s-op1", **check_kwargs(), fault={"null_boolean": True}
-    )
+    status = check_setup(layout, store, "s-op1", **check_kwargs(), fault={"null_boolean": True})
     # The named refusal — and NO simulation record: a partial solid is never
     # reported as a result (§5.3, the fourth blocking finding's fix).
     assert status.simulation is None

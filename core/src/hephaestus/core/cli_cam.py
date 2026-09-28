@@ -145,8 +145,10 @@ def format_cam_state(state: Mapping[str, Any]) -> str:
         raw_entries = ledger_map.get("entries")
         entries = cast("list[Any]", raw_entries) if isinstance(raw_entries, list) else []
         generation = ledger_map.get("generation", 0)
-        lines.append(f"{name}: {len(entries)} entr{'y' if len(entries) == 1 else 'ies'} "
-                     f"(generation {generation})")
+        lines.append(
+            f"{name}: {len(entries)} entr{'y' if len(entries) == 1 else 'ies'} "
+            f"(generation {generation})"
+        )
         for entry in entries:
             if isinstance(entry, dict):
                 lines.append(_entry_line(name, cast("Mapping[str, Any]", entry)))
@@ -201,15 +203,21 @@ def format_program_status(status: Mapping[str, Any]) -> str:
         lines.append(f"  reason: {status.get('reason')} — {status.get('detail')}")
     for name in ("coverage", "round_trip", "simulation", "collision"):
         block = status.get(name)
-        lines.append(_verdict_line(name, block if isinstance(block, dict) else None))
+        lines.append(
+            _verdict_line(
+                name, cast("Mapping[str, Any]", block) if isinstance(block, dict) else None
+            )
+        )
     refusals = status.get("refusals")
-    for refusal in refusals if isinstance(refusals, list) else []:
+    for refusal in cast("list[Any]", refusals) if isinstance(refusals, list) else []:
         if isinstance(refusal, dict):
-            lines.append(f"  refusal: {refusal.get('reason')}")
+            row = cast("Mapping[str, Any]", refusal)
+            lines.append(f"  refusal: {row.get('reason')}")
     findings = status.get("findings")
-    for finding in findings if isinstance(findings, list) else []:
+    for finding in cast("list[Any]", findings) if isinstance(findings, list) else []:
         if isinstance(finding, dict):
-            lines.append(f"  finding [{finding.get('severity')}]: {finding.get('reason')}")
+            row = cast("Mapping[str, Any]", finding)
+            lines.append(f"  finding [{row.get('severity')}]: {row.get('reason')}")
     return "\n".join(lines)
 
 
@@ -256,9 +264,7 @@ def add_subparsers(
     )
     # Bare ``heph cam`` prints the declared-state tables (Stage 14B); the
     # subcommands stay exactly as shipped, so the 2D emit contract is untouched.
-    cam.add_argument(
-        "--json", action="store_true", help="emit the declared-state ledgers as JSON"
-    )
+    cam.add_argument("--json", action="store_true", help="emit the declared-state ledgers as JSON")
     cam.set_defaults(func=guard(_cmd_show))
     verbs = cam.add_subparsers(dest="cam_command", required=False)
     check = verbs.add_parser(

@@ -3,7 +3,7 @@
 
 """In-memory program text: the single declarative emitter and THE parser.
 
-CAM.md §11 items 31–32, landed **at 14C as in-memory machinery** by the dated
+CAM.md §11 items 31-32, landed **at 14C as in-memory machinery** by the dated
 2026-09-02 amendment decision (mission_plan.md Stage 14, "the round-trip
 landing decision"): pure functions from a :class:`~hephaestus.geom.toolpath.MoveList`
 plus a post record to program bytes and back, exercised against fixture post
@@ -42,7 +42,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
-# isort: off — ``hephaestus.geom`` must initialize before ``core.cutfile``:
+# isort: off
+# ``hephaestus.geom`` must initialize before ``core.cutfile``:
 # cutfile reaches ``dfm.types`` whose package pulls ``geom.topology``, and a
 # cold interpreter that enters through cutfile first would meet its own
 # partially-initialized module coming back around. Loading the geom package
@@ -123,7 +124,6 @@ def emit_program(moves: MoveList, post: CamPost) -> bytes:
     catches it.
     """
     lines: list[str] = [f"({post.id})"]
-    position = (0.0, 0.0, 0.0)
     modal_feed: float | None = None
     for move in moves.moves:
         words: list[str]
@@ -158,7 +158,6 @@ def emit_program(moves: MoveList, post: CamPost) -> bytes:
                 words.append(f"F{_num(move.feed_mm_min, post.decimals)}")
                 modal_feed = feed
         lines.append(" ".join(words))
-        position = (move.x, move.y, move.z)
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
@@ -315,7 +314,9 @@ def _signature_json(signature: Sequence[JSONValue] | None) -> JSONValue:
     return None if signature is None else list(signature)
 
 
-def round_trip(moves: MoveList, post: CamPost, *, emitter: Emitter | None = None) -> RoundTripReport:
+def round_trip(
+    moves: MoveList, post: CamPost, *, emitter: Emitter | None = None
+) -> RoundTripReport:
     """Emit, parse back with THE parser, compare exactly (CAM.md §5.2).
 
     ``emitter`` defaults to the one shipped :func:`emit_program`; the

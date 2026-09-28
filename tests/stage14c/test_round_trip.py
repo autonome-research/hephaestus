@@ -124,6 +124,4 @@ def test_the_round_trip_parser_and_the_simulators_parser_are_the_same_object() -
 
 def test_the_emitted_text_parses_with_that_one_parser() -> None:
     parsed = cam_check.PARSER(emit_program(MOVES, POST))
-    assert [motion_signature(m) for m in parsed.moves] == [
-        motion_signature(m) for m in MOVES.moves
-    ]
+    assert [motion_signature(m) for m in parsed.moves] == [motion_signature(m) for m in MOVES.moves]
