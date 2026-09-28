@@ -367,6 +367,8 @@ def test_the_geom_seam_holds_exactly_the_declared_pure_services() -> None:
     ``geom.solve`` as the twelfth (Stage 13A: pure functions over frames and
     numbers, no executor, no store, no verdicts). What THIS clause pins is
     unchanged: Stage 11 adds none of them, and every name below is still here.
+    CAM.md §4.1 / G14B-1 subsequently declares ``geom.toolpath`` (thirteenth
+    with the two Stage 12 services); it obeys the same pure-service boundary.
     """
     package = REPO / "core" / "src" / "hephaestus" / "geom"
     services = sorted(path.stem for path in package.glob("*.py") if path.stem != "__init__")
@@ -382,6 +384,7 @@ def test_the_geom_seam_holds_exactly_the_declared_pure_services() -> None:
         "nesting",
         "solve",
         "step_io",
+        "toolpath",
         "topology",
     ]
 
