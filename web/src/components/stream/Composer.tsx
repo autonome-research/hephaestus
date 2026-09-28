@@ -433,16 +433,17 @@ export function Composer(props: ComposerProps): React.JSX.Element {
   //
   // Ordered most-specific first. Runtime/history/session blocks come from the
   // parent's authoritative reads; held images come from this form's exact local
-  // list. Disconnected transport alone remains intentionally absent.
+  // list and must veto Send before the no-session creation exception.
+  // Disconnected transport alone remains intentionally absent.
   const refusedRunInFlight = post.phase === "refused" && post.reason === "run_in_flight";
   const disabledReason: DisabledReason | null = agentUnavailable
     ? "agent_unavailable"
-    : props.promptBlock?.reason ?? (sessionId === null
-      ? "no_session"
-      : turn.runId !== null
-        ? "run_in_flight"
-        : images.length > 0
-          ? "images_unsupported"
+    : props.promptBlock?.reason ?? (turn.runId !== null
+      ? "run_in_flight"
+      : images.length > 0
+        ? "images_unsupported"
+        : sessionId === null
+          ? "no_session"
           : null);
 
   const composerState: ComposerState =

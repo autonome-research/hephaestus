@@ -1208,6 +1208,78 @@ describe("the paths that bypass Send are gated where Send's gate is decided", ()
     }
   });
 
+  it.each(["picker", "paste", "drop"] as const)(
+    "blocks creation-time click, Enter and form submit with held %s images until every image is removed",
+    async (source) => {
+      const create = vi.spyOn(URL, "createObjectURL").mockImplementation(
+        blob => `blob:test/${(blob as File).name}`,
+      );
+      const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+      vi.mocked(createSession).mockResolvedValue({ status: "ok", session_id: "sess-new",
+        profile: "orchestrator", part: null, resumed: false,
+        model_state: createdModelState, execution: IDLE_EXECUTION });
+      vi.mocked(sendPrompt).mockImplementation(() => new Promise(() => undefined));
+      try {
+        const root = mount({ sessionId: null });
+        type(root, "draft with visual intent");
+        const files = [1, 2].map(n => new File([source], `${source}-${n}.png`, { type: "image/png" }));
+        if (source === "picker") {
+          const picker = root.querySelector<HTMLInputElement>('input[type="file"]');
+          Object.defineProperty(picker, "files", { configurable: true, value: files });
+          act(() => { picker?.dispatchEvent(new Event("change", { bubbles: true })); });
+        } else {
+          const event = new Event(source, { bubbles: true, cancelable: true });
+          Object.defineProperty(event, source === "paste" ? "clipboardData" : "dataTransfer", {
+            value: { files, types: ["Files"] },
+          });
+          act(() => { root.querySelector("[data-composer-input-row]")?.dispatchEvent(event); });
+          expect(event.defaultPrevented).toBe(true);
+        }
+
+        const expectBlocked = async (count: number): Promise<void> => {
+          expect(root.querySelectorAll("[data-composer-image-remove]")).toHaveLength(count);
+          expect(root.querySelector("[data-composer-images]")?.textContent).toContain(copy.composer.imagesHeld);
+          const send = root.querySelector<HTMLButtonElement>("[data-composer-send]");
+          act(() => send?.click());
+          pressEnter(root);
+          submitForm(root);
+          await act(async () => undefined);
+          expect(createSession).not.toHaveBeenCalled();
+          expect(sendPrompt).not.toHaveBeenCalled();
+          expect(composer(root).getAttribute("data-disabled-reason")).toBe("images_unsupported");
+          expect(send?.getAttribute("aria-disabled")).toBe("true");
+          expect(input(root).disabled).toBe(false);
+          expect(input(root).value).toBe("draft with visual intent");
+        };
+        await expectBlocked(2);
+        type(root, "draft with visual intent — still editable");
+        expect(input(root).value).toBe("draft with visual intent — still editable");
+        type(root, "draft with visual intent");
+        rerender?.({ sessionId: "sess-1" });
+        expect(root.querySelector("[data-composer-images]")).toBeNull();
+        rerender?.({ sessionId: null });
+        await expectBlocked(2);
+        act(() => root.querySelector<HTMLButtonElement>("[data-composer-image-remove]")?.click());
+        await expectBlocked(1);
+        act(() => root.querySelector<HTMLButtonElement>("[data-composer-image-remove]")?.click());
+        expect(root.querySelector("[data-composer-images]")).toBeNull();
+        expect(composer(root).getAttribute("data-disabled-reason")).toBe("no_session");
+        expect(root.querySelector("[data-composer-send]")?.getAttribute("aria-disabled")).toBeNull();
+        pressEnter(root);
+        await act(async () => undefined);
+        expect(createSession).toHaveBeenCalledTimes(1);
+        expect(sendPrompt).toHaveBeenCalledTimes(1);
+        expect(sendPrompt).toHaveBeenCalledWith("sess-new", "draft with visual intent", null,
+          createdModelState.revision, {
+            interaction_mode: "modeling", dfm_mode: "off", thinking_level: "medium",
+          });
+      } finally {
+        create.mockRestore();
+        revoke.mockRestore();
+      }
+    },
+  );
+
   it("guards Enter/form on an authoritative zero-frame run, while the draft stays editable", () => {
     const root = mount();
     act(() => conversationStore.snapshot("sess-1", { ...IDLE_EXECUTION, version: 2,
