@@ -1312,6 +1312,11 @@ simplifications = [
   generations, every tool id with the `tools` registry name and Merkle digest,
   the post id and digest, and the sample step and totals. **A result that cannot
   name the artifact it came from is not evidence** — the project's standing rule.
+  Verification captures all five ledger generations once, with build and bundle
+  identities under the project-config lock. Lazy geometry reads use those
+  immutable bytes, including fixture bodies, never CURRENT. A publication after
+  an intervening declaration edit or rebuild retains the captured generations
+  and is marked stale; it cannot stamp older measurements with newer inputs.
 - An emitted program carries `source_artifact_ref`, `source_input_hashes` and
   `export_hashes` under the existing `export_part` provenance contract
   (`tool_schema.md:1256-1275`): create-only confined targets beneath

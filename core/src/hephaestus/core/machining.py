@@ -61,6 +61,7 @@ from hephaestus.core.errors import ValidationError
 from hephaestus.core.limits import CAM_SIM_SAMPLES_MAX, cam_min_resolvable_mm3
 from hephaestus.core.project_store.cam import (
     CamEntry,
+    CamLedgerState,
     CamState,
     FixtureEntry,
     OperationEntry,
@@ -500,6 +501,7 @@ def resolve_setup(
     materials: Any | None = None,
     scratch: Path | None = None,
     resolver: AnchorResolver | None = None,
+    states: Mapping[str, CamLedgerState] | None = None,
 ) -> ResolvedSetup:
     """Bind one declared setup's records, anchors, tools and budgets (CAM.md §4.3).
 
@@ -510,11 +512,11 @@ def resolve_setup(
     """
     import tempfile
 
-    cam = CamState(layout, store)
-    # Capture the five immutable generations under the same lock writers use.
-    # Artifact/check-run snapshot capture remains the 14C caller's responsibility.
-    with LockManager(store).holding(PROJECT_CONFIG_LOCK):
-        states = {ledger.KIND_LABEL: ledger.state() for ledger in cam.ledgers()}
+    if states is None:
+        cam = CamState(layout, store)
+        # Standalone generation captures once; verification supplies its run capture.
+        with LockManager(store).holding(PROJECT_CONFIG_LOCK):
+            states = {ledger.KIND_LABEL: ledger.state() for ledger in cam.ledgers()}
 
     def active(kind: str, entry_id: str) -> CamEntry:
         entry = states[kind].by_id.get(entry_id)

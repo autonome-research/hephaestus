@@ -67,6 +67,7 @@ from hephaestus.core.machining import (
     resolve_setup,
 )
 from hephaestus.core.project_store.cam import (
+    CamLedgerState,
     CamState,
     FixtureEntry,
     OperationEntry,
@@ -1192,6 +1193,7 @@ def check_setup(
     timeout_s: float | None = None,
     scratch: Path | None = None,
     resolver: AnchorResolver | None = None,
+    states: Mapping[str, CamLedgerState] | None = None,
     fault: Mapping[str, JSONValue] | None = None,
     simulate: bool = True,
     raise_timeout: bool = False,
@@ -1211,8 +1213,10 @@ def check_setup(
     from hephaestus.core.executor.artifact_geometry import write_brep_shape
 
     scratch_dir = scratch or Path(tempfile.mkdtemp(prefix="heph-cam-check-"))
-    if resolver is None:
-        resolver = AnchorResolver(layout, store, Publisher(layout, store), scratch_dir)
+    if states is None or resolver is None:
+        captured, pinned, _revision = _capture(layout, store, scratch_dir)
+        states = captured if states is None else states
+        resolver = pinned if resolver is None else resolver
     subsample = CAM_COLLISION_SUBSAMPLE if collision_subsample is None else collision_subsample
     if collision_subsample is not None:
         if type(collision_subsample) is not int or collision_subsample < 1:
@@ -1245,6 +1249,7 @@ def check_setup(
             materials=materials,
             scratch=scratch_dir,
             resolver=resolver,
+            states=states,
         )
     except MachiningError as exc:
         return ProgramStatus(
@@ -1429,7 +1434,8 @@ def check_setup(
         except UnresolvableAnchorError as exc:  # pragma: no cover - resolution passed above
             refusals.append({"reason": exc.reason, "message": exc.detail, "data": {}})
 
-    source_ref = resolved.operations[0].artifact_ref if resolved.operations else None
+    records["artifact_refs"] = dict(resolver.artifact_refs())
+    source_ref = resolved.wcs_artifact_ref
     return ProgramStatus(
         setup_id=setup_id,
         state="checked",
@@ -1470,7 +1476,9 @@ def check_program(
     from hephaestus.core.errors import AddressingError
 
     cam = CamState(layout, store)
-    active = [entry.id for entry in cam.setups.state().active]
+    scratch_dir = scratch or Path(tempfile.mkdtemp(prefix="heph-cam-check-"))
+    states, resolver, revision = _capture(layout, store, scratch_dir)
+    active = [entry.id for entry in states["setup"].active]
     partial = setup_ids is not None
     targets: Sequence[str]
     if setup_ids is None:
@@ -1485,8 +1493,6 @@ def check_program(
             )
         targets = list(setup_ids)
 
-    scratch_dir = scratch or Path(tempfile.mkdtemp(prefix="heph-cam-check-"))
-    resolver = AnchorResolver(layout, store, Publisher(layout, store), scratch_dir)
     statuses = tuple(
         check_setup(
             layout,
@@ -1499,12 +1505,13 @@ def check_program(
             timeout_s=timeout_s,
             scratch=scratch_dir,
             resolver=resolver,
+            states=states,
             fault=fault,
         )
         for setup_id in targets
     )
     if record and not partial:
-        _project(store, cam, statuses, resolver)
+        _project(store, cam, statuses, resolver, states, revision)
     return statuses, partial
 
 
@@ -1513,24 +1520,33 @@ def _project(
     cam: CamState,
     statuses: tuple[ProgramStatus, ...],
     resolver: AnchorResolver,
+    states: Mapping[str, CamLedgerState],
+    revision: int,
 ) -> None:
     """Record one full run onto the program-status projection (§11 item 26)."""
-    from hephaestus.core.project_store.locks import LockManager
+    from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager
     from hephaestus.core.project_store.projections import ProgramProjection, Projections
 
     document = canonical_json([status.to_json() for status in statuses]).encode("utf-8")
     blob = store.blobs.put(document)
     store.gc.pin(blob)
-    projections = Projections(store, locks=LockManager(store))
-    projections.record_program(
-        ProgramProjection(
-            statuses_blob=blob,
-            setup_generation=cam.setups.state().generation,
-            operation_generation=cam.operations.state().generation,
-            audit_revision=projections.state().audit_revision,
-            parts=resolver.artifact_refs(),
+    locks = LockManager(store)
+    projections = Projections(store, locks=locks)
+    with locks.holding(PROJECT_CONFIG_LOCK):
+        changed = any(
+            ledger.state().artifact_ref != states[ledger.KIND_LABEL].artifact_ref
+            for ledger in cam.ledgers()
         )
-    )
+        projections.record_program(
+            ProgramProjection(
+                statuses_blob=blob,
+                setup_generation=states["setup"].generation,
+                operation_generation=states["operation"].generation,
+                audit_revision=revision,
+                parts=resolver.artifact_refs(),
+                stale=("declarations",) if changed else (),
+            )
+        )
 
 
 def projected_statuses(store: OpStore) -> tuple[Mapping[str, JSONValue], ...] | None:
@@ -1551,14 +1567,49 @@ def projected_statuses(store: OpStore) -> tuple[Mapping[str, JSONValue], ...] | 
 # the CHECKS read surface over one frozen snapshot (§9, script_contract §6)
 
 
+def _capture(
+    layout: ProjectLayout, store: OpStore, scratch: Path
+) -> tuple[Mapping[str, CamLedgerState], AnchorResolver, int]:
+    """Capture declarations and build/bundle identities under the writer lock.
+
+    Missing builds stay missing, even if published before their first lazy read.
+    Geometry is loaded later from immutable blobs, never from CURRENT.
+    """
+    from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager
+
+    publisher = Publisher(layout, store)
+    cam = CamState(layout, store)
+    with LockManager(store).holding(PROJECT_CONFIG_LOCK):
+        states = {ledger.KIND_LABEL: ledger.state() for ledger in cam.ledgers()}
+        projection = publisher.projections.state()
+        parts: dict[str, Mapping[str, JSONValue]] = {}
+        for name in layout.part_names():
+            bundle = publisher.current_bundle(name)
+            ref = None if bundle is None else bundle.get("artifact_ref")
+            if isinstance(ref, str):
+                parts[name] = {
+                    "artifact_ref": ref,
+                    "bundle_ref": publisher.bundle_ref_for_artifact(name, ref),
+                }
+            else:
+                parts[name] = {}
+    return (
+        states,
+        _PinnedResolver(
+            layout, store, publisher, scratch, pinned=parts, snapshot_ref="captured CAM run"
+        ),
+        projection.audit_revision,
+    )
+
+
 class _PinnedResolver(AnchorResolver):
     """The 8C anchoring path pinned to one frozen project snapshot.
 
     The ``_SnapshotAnchorResolver`` rule (``motion.py``), restated for CAM:
     inside a project-scope check run every read comes from the SAME frozen
     snapshot the run's sources came from, never CURRENT mid-run. A part
-    outside the manifest is ``missing_part``; a part republished past the
-    pinned ref is ``missing_artifact``.
+    outside the manifest is ``missing_part``; missing captured bytes are
+    ``missing_artifact``. Rebuilds never redirect a frozen read to CURRENT.
     """
 
     def __init__(
@@ -1568,7 +1619,7 @@ class _PinnedResolver(AnchorResolver):
         publisher: Publisher,
         scratch: Path,
         *,
-        pinned: Mapping[str, str],
+        pinned: Mapping[str, Mapping[str, JSONValue]],
         snapshot_ref: str,
     ) -> None:
         super().__init__(layout, store, publisher, scratch)
@@ -1576,23 +1627,45 @@ class _PinnedResolver(AnchorResolver):
         self._snapshot_ref = snapshot_ref
 
     def _load_part(self, part: str) -> PartGeometry:
-        pinned_ref = self._pinned.get(part)
-        if pinned_ref is None:
+        entry = self._pinned.get(part)
+        if entry is None:
             names = ", ".join(sorted(self._pinned)) or "none"
             raise UnresolvableAnchorError(
                 "missing_part",
                 f"no part {part!r} in this run's frozen project snapshot "
                 f"{self._snapshot_ref} (snapshot parts: {names})",
             )
-        geometry = super()._load_part(part)
-        if geometry.artifact_ref != pinned_ref:
-            raise UnresolvableAnchorError(
-                "missing_artifact",
-                f"part {part!r} was republished after this run's snapshot froze: current "
-                f"artifact {geometry.artifact_ref} is not the pinned {pinned_ref} "
-                "(a check run never measures CURRENT mid-run)",
+        import json
+
+        from hephaestus.core.executor.artifact_geometry import load_brep_shape
+        from hephaestus.core.executor.published_geometry import part_geometry, published_index
+        from hephaestus.core.project_store.store import blob_hash_of_ref
+        from hephaestus.core.types import BuildResult
+
+        ref = entry.get("artifact_ref")
+        bundle_ref = entry.get("bundle_ref")
+        if not isinstance(ref, str) or not isinstance(bundle_ref, str):
+            raise UnresolvableAnchorError("no_current_build", f"no captured build for {part!r}")
+        try:
+            bundle = json.loads(self._store.blobs.get(blob_hash_of_ref(bundle_ref)))
+            result = BuildResult.from_json(bundle["result"])
+            if result.artifact_ref != ref:
+                raise ValueError("captured bundle does not name captured geometry")
+            shape = load_brep_shape(
+                self._store.blobs.get(blob_hash_of_ref(ref)), scratch_dir=self._scratch
             )
-        return geometry
+        except Exception as exc:
+            raise UnresolvableAnchorError(
+                "missing_artifact", f"captured artifact for {part!r} is unavailable: {exc}"
+            ) from exc
+        return part_geometry(
+            part=part,
+            artifact_ref=ref,
+            shape=shape,
+            index=published_index(bundle, result),
+            placements=self._placements(result),
+            result=result,
+        )
 
 
 class SnapshotProgramContext:
@@ -1630,13 +1703,13 @@ class SnapshotProgramContext:
         self._timeout_s = timeout_s
         manifest = json.loads(store.blobs.get(blob_hash_of_ref(snapshot_ref)).decode("utf-8"))
         parts = cast("Mapping[str, Mapping[str, JSONValue]]", manifest.get("parts", {}))
-        pinned = {name: str(entry.get("artifact_ref", "")) for name, entry in parts.items()}
+        self._states, _unused, _revision = _capture(layout, store, scratch)
         self._resolver = _PinnedResolver(
             layout,
             store,
             Publisher(layout, store),
             scratch,
-            pinned=pinned,
+            pinned=parts,
             snapshot_ref=snapshot_ref,
         )
         self._results: dict[str, Mapping[str, JSONValue]] = {}
@@ -1652,6 +1725,7 @@ class SnapshotProgramContext:
                 materials=self._materials,
                 scratch=self._scratch,
                 resolver=self._resolver,
+                states=self._states,
                 timeout_s=self._timeout_s,
                 raise_timeout=True,
             ).to_json()

@@ -852,10 +852,9 @@ class Projections:
         """Project one full ``check_program`` run (``CAM.md`` §11 item 26).
 
         The program twin of :meth:`record_motion`, deliberately the same
-        shape: replaces any previous projection, starts life fresh
-        (``stale=()``) because it was just measured against the refs it
-        records, and is marked stale again by publication when a part any
-        checked setup touched is rebuilt into different geometry.
+        shape: replaces any previous projection. Captured refs are compared
+        under the publication lock: a rebuild during evaluation must already
+        be stale at publication, not wait for another rebuild to reveal it.
         """
         already_held = self._locks.holds(PROJECT_CONFIG_LOCK)
         if not already_held:
@@ -870,7 +869,23 @@ class Projections:
                 import_state=dict(state.import_state),
                 assembly=state.assembly,
                 motion=state.motion,
-                program=projection,
+                program=replace(
+                    projection,
+                    stale=tuple(
+                        sorted(
+                            {
+                                *projection.stale,
+                                *(
+                                    name
+                                    for name, ref in projection.parts.items()
+                                    if name not in state.projections
+                                    or state.projections[name].artifact_ref != ref
+                                    or name in state.stale
+                                ),
+                            }
+                        )
+                    ),
+                ),
             )
             # ``_swap`` records the statuses document's reachability edge —
             # see its comment at the assembly edge; the program edge shares it.
