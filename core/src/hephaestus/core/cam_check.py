@@ -1059,15 +1059,10 @@ class ProgramStatus:
     detail: str | None = None
 
     def blocking(self) -> tuple[str, ...]:
-        """Ids that block by rule: crash_risk findings + the unresolvable state."""
-        out = [
-            str(finding.get("id"))
-            for finding in self.findings
-            if finding.get("severity") == "crash_risk"
-        ]
-        if self.state == "unresolvable":
-            out.append(self.setup_id)
-        return tuple(out)
+        """Incomplete, refused or non-success checks block (CAM.md §9)."""
+        from hephaestus.core.cam_status import program_blockers
+
+        return tuple(identifier for identifier, _ in program_blockers(self.to_json()))
 
     def to_json(self) -> dict[str, JSONValue]:
         return {

@@ -1024,76 +1024,23 @@ def program_review_findings(
     Only the operator may waive any of these, and doing so is recorded as a
     waiver rather than as a pass.
     """
-    success = {
-        "covered",
-        "round_trip_identical",
-        "matches_at_samples",
-        "no_collision_at_samples_in_declared_scene",
-    }
-    findings: list[ReviewFinding] = []
-    for program in programs:
-        setup = str(program.get("setup", ""))
-        state = program.get("state")
-        if state == "unresolvable":
-            findings.append(
-                ReviewFinding(
-                    id=setup or "*setup*",
-                    verdict="fail",
-                    evidence=(
-                        f"setup {setup} could NOT be checked: {program.get('reason')} — "
-                        f"{program.get('detail') or 'no detail'}. An unchecked program claim "
-                        "is not a passing one (CAM.md §5.9, VALIDATION.md §5), so it blocks "
-                        "until it can be measured."
-                    ),
-                    channel="numeric",
-                    harness=True,
-                )
-            )
-            continue
-        for section in ("coverage", "round_trip", "simulation", "collision"):
-            block = program.get(section)
-            if not isinstance(block, dict):
-                continue
-            verdict = cast("Mapping[str, JSONValue]", block).get("verdict")
-            if not isinstance(verdict, str) or verdict in success:
-                continue
-            findings.append(
-                ReviewFinding(
-                    id=f"{setup}:{section}",
-                    verdict="fail",
-                    evidence=(
-                        f"setup {setup}: the {section} check came back {verdict!r} "
-                        "(CAM.md §5) — judged by rule from the engine's own record, "
-                        "and blocking until the declared program is fixed or the "
-                        "operator records a waiver."
-                    ),
-                    channel="numeric",
-                    harness=True,
-                )
-            )
-        raw_findings = program.get("findings")
-        if isinstance(raw_findings, list):
-            for item in cast("list[JSONValue]", raw_findings):
-                if not isinstance(item, dict):
-                    continue
-                entry = cast("Mapping[str, JSONValue]", item)
-                if entry.get("severity") != "crash_risk":
-                    continue
-                findings.append(
-                    ReviewFinding(
-                        id=str(entry.get("id", f"{setup}:crash_risk")),
-                        verdict="fail",
-                        evidence=(
-                            f"setup {setup}: crash_risk finding "
-                            f"{entry.get('reason')!r} — the one severity that blocks "
-                            "emission by rule (CAM.md §1.3/§1.4); only the operator may "
-                            "waive it, and a waiver is recorded as a waiver."
-                        ),
-                        channel="numeric",
-                        harness=True,
-                    )
-                )
-    return tuple(findings)
+    from hephaestus.core.cam_status import program_blockers
+
+    return tuple(
+        ReviewFinding(
+            id=identifier,
+            verdict="fail",
+            evidence=(
+                f"setup {program.get('setup')}: {reason} (CAM.md §5.9/§9). "
+                "An unchecked or non-success program claim blocks by rule until "
+                "it is measured successfully or the operator records a waiver."
+            ),
+            channel="numeric",
+            harness=True,
+        )
+        for program in programs
+        for identifier, reason in program_blockers(program)
+    )
 
 
 def _motion_ref(cad: object) -> str | None:

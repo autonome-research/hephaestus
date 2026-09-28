@@ -168,24 +168,22 @@ def test_each_non_success_program_state_blocks_by_rule_from_the_engine(
     cam.operations.update("op-drill", {"depth_mm": 4.0}, "back to nominal")
     cam.fixtures.update("fx-post", {"members": foul_members()}, "the fouling fixture")
     fouled = check_setup(layout, store, "s-op1", **check_kwargs(), simulate=False).to_json()
-    cam.operations.update(
-        "op-drill", {"tool": "em_3mm_2fl_carbide"}, "an unknown-feed fixture"
-    )
-    unresolvable = check_setup(
-        layout, store, "s-op1", **check_kwargs(), simulate=False
-    ).to_json()
+    cam.operations.update("op-drill", {"tool": "em_3mm_2fl_carbide"}, "an unknown-feed fixture")
+    unresolvable = check_setup(layout, store, "s-op1", **check_kwargs(), simulate=False).to_json()
     assert unresolvable["state"] == "unresolvable"
-    programs = (gouge, fouled, unresolvable)
-
-    findings = program_review_findings(programs)
-    by_id = {finding.id: finding for finding in findings}
+    # These are three successive evaluations of ONE setup, not three setups
+    # in one run. Keep their evidence separate: incomplete simulation now also
+    # blocks, so a dict over all three would overwrite the earlier gouge.
+    by_id = {finding.id: finding for finding in program_review_findings((gouge,))}
     # A non-success verdict blocks; a crash_risk finding blocks; an
     # unresolvable setup blocks — each stamped from the engine's status.
     assert by_id["s-op1:simulation"].verdict == "fail"
     assert by_id["s-op1:simulation"].harness is True
     assert "gouge_at_samples" in by_id["s-op1:simulation"].evidence
+    by_id = {finding.id: finding for finding in program_review_findings((fouled,))}
     crash_ids = [fid for fid in by_id if fid.startswith("collision:")]
     assert crash_ids and all(by_id[fid].harness for fid in crash_ids)
+    by_id = {finding.id: finding for finding in program_review_findings((unresolvable,))}
     assert by_id["s-op1"].verdict == "fail"
     assert "could NOT be checked" in by_id["s-op1"].evidence
 
