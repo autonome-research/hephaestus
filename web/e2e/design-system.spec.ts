@@ -20,7 +20,7 @@
 //   3. grid columns at 1440 / 1280 / **1279** / 1024 / 1023 matching §4.1's
 //      table, with `document.body.scrollWidth === clientWidth` at all five, and
 //      the narrow Rail-hidden Stream opening to its full-width track;
-//   4. the inspector canvas height identical across all five inspector tabs.
+//   4. the inspector canvas height identical across every inspector tab.
 //
 // `not_run`'s distinctness lives in `test/system/badge.test.tsx`, which renders
 // all six statuses directly. That is not a weaker test — it is the only one that
@@ -134,8 +134,18 @@ test("the viewport ground is a token and is distinct from every chrome surface (
   // The well is `--viewport-ground`, not `--surface-canvas` (that rung stays
   // the dark chrome-adjacent fill). §3.11.1 asks for "a viewport ground
   // distinct from every chrome surface, on both `setClearColor` and
-  // `scene.background`". Velvet overrode the draft "ground darker than the
-  // part" clause: the previous near-black void hid a light solid.
+  // `scene.background`".
+  //
+  // THE WELL IS DARK AGAIN (2026-09-20), on operator request: a dark build
+  // space with light lines and drawings. The DISTINCTNESS is the clause and it
+  // is unchanged — a ground that equalled a chrome surface would make the well
+  // and the panels one undifferentiated field whichever way round they are.
+  // What flipped is which side of the pairing carries the light, so the floors
+  // below are stated as an ORDER rather than as two absolute luminances: the
+  // ground is darker than nothing in the chrome, and the chrome canvas is the
+  // darker rung of the two. §3.11.2's part-vs-ground floor, the one that is
+  // actually about legibility, is measured in the next case and moved the
+  // right way — a light part on graphite has more headroom, not less.
   const surfaces = await page.evaluate(() => {
     const root = getComputedStyle(document.documentElement);
     const read = (name: string): string => root.getPropertyValue(name).trim();
@@ -162,13 +172,28 @@ test("the viewport ground is a token and is distinct from every chrome surface (
   expect(surfaces.ground, "--viewport-ground did not resolve").not.toBe("");
   expect(surfaces.ground).not.toBe(surfaces.canvas);
   expect(surfaces.chrome).not.toContain(surfaces.ground);
-  // Light modeling well, not the previous near-black void. Thresholds are
-  // luminance, not a copied hex — `no-palette-token` forbids the latter here.
-  expect(luminanceOf(surfaces.groundRgb)).toBeGreaterThan(0.7);
-  expect(luminanceOf(surfaces.canvasRgb)).toBeLessThan(0.1);
+  // Comparisons, not copied hexes — `no-palette-token` forbids the latter here,
+  // and an absolute threshold is exactly what had to be rewritten when the well
+  // flipped. The well is lifted off the chrome-adjacent rung it sits beside, so
+  // the two read as different materials rather than one dark field.
+  expect(luminanceOf(surfaces.groundRgb)).toBeGreaterThan(luminanceOf(surfaces.canvasRgb));
+  expect(luminanceOf(surfaces.groundRgb)).toBeLessThan(0.3);
 
   // And the WebGL clear colour is that same value, sampled out of the drawing
   // buffer at a corner the geometry does not reach.
+  //
+  // WITH THE ROOM OFF (2026-09-20). The build space stopped being a quad in
+  // the ground plane and became a box drawn around the camera — walls that
+  // converge behind the model, which is what makes an orbit read as an orbit —
+  // and it is `transparent` at 0.6, so it blends over the clear colour at
+  // EVERY pixel including the corners. There is no longer a pixel of pure
+  // ground anywhere while it is drawn. The clause is about `setClearColor`
+  // carrying the token, so it is measured where the clear colour is what you
+  // see: the room is an appearance flag, and this turns it off and back on.
+  const grid = page.locator('[data-appearance-control="grid"]');
+  await expect(grid).toHaveAttribute("aria-pressed", "true");
+  await grid.click();
+  await expect(grid).toHaveAttribute("aria-pressed", "false");
   const corner = await page.evaluate(() => {
     const canvas = document.querySelector<HTMLCanvasElement>("[data-viewport-canvas]");
     if (canvas === null) return null;
@@ -184,6 +209,8 @@ test("the viewport ground is a token and is distinct from every chrome surface (
   expect(corner).not.toBeNull();
   if (corner === null) return;
   expect(corner).toEqual(surfaces.groundRgb);
+  await grid.click();
+  await expect(grid).toHaveAttribute("aria-pressed", "true");
 });
 
 // §3.11.2's part-vs-ground floor. **LANDED 2026-08-28 WITH PLAN ITEM 6.**
@@ -249,16 +276,26 @@ test("the loaded part clears 4.5:1 against the viewport ground (§3.11.2)", asyn
   expect(ratio).toBeGreaterThanOrEqual(4.5);
 });
 
-// §3.11.5/§3.11.6 — the two overlays that used to describe nothing.
+// §3.11.5/§3.11.6 — the overlays that used to describe nothing.
 //
-// §3.11 opened its list of absences with "no grid and no axis triad — despite
-// `GridReadout`, which is a text box reading `View iso / Scale 172 mm` **about a
-// grid that does not exist**". Both exist now, and this case is the one that
-// keeps the readout honest: the step it prints comes from `engine.gridStep()`,
-// which is the number `display.ts` built the grid from, so a grid drawn at a
-// different spacing than the one reported is a failing test rather than a
-// picture nobody checks.
-test("the grid readout reports the grid that exists, and the triad names its axes (§3.11.5, §3.11.6)", async ({
+// REWRITTEN 2026-09-20, because its subject was struck. §3.11 opened its list
+// of absences with "no grid and no axis triad — despite `GridReadout`, which is
+// a text box reading `View iso / Scale 172 mm` **about a grid that does not
+// exist**". The answer to that was a readout that reported the real
+// `engine.gridStep()` and a triad beside it. Both are now gone from the canvas:
+// the readout because every fact on it is visible in the picture or already in
+// the URL, and the triad because the VIEW CUBE draws the same three axes in the
+// same projection, and an indicator with its own projection is a second answer
+// to "which way is +X" that drifts the moment either is touched.
+//
+// LOST COVERAGE, recorded rather than quietly dropped: this case used to prove
+// the printed step sat on `display.ts::gridStep`'s 1-2-5 ladder and matched the
+// grid actually drawn. With nothing displaying the step there is no surface
+// left to assert it against, so a grid drawn at a spacing other than the one
+// computed would no longer fail here. What survives is the half that is still
+// on screen — the axes name themselves in WORDS, so colour never has to carry
+// the meaning alone (§3.12 one layer down).
+test("the view cube names its axes in words, and the appearance cluster rests at the authored picture (§3.11.6)", async ({
   page,
 }) => {
   await open(page, route(PART, { tab: "viewport" }));
@@ -268,26 +305,28 @@ test("the grid readout reports the grid that exists, and the triad names its axe
     { timeout: 120_000 },
   );
 
-  // A real step, on the 1-2-5 ladder `display.ts::gridStep` walks — never the
-  // em-dash the readout shows before a framing.
-  const step = await page.locator("[data-readout-grid]").innerText();
-  const value = Number.parseFloat(step);
-  expect(Number.isFinite(value) && value > 0, `the readout reports "${step}"`).toBe(true);
-  const decade = 10 ** Math.floor(Math.log10(value) + 1e-9);
-  expect([1, 2, 5, 10]).toContain(Math.round(value / decade));
+  // The axes are drawn inside the cube, in the cube's own basis.
+  await expect(page.locator("[data-view-cube]")).toBeVisible();
+  for (const axis of ["X", "Y", "Z"]) {
+    const drawn = page.locator(`[data-view-cube] [data-axis="${axis}"]`);
+    await expect(drawn).toHaveAttribute("data-axis-facing", /toward|away/);
+    await expect(drawn.locator("text")).toHaveText(axis);
+  }
 
-  // The triad is three lines and three letters. §3.12's rule one layer down:
-  // colour never replaces the letter, so all three axes are named in words a
-  // screen reader and a monochrome print both keep.
-  await expect(page.locator("[data-axis-triad]")).toBeVisible();
   // §5.5's operator cluster: present, defaults matching the authored picture.
-  // Existing selectors above are unchanged; this only adds the new strip.
+  //
+  // `ortho` is FALSE by default since 2026-09-20, on operator request. The
+  // orthographic default was not arbitrary — `cameras.py` fits an ortho camera
+  // per named view, so an ortho canvas and `heph render` agree pixel for pixel
+  // — and that agreement is what the default now trades away: the build space
+  // is a room, and a room only reads as one under perspective. The toggle
+  // restores the render projection in one click, which is why this is a
+  // default and not a removal.
   await expect(page.locator("[data-appearance]")).toBeVisible();
   for (const [control, pressed] of [
     ["wireframe", "false"],
-    ["ortho", "true"],
+    ["ortho", "false"],
     ["grid", "true"],
-    ["triad", "true"],
     ["materialOverride", "true"],
   ] as const) {
     await expect(page.locator(`[data-appearance-control="${control}"]`)).toHaveAttribute(
@@ -295,14 +334,17 @@ test("the grid readout reports the grid that exists, and the triad names its axe
       pressed,
     );
   }
-  await expect(page.locator('[data-appearance-control="fit"]')).toBeEnabled();
-  for (const axis of ["x", "y", "z"]) {
-    await expect(page.locator(`[data-axis-label="${axis}"]`)).toHaveText(axis.toUpperCase());
-    await expect(page.locator(`[data-axis="${axis}"]`)).toHaveAttribute(
-      "data-axis-facing",
-      /toward|away/,
-    );
+  // Four flags and nothing else. `triad` left with the axis triad and `fit`
+  // with the framing action it was the only caller of — both 2026-09-20.
+  await expect(page.locator("[data-appearance-control]")).toHaveCount(4);
+  for (const gone of ["triad", "fit"]) {
+    await expect(page.locator(`[data-appearance-control="${gone}"]`)).toHaveCount(0);
   }
+  // `GridReadout` and `AxisTriad` are struck outright (§4.2, 2026-09-20), so
+  // asserting they are absent from the appearance block would pass on any page
+  // at all. The appearance CONTROLS that went with them — `triad` and `fit` —
+  // are the operands this clause still has, and they are counted above.
+
 });
 
 // ---------------------------------------------------------------------------
@@ -343,45 +385,63 @@ test("the shell grid matches §4.1's table at five widths and never overflows", 
   }
   await archive(page, testInfo, "design-breakpoints");
 
-  // Above 1280: three columns. §4.1(g), amended 2026-09-02 (C12): the expanded
-  // track is `clamp(360px, 30vw, 420px)` — at ≥1400px it measures the 420px
-  // maximum, at the 1280px boundary it measures 30vw = 384px, and at every
-  // expanded width it is ≥360px, with no horizontal body scroll (asserted for
-  // all five widths below).
-  expect(measured[1440]?.columns).toBe(3);
-  expect(measured[1280]?.columns).toBe(3);
+  // Above 1280: FOUR columns since 2026-09-20 — Views leads the shell, ahead of
+  // Parts, and keeps its 44px track in every band, so a toggle never changes
+  // the template and the stage never re-fits its camera because of it
+  // (§3.3 principle 4). The count below each band is therefore one more than
+  // the peers it names; what the numbers are FOR is unchanged.
+  //
+  // §4.1(g), amended 2026-09-02 (C12): the expanded track is
+  // `clamp(360px, 30vw, 420px)` — at ≥1400px it measures the 420px maximum, at
+  // the 1280px boundary it measures 30vw = 384px, and at every expanded width
+  // it is ≥360px, with no horizontal body scroll (asserted for all five widths
+  // below).
+  expect(measured[1440]?.columns).toBe(4);
+  expect(measured[1280]?.columns).toBe(4);
   expect(measured[1440]?.stream).toBe(420);
   expect(measured[1280]?.stream).toBe(384);
   expect(measured[1440]?.stream).toBeGreaterThanOrEqual(360);
   expect(measured[1280]?.stream).toBeGreaterThanOrEqual(360);
 
-  // 1279 and 1024: still three columns, and the stream is the docked strip —
-  // the band where the shipped CSS and the shipped `useState` disagreed.
+  // Below1280 Parts leaves the grid; Views and the Stream keep their columns.
   expect(measured[1279]?.columns).toBe(3);
   expect(measured[1024]?.columns).toBe(3);
-  expect(measured[1279]?.stream).toBeLessThan(80);
-  expect(measured[1024]?.stream).toBeLessThan(80);
+  expect(measured[1279]?.stream).toBeGreaterThanOrEqual(360);
+  expect(measured[1024]?.stream).toBeGreaterThanOrEqual(360);
 
-  // Below 1024 the rail leaves the grid and becomes an overlay: two columns.
-  expect(measured[1023]?.columns).toBe(2);
+  // Narrow desktop uses the same peers.
+  expect(measured[1023]?.columns).toBe(3);
 
   for (const width of WIDTHS) {
     expect(measured[width]?.overflow, `body overflows at ${String(width)}px`).toBe(false);
   }
 });
 
-test("the Rail-hidden Stream opens as a full peer column and recollapses at a narrow viewport", async ({
+test("the Rail-hidden Stream is a full peer column at a narrow viewport", async ({
   page,
 }) => {
+  // C25 (2026-09-20): the Stream has no collapsed state, so this no longer
+  // round-trips through one. What it still measures is the regression the test
+  // was written for — a later `[data-rail]` rule pinning the Stream's track to
+  // the 44px strip width while the panel was mounted, squeezing it into a
+  // one-word ribbon.
   await open(page, route(PART));
   await page.setViewportSize({ width: 1000, height: 900 });
 
   const body = page.locator("[data-band]");
   await expect(body).toHaveAttribute("data-band", "narrow");
   await expect(body).toHaveAttribute("data-rail", "hidden");
-  await expect(body).toHaveAttribute("data-stream", "collapsed");
-  await expect(body.locator(":scope > nav")).toHaveCount(1);
-  await expect(body.locator(":scope > nav")).toBeHidden();
+  await expect(body).toHaveAttribute("data-stream", "open");
+  // THE SHELL HAS TWO NAVS since 2026-09-20: the Views bar leads the body and
+  // the Parts rail follows it, so `:scope > nav` is no longer a name for one of
+  // them. The rail is addressed by the id the skip link and `aria-controls`
+  // already use.
+  const parts = body.locator(":scope > nav#parts-navigation");
+  await expect(parts).toHaveCount(1);
+  await expect(parts).toBeHidden();
+  // …and the Views bar is the one that stays, which is why the stage is short
+  // by its track and not by the rail's.
+  await expect(body.locator(":scope > nav[data-views-bar]")).toBeVisible();
 
   const geometry = async (): Promise<{
     readonly bodyWidth: number;
@@ -415,27 +475,18 @@ test("the Rail-hidden Stream opens as a full peer column and recollapses at a na
       };
     });
 
-  const collapsed = await geometry();
-  expect(collapsed.columns).toBe(2);
-  expect(collapsed.streamWidth).toBeCloseTo(44, 0);
-  expect(collapsed.stageWidth + collapsed.streamWidth).toBeCloseTo(collapsed.bodyWidth, 0);
-  expect(collapsed.streamRight).toBeCloseTo(collapsed.bodyRight, 0);
-  expect(collapsed.panelWidth).toBeNull();
-  expect(collapsed.overflow).toBe(false);
-
-  await page.locator("[data-stream-strip]").click();
-  await expect(body).toHaveAttribute("data-stream", "open");
-  await expect(body).toHaveAttribute("data-rail", "hidden");
   await expect(page.locator('[data-testid="stream-panel"]')).toBeVisible();
 
   const openGeometry = await geometry();
   // `--stream-width` resolves to the clamp's 360px floor at a 1000px viewport.
   // The broken rule left this at the 44px strip width even after React had set
   // `data-stream="open"`, squeezing the mounted panel into a one-word ribbon.
-  expect(openGeometry.columns).toBe(2);
+  // THREE columns since 2026-09-20: Views (44px) leads, then the Stage, then
+  // the Stream. The stage is the 1000px viewport less those two fixed tracks.
+  expect(openGeometry.columns).toBe(3);
   expect(openGeometry.streamWidth).toBeCloseTo(360, 0);
-  expect(openGeometry.stageWidth).toBeCloseTo(640, 0);
-  expect(openGeometry.stageWidth + openGeometry.streamWidth).toBeCloseTo(
+  expect(openGeometry.stageWidth).toBeCloseTo(596, 0);
+  expect(openGeometry.stageWidth + openGeometry.streamWidth + 44).toBeCloseTo(
     openGeometry.bodyWidth,
     0,
   );
@@ -444,16 +495,16 @@ test("the Rail-hidden Stream opens as a full peer column and recollapses at a na
   expect(openGeometry.panelWidth ?? 0).toBeGreaterThanOrEqual(openGeometry.streamWidth - 1);
   expect(openGeometry.overflow).toBe(false);
 
-  await page.locator("[data-stream-collapse]").click();
-  await expect(body).toHaveAttribute("data-stream", "collapsed");
-  await expect(body).toHaveAttribute("data-rail", "hidden");
-  await expect(page.locator("[data-stream-strip]")).toBeVisible();
-
-  const recollapsed = await geometry();
-  expect(recollapsed.streamWidth).toBeCloseTo(collapsed.streamWidth, 0);
-  expect(recollapsed.stageWidth).toBeCloseTo(collapsed.stageWidth, 0);
-  expect(recollapsed.panelWidth).toBeNull();
-  expect(recollapsed.overflow).toBe(false);
+  // The same geometry must survive a band change and its restoration, which is
+  // what the collapse/recollapse round-trip used to establish.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1000, height: 900 });
+  const restored = await geometry();
+  expect(restored.columns).toBe(3);
+  expect(restored.streamWidth).toBeCloseTo(openGeometry.streamWidth, 0);
+  expect(restored.stageWidth).toBeCloseTo(openGeometry.stageWidth, 0);
+  expect(restored.panelWidth).not.toBeNull();
+  expect(restored.overflow).toBe(false);
 });
 
 // ---------------------------------------------------------------------------
@@ -477,25 +528,12 @@ test("the header draws one build-state chip, and it is the pin (§4.1(d))", asyn
   await expect(page.locator("[data-pin-mode]").first()).toHaveAttribute("data-pin-mode", /.+/);
 });
 
-test("the collapsed stream strip carries no count, dot, or badge (§4.1(f))", async ({ page }) => {
-  // Repair (b): "the docked strip with an unread count" is WITHDRAWN, recorded
-  // as §19 item 42, and the strip renders the strip and nothing else. This is
-  // the assertion that makes the deferral a decision rather than a silence.
-  await open(page, route(PART));
-  await expect(page.locator("[data-testid='artifact-pin']")).toBeVisible();
-  await page.setViewportSize({ width: 1279, height: 1000 });
-  await expect(page.locator("[data-band]")).toHaveAttribute("data-band", "medium");
+// C25 (2026-09-20) struck the collapsed Stream, and with it the return strip
+// §4.1(f) forbade putting an unread count on. The prohibition survives in
+// `test/shell-layout.test.ts`, which asserts no unread copy key exists and no
+// strip is left to draw one on.
 
-  const strip = page.locator("[data-stream-strip]");
-  await expect(strip).toHaveCount(1);
-  await expect(strip.locator("[data-resync-count]")).toHaveCount(0);
-  await expect(strip.locator("[data-stream-state]")).toHaveCount(0);
-  await expect(strip.locator("[role='status']")).toHaveCount(0);
-  // No number, in any shape: a count that arrived as "9+" would still be one.
-  expect(((await strip.textContent()) ?? "").replace(/\s+/gu, "")).not.toMatch(/[0-9]/u);
-});
-
-test("the rail overlay below 1024px can be dismissed (§4.1(b), §3.13.4)", async ({ page }) => {
+test("the rail overlay below1280px can be dismissed (§4.1(b), §3.13.4)", async ({ page }) => {
   await open(page, route(PART));
   await page.setViewportSize({ width: 1000, height: 900 });
   await expect(page.locator("[data-band]")).toHaveAttribute("data-band", "narrow");
@@ -513,9 +551,11 @@ test("the rail overlay below 1024px can be dismissed (§4.1(b), §3.13.4)", asyn
 // ---------------------------------------------------------------------------
 // §4.1(c) / §3.3 principle 4 — furniture does not move
 
-const TABS = ["results", "properties", "provenance", "checks", "dfm"] as const;
+// `provenance` left the strip (2026-09-20): `inspectorTabsFor` filters it out,
+// so a click on its tab would wait on an element that never mounts.
+const TABS = ["results", "properties", "checks", "dfm"] as const;
 
-test("the viewport canvas is the same height on all five inspector tabs (§4.1(c))", async ({
+test("the viewport canvas is the same height on every inspector tab (§4.1(c))", async ({
   page,
 }, testInfo) => {
   await open(page, route(PART, { tab: "viewport" }));

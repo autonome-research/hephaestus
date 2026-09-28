@@ -37,7 +37,6 @@ import {
   applyVisibility,
   boundsAt,
   framingFor,
-  perspectiveFovDeg,
   indexSolidNodes,
   solidCentroids,
 } from "../src/viewport/scene";
@@ -205,6 +204,25 @@ describe("cameras (§5.5)", () => {
     // `-Y` and `front` are the same angles in `cameras.py`; the first in
     // vocabulary order wins, deterministically.
     expect(nameForDirection(eyeDirection(VIEW_ANGLES["front"]))).toBe("-Y");
+  });
+
+  it("names the poles by elevation, where the azimuth is not a fact", () => {
+    // Straight down and straight up, the eye is (0, 0, ±1) and `atan2(y, x)`
+    // reads float noise: the same top view reports 0° one frame and 135° the
+    // next. Requiring the azimuth to match `VIEW_ANGLES`'s 0° made `+Z` and
+    // `-Z` unnameable almost always — the name fell through to the free-orbit
+    // grammar, and the view cube could not find the camera it was looking
+    // from, so it marked nothing current at those two views.
+    expect(nameForDirection(eyeDirection(VIEW_ANGLES["+Z"]))).toBe("+Z");
+    expect(nameForDirection(eyeDirection(VIEW_ANGLES["-Z"]))).toBe("-Z");
+    // …from ANY azimuth, which is the half that was broken. These are the same
+    // two cameras, reached the way an orbit reaches them.
+    for (const azimuth of [0, 90, 135, 180, 270, 359]) {
+      expect(nameForDirection(eyeDirection({ azimuth_deg: azimuth, elevation_deg: 90 })), `az${String(azimuth)} up`).toBe("+Z");
+      expect(nameForDirection(eyeDirection({ azimuth_deg: azimuth, elevation_deg: -90 })), `az${String(azimuth)} down`).toBe("-Z");
+    }
+    // And a camera that is NOT at a pole still carries its azimuth.
+    expect(nameForDirection(eyeDirection({ azimuth_deg: 135, elevation_deg: 89 }))).toBe("az135_el89");
   });
 });
 
@@ -407,29 +425,52 @@ describe("scene (§5.2, §5.4)", () => {
     expect(framingFor(bounds, "sideways", 1)).toBeNull();
   });
 
-  it("derives a perspective FOV from the same half-height the ortho camera uses", () => {
-    // A 50-unit half-height at 100 units of distance is 2*atan(0.5) degrees.
-    expect(perspectiveFovDeg(50, 100)).toBeCloseTo((2 * Math.atan(0.5) * 180) / Math.PI, 10);
-    expect(perspectiveFovDeg(0, 100)).toBe(0);
-    expect(perspectiveFovDeg(10, 0)).toBe(0);
-    expect(perspectiveFovDeg(Number.NaN, 10)).toBe(0);
-  });
+  // STRUCK WITH ITS SUBJECT (2026-09-20). `perspectiveFovDeg` solved for the
+  // field of view that reproduced an orthographic half-height at the target
+  // plane, and it was deleted when the perspective camera began fitting by
+  // DISTANCE instead — see the case below for why that change was needed.
+  // Nothing called it, and these four assertions only exercised itself.
 
-  it("places a perspective camera on the same eye/target as the ortho framing", () => {
+  // REWRITTEN 2026-09-20. This asserted that the perspective camera sits on
+  // the ORTHO EYE and solves for a `fov` that reproduces `halfHeight` at the
+  // target plane. That is correct for one plane and wrong for a solid: on the
+  // fixture it put the eye 46.1 out with a 37° field, and the part's near
+  // corner sits ~22 closer where that field is only 8 units tall — so the
+  // near half of the model was magnified straight off the canvas.
+  //
+  // The lens is fixed and the CAMERA MOVES now. What must still hold is the
+  // half this case was really protecting: a named view still looks from the
+  // direction `cameras.py` says it looks.
+  it("keeps the framing's eye DIRECTION and steps back to fit the lens", () => {
     const bounds = new Box3(new Vector3(-5, -5, -5), new Vector3(5, 5, 5));
     const framing = framingFor(bounds, "iso", 1);
     expect(framing).not.toBeNull();
     if (framing === null) return;
     const camera = new PerspectiveCamera();
+    const lens = camera.fov;
     applyPerspectiveFraming(camera, framing);
-    expect(camera.position.toArray()).toEqual([...framing.eye]);
-    const distance = Math.hypot(
-      framing.eye[0] - framing.target[0],
-      framing.eye[1] - framing.target[1],
-      framing.eye[2] - framing.target[2],
-    );
-    expect(camera.fov).toBeCloseTo(perspectiveFovDeg(framing.halfHeight, distance), 10);
-    expect(camera.aspect).toBeCloseTo(framing.halfWidth / framing.halfHeight, 10);
+
+    // Same ray from the target, to within floating point.
+    const target = new Vector3(...framing.target);
+    const want = new Vector3(...framing.eye).sub(target).normalize();
+    const got = camera.position.clone().sub(target).normalize();
+    expect(got.x).toBeCloseTo(want.x, 9);
+    expect(got.y).toBeCloseTo(want.y, 9);
+    expect(got.z).toBeCloseTo(want.z, 9);
+
+    // The lens is untouched, and the standoff is the one that fits the
+    // framing's bounding circle into it: `r / sin(fov/2)`.
+    expect(camera.fov).toBe(lens);
+    const radius = Math.hypot(framing.halfWidth, framing.halfHeight) * 1.05;
+    const expected = radius / Math.sin((lens * Math.PI) / 360);
+    expect(camera.position.distanceTo(target)).toBeCloseTo(expected, 6);
+
+    // And it stands FURTHER OUT than the orthographic eye, which is the
+    // whole correction — the ortho distance is what over-magnified.
+    const orthoDistance = new Vector3(...framing.eye).distanceTo(target);
+    expect(camera.position.distanceTo(target)).toBeGreaterThan(orthoDistance);
+    // The far plane must reach the new standoff or the model is clipped away.
+    expect(camera.far).toBeGreaterThan(camera.position.distanceTo(target));
   });
 });
 

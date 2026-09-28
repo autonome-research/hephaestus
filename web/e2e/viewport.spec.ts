@@ -19,7 +19,8 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./harness/geometryHealth";
 import {
   CONTROL_CHANGED_MAX,
   INSIDE_CHANGED_MIN,
@@ -182,6 +183,30 @@ async function awaitCanvasBox(page: Page, size: { width: number; height: number 
     .toMatchObject({ x: 0, y: 0, width: size.width, height: size.height });
 }
 
+/**
+ * Put the canvas on the projection the mask was rendered in.
+ *
+ * G4.5's method compares a SERVER render pass against BROWSER screenshots, and
+ * the join between them is the projection: `cameras.py` fits an orthographic
+ * camera per named view, and the mask's regions are that camera's silhouettes.
+ * The browser agreed by default until 2026-09-20, when `ortho` became a default
+ * of OFF on operator request — the build space reads as a room under
+ * perspective, and `state/appearance.ts` records the agreement as the thing that
+ * default trades away.
+ *
+ * So these cases engage it explicitly. That is not a workaround: the clause is
+ * about whether hiding a solid changes the solid's own region, and "its own
+ * region" is only a fact the two sides share while they share a projection.
+ * Measured with perspective on, one entry's silhouette had moved off its mask
+ * entirely and changed 0.0000 of it.
+ */
+async function withRenderProjection(page: Page): Promise<void> {
+  const ortho = page.locator('[data-appearance-control="ortho"]');
+  await expect(ortho).toBeVisible();
+  if ((await ortho.getAttribute("aria-pressed")) !== "true") await ortho.click();
+  await expect(ortho).toHaveAttribute("aria-pressed", "true");
+}
+
 // --------------------------------------------------------------------------
 // G4.5 — the visibility toggle, inside the mask and nowhere else
 
@@ -197,6 +222,7 @@ test("hiding a solid changes the viewport inside its mask and not outside (G4.5)
   //    map comes from the scene graph the server built, never from a guess.
   await open(page, route(PART, { tab: "viewport", itab: "results", t: "0" }));
   await awaitViewport(page);
+  await withRenderProjection(page);
   const scene = await solids(page);
   const target = scene.find((solid) => solid.label === "tread");
   expect(target, "the fixture's tread solid is missing from the scene").toBeDefined();
@@ -310,6 +336,7 @@ test("the G4.5 thresholds hold for EVERY solid, not only the named one (§3.11, 
 
   await open(page, route(PART, { tab: "viewport", itab: "results", t: "0" }));
   await awaitViewport(page);
+  await withRenderProjection(page);
   await awaitCanvasBox(page, passSize);
   const scene = await solids(page);
   const canvas = page.locator("[data-viewport-canvas]");
@@ -522,10 +549,13 @@ function intersects(a: Box, b: Box): boolean {
  * skipped it. A gate that has never run against the state it governs asserts
  * nothing (RC-10).
  */
+// `[data-grid-readout]` left this list with `GridReadout` (§4.2, 2026-09-20).
+// A selector that can never match does not widen a sweep whose helper skips
+// what it does not find — it narrows it silently, which is the RC-10 defect
+// this block's own comment names.
 const OVERLAY_SURFACES = [
   "[data-view-cube]",
   "[data-appearance]",
-  "[data-grid-readout]",
   "[data-explode-t]",
   "[data-section-control]",
   "[data-plate-header]",
@@ -582,10 +612,15 @@ test("viewport overlays are pairwise non-intersecting at 1280x800 and at the yie
   }
 
   const steady = await overlayBoxes(page);
+  // FOUR, not five, since 2026-09-20: `GridReadout` is struck (§4.2) and the
+  // plate header only mounts behind a rendered section. The floor moves with
+  // the inventory rather than being left where a passing count used to be —
+  // a floor above what can mount would fail every run, and one below it stops
+  // being a floor at all.
   expect(
     steady.length,
     `expected the resting overlay set, saw ${steady.map((entry) => entry.selector).join(", ")}`,
-  ).toBeGreaterThanOrEqual(5);
+  ).toBeGreaterThanOrEqual(4);
   assertPairwiseDisjoint(steady);
 
   // C18's yield width: shrink the window until the stage column measures below
@@ -619,10 +654,12 @@ test("viewport overlays are pairwise non-intersecting at 1280x800 and at the yie
 // The sweep above has never run against a mounted plate: this test is the one
 // that engages a section, waits for the server's rendered plate, and only then
 // measures. With the plate up, §5.3 says the plate owns the well
-// (J-web-viewport-2), so the four CANVAS-AUTHORING overlays unmount — a view
-// cube, an appearance cluster, an axis triad and a grid readout all address or
-// describe a live camera the reader is no longer looking at — and the section
-// control stays, because it is the exit.
+// (J-web-viewport-2), so the CANVAS-AUTHORING overlays unmount — a view cube
+// and an appearance cluster both address a live camera the reader is no longer
+// looking at — and the section control stays, because it is the exit. The axis
+// triad and the grid readout were two more of them until both were struck
+// outright (§4.2, 2026-09-20), which is why the list below is two names
+// shorter: an overlay that never mounts cannot demonstrate unmounting.
 //
 // THE SURFACE FLOOR IS THE POINT. `overlayBoxes` skips a selector that matches
 // nothing, so a plate that fails to mount would shrink the set to the surfaces
@@ -644,12 +681,12 @@ test("with a rendered plate the plate owns the well, and the header is readable 
   const header = page.locator("[data-plate-header]");
   await expect(header).toHaveCount(1, { timeout: 120_000 });
 
-  // The four that unmount, and the one that must not.
+  // The two that unmount for a plate, and the one that must not. The triad and
+  // the grid readout are struck outright (§4.2, 2026-09-20), so asserting they
+  // are absent HERE would pass on every page and prove nothing about a plate.
   for (const gone of [
     "[data-view-cube]",
     "[data-appearance]",
-    "[data-axis-triad]",
-    "[data-grid-readout]",
   ]) {
     await expect(page.locator(gone), `${gone} is painted over a rendered plate`).toHaveCount(0);
   }

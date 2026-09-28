@@ -62,8 +62,8 @@ export const AUTH_HEALTH = [
 ] as const;
 export type AuthHealth = (typeof AUTH_HEALTH)[number];
 
-/** §23.4's two flows. `device_code` is the default: it opens no socket. */
-export const AUTH_FLOW_TYPES = ["device_code", "authorize_url"] as const;
+/** Two real flow shapes plus `auto`, which selects only from Pi-offered branches. */
+export const AUTH_FLOW_TYPES = ["auto", "device_code", "authorize_url"] as const;
 export type AuthFlowType = (typeof AUTH_FLOW_TYPES)[number];
 
 /** §23.5's three discoverable source kinds (Stage 10C). Closed. */
@@ -152,10 +152,86 @@ export interface ProvidersDocument {
   readonly providers: readonly ProviderRow[];
 }
 
-/** `GET /providers/catalog` — Pi's own catalog, live over the bridge (§23.1). */
+export const CATALOG_AUTH_METHODS = ["subscription", "api_key"] as const;
+export type CatalogAuthMethod = (typeof CATALOG_AUTH_METHODS)[number];
+
+/** `GET /providers/catalog` — Pi's runtime-owned auth + model metadata. */
+export interface CatalogProvider {
+  readonly id: string;
+  readonly name: string;
+  readonly auth_methods: readonly { readonly type: CatalogAuthMethod; readonly label: string }[];
+  readonly models: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly input: readonly ("text" | "image")[];
+    readonly reasoning: boolean;
+  }[];
+}
 export interface CatalogDocument {
   readonly status: "ok";
-  readonly catalog?: readonly { readonly id: string; readonly name: string }[];
+  readonly catalog: readonly CatalogProvider[];
+}
+
+/** Selector-specific runtime projection; declarations are not live identity. */
+export interface ModelRef {
+  readonly provider_id: string;
+  readonly model_id: string;
+}
+export interface ModelRevision {
+  readonly epoch: string;
+  readonly version: number;
+}
+export interface ResolvedModel extends ModelRef {
+  readonly name: string;
+  readonly input: readonly ("text" | "image")[];
+}
+export interface ModelOption extends ModelRef {
+  readonly name: string;
+  readonly input: readonly ("text" | "image")[] | null;
+  readonly available: boolean;
+  readonly unavailable_reason: string | null;
+}
+export interface ModelsDocument {
+  readonly status: "ok";
+  readonly providers: readonly {
+    readonly provider_id: string;
+    readonly name: string;
+    readonly models: readonly ModelOption[];
+  }[];
+  readonly proposed_default: ResolvedModel | null;
+  readonly default_policy: "first_available_declared";
+}
+export function isModelRef(value: unknown): value is ModelRef {
+  if (value === null || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  return typeof v["provider_id"] === "string" && typeof v["model_id"] === "string";
+}
+export function isModelRevision(value: unknown): value is ModelRevision {
+  if (value === null || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  return typeof v["epoch"] === "string" && typeof v["version"] === "number"
+    && Number.isSafeInteger(v["version"]) && v["version"] >= 0;
+}
+export function isModelInput(value: unknown): value is ResolvedModel["input"] {
+  return Array.isArray(value) && value.every(v => v === "text" || v === "image");
+}
+export function isResolvedModel(value: unknown): value is ResolvedModel {
+  return isModelRef(value) && "name" in value && typeof value.name === "string"
+    && "input" in value && isModelInput(value.input);
+}
+export async function loadModels(): Promise<ModelsDocument> {
+  const doc = await apiJson<ModelsDocument>("/providers/models", { cache: "no-store" });
+  if (doc?.status !== "ok" || doc.default_policy !== "first_available_declared"
+    || !(doc.proposed_default === null || isResolvedModel(doc.proposed_default))
+    || !Array.isArray(doc.providers) || !doc.providers.every(p =>
+      typeof p.provider_id === "string" && typeof p.name === "string" && Array.isArray(p.models)
+      && p.models.every((m: ModelOption) => isModelRef(m) && m.provider_id === p.provider_id
+        && typeof m.name === "string" && (m.input === null || isModelInput(m.input))
+        && typeof m.available === "boolean"
+        && (m.unavailable_reason === null || typeof m.unavailable_reason === "string")))) {
+    throw new Error("Invalid models document");
+  }
+  return doc;
 }
 
 /** One provider spec, as `PUT /providers/specs` accepts it. */
@@ -232,7 +308,23 @@ export function loadProviders(): Promise<ProvidersDocument> {
 
 /** `GET /providers/catalog`. Needs a sidecar: Pi *is* the catalog (§23.1). */
 export function loadCatalog(): Promise<CatalogDocument> {
-  return apiJson<CatalogDocument>("/providers/catalog");
+  return apiJson<CatalogDocument>("/providers/catalog", { cache: "no-store" });
+}
+
+/** Add one absent canonical provider without replacing existing declarations. */
+export function registerProvider(
+  providerId: string,
+  authType: CatalogAuthMethod,
+): Promise<{
+  readonly status: "ok";
+  readonly provider: { readonly id: string; readonly kind: "pi_native"; readonly models: readonly { readonly id: string }[] };
+  readonly auth_type: CatalogAuthMethod;
+}> {
+  return apiJson("/providers/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": uuid7() },
+    body: JSON.stringify({ provider_id: providerId, auth_type: authType }),
+  });
 }
 
 /**

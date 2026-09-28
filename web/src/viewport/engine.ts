@@ -52,20 +52,20 @@ import {
   Vector3,
   WebGLRenderer,
 } from "three";
-import type { Box3 } from "three";
+import type { Box3, Quaternion } from "three";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { nameForDirection } from "./cameras";
 import {
   applyAppearance,
   authorDisplay,
-  buildGroundGrid,
+  buildBuildSpace,
+  buildSpaceSpec,
   gridStep,
-  groundGridSpec,
   readViewportPalette,
   type AuthoredDisplay,
   type DisplayAppearance,
-  type GroundGrid,
+  type BuildSpace,
   type ViewportPalette,
 } from "./display";
 import type { GlbGeometry } from "./glb";
@@ -121,7 +121,7 @@ export class ViewportEngine {
   private display: AuthoredDisplay | null = null;
   private appearance: DisplayAppearance = { wireframe: false, materialOverride: true };
   private ortho = true;
-  private grid: GroundGrid | null = null;
+  private grid: BuildSpace | null = null;
   private step = 0;
   private index: SolidIndex | null = null;
   /** The plain scene bbox — the `rgb`/`mask`/`section` framing (`_framing`). */
@@ -129,7 +129,12 @@ export class ViewportEngine {
   /** The `t = 1` extent — the `explode` channel's framing. */
   private explodedBounds: Box3 | null = null;
   private framing: Framing | null = null;
+  private fit: { view: string; exploded: boolean } | null = null;
+  private interacting = false;
   private frameRequest = 0;
+  private settling = false;
+  /** Multiplicative zoom still owed to the camera; 1 is "nothing pending". */
+  private zoomPending = 1;
   private disposed = false;
 
   constructor(canvas: HTMLCanvasElement, options: ViewportEngineOptions) {
@@ -197,9 +202,42 @@ export class ViewportEngine {
     this.scene.add(this.camera, new AmbientLight(0xffffff, 0.9));
 
     this.controls = new OrbitControls(this.camera, canvas);
-    this.controls.enableDamping = false;
+    // SMOOTH ZOOM AND ORBIT (2026-09-20). `enableDamping` was off and the
+    // wheel moved the camera in one hard step per tick, which reads as a jump
+    // rather than a zoom. Damping needs `controls.update()` driven every
+    // frame while the motion settles — this class has no animation loop by
+    // design ("a frame is drawn when something changed"), so `settleControls`
+    // below runs one only for as long as there is inertia left, and stops.
+    this.controls.enableDamping = true;
+    // 0.25, not 0.12. The factor is how much of the REMAINING motion is
+    // consumed each frame, so a small number is a long tail: at 0.12 the
+    // camera visibly trailed the pointer and an orbit felt like dragging
+    // something heavy. A quarter per frame settles in about five frames —
+    // still smoothed, no longer lagging.
+    this.controls.dampingFactor = 0.25;
+    // Slightly under 1 so a fast flick does not overshoot the face you were
+    // aiming for; the damping above is what makes this readable rather than
+    // sluggish.
+    this.controls.rotateSpeed = 0.9;
+    // A softer wheel: the default moves ~1 unit of zoom per tick, which at a
+    // dolly is a large jump in distance.
+    // 0.35, measured rather than guessed: at 0.7 a single notch took the
+    // camera 94.9 -> 143.8 units out, which is half the scene per tick and
+    // is why the zoom felt like a jump even once it was eased. This puts a
+    // standard notch at about 9% and a coarse one at about 23%.
+    this.controls.zoomSpeed = 0.35;
+    // THE WHEEL IS OURS (2026-09-20). `enableDamping` smooths ROTATE and PAN
+    // and nothing else — three's OrbitControls applies the dolly to the
+    // radius immediately, so a wheel tick jumped the camera in one frame no
+    // matter what the damping factor said. Measured: one tick took the
+    // distance 94.9 -> 103.4 with no frame in between. So the control's own
+    // zoom is off and `onWheel` below accumulates a TARGET that the settle
+    // loop eases toward, which is the only way to get an easing curve here.
+    this.controls.enableZoom = false;
+    canvas.addEventListener("wheel", this.onWheel, { passive: false });
     this.controls.addEventListener("change", this.requestFrame);
     this.controls.addEventListener("end", this.settleCamera);
+    this.controls.addEventListener("start", this.holdCamera);
   }
 
   /** Replace the scene's geometry with the meshes of `bytes`. */
@@ -226,6 +264,7 @@ export class ViewportEngine {
     this.bounds = null;
     this.explodedBounds = null;
     this.framing = null;
+    this.fit = null;
     // No part, no floor. A grid left standing over an empty canvas would be the
     // viewport drawing a ruler for something it is not showing.
     this.rebuildGrid();
@@ -269,9 +308,14 @@ export class ViewportEngine {
     if (bounds === null || bounds.isEmpty()) return;
     const framing = framingFor(bounds, view, this.aspect());
     if (framing === null) return;
+    // An explicit view/Fit supersedes any sub-pixel inertia from the previous
+    // gesture. Finish it against the old pose before writing the new framing.
+    this.flushControlsDamping();
     this.framing = framing;
+    this.fit = { view, exploded };
     this.applyCurrentFraming(framing);
     this.controls.target.set(framing.target[0], framing.target[1], framing.target[2]);
+    this.alignControlsUp();
     this.controls.update();
     // §3.11.5's grid is stepped off the span this framing just fixed — the same
     // number `GridReadout` prints — so it is rebuilt exactly when that number
@@ -350,6 +394,34 @@ export class ViewportEngine {
     this.scene.add(next);
     this.camera = next;
     this.controls.object = next;
+
+    /*
+     * A CAMERA STILL ON ITS FRAMING GETS THE FRAMING (2026-09-20).
+     *
+     * "Toggling the projection must not steal an orbit" is the rule below and
+     * it stands — but a camera nobody has orbited is not holding an orbit, it
+     * is holding `cameras.py`'s framing for a named view, and that framing is
+     * defined per projection. Converting it instead (a fov and a distance into
+     * a half-height, or back) preserved the pose and changed the SIZE: the
+     * perspective fit steps back far enough to clear the bounding CIRCLE, so
+     * reading that half-height into the orthographic camera drew the part
+     * smaller than `heph render` draws it.
+     *
+     * Measured, because it is what found this: with the browser converted
+     * rather than re-framed, hiding the fixture's tread changed 0.3136 of its
+     * own mask instead of 1.0000, and each 7957px cleat changed 0.0000 of
+     * theirs — their silhouettes had moved off their masks entirely. That is
+     * G4.5's join between a server pass and a browser screenshot, and this is
+     * the half of it the browser owes.
+     *
+     * `this.fit` is exactly "has not been orbited": `frame` sets it and every
+     * interaction clears it.
+     */
+    if (this.fit !== null) {
+      this.frame(this.fit.view, this.fit.exploded);
+      return;
+    }
+
     // Keep the current pose. Fit is the action that snaps back to the named
     // view; toggling the projection must not steal an orbit.
     const distance = Math.max(next.position.distanceTo(this.controls.target), 1e-6);
@@ -366,8 +438,22 @@ export class ViewportEngine {
       this.orthoCamera.zoom = 1;
       this.orthoCamera.updateProjectionMatrix();
     } else {
-      this.perspCamera.fov = (2 * Math.atan(halfHeight / distance) * 180) / Math.PI;
+      // The LENS does not change with the projection toggle — only which
+      // camera is drawing. Solving for a fov that matched the orthographic
+      // half-height at the current distance is what magnified the near half
+      // of the model off the canvas; see `applyPerspectiveFraming`. Stepping
+      // the camera back to where that fixed lens frames the same extent is
+      // the photographer's answer and the correct one.
+      // The direction is read BEFORE the position is written. `next` IS
+      // `perspCamera` here, so copying the target into it first and then
+      // reading `next.position` gave the zero vector — the camera ended up
+      // on a direction of (0,0,0) and the eye left the framing's ray.
+      const away = this.perspCamera.position.clone().sub(this.controls.target).normalize();
+      const standoff =
+        halfHeight / Math.max(Math.sin((this.perspCamera.fov * Math.PI) / 360), 1e-6);
+      this.perspCamera.position.copy(this.controls.target).addScaledVector(away, standoff);
       this.perspCamera.aspect = aspect;
+      this.perspCamera.lookAt(this.controls.target);
       this.perspCamera.updateProjectionMatrix();
     }
     this.controls.update();
@@ -391,20 +477,31 @@ export class ViewportEngine {
     if (width <= 0 || height <= 0) return;
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.renderer.setSize(width, height, false);
-    const framing = this.framing;
-    if (framing !== null) {
-      // Keep the vertical extent and re-fit the horizontal one, so a resize
-      // changes how much is visible and never how large a millimetre is.
-      const halfWidth = framing.halfHeight * this.aspect();
-      if (this.camera === this.orthoCamera) {
-        this.orthoCamera.left = -halfWidth;
-        this.orthoCamera.right = halfWidth;
-        this.orthoCamera.updateProjectionMatrix();
-      } else {
-        this.perspCamera.aspect = this.aspect();
-        this.perspCamera.updateProjectionMatrix();
-      }
+    const aspect = this.aspect();
+    const bounds = this.fit?.exploded ? this.explodedBounds : this.bounds;
+    const fitted = this.fit !== null && bounds !== null ? framingFor(bounds, this.fit.view, aspect) : null;
+    if (fitted !== null) {
+      // Fit follows capacity, not a new viewpoint. Only projection extents
+      // change; no eye/target/up writes and no workspace or pin mutation.
+      this.framing = fitted;
+      this.orthoCamera.top = fitted.halfHeight;
+      this.orthoCamera.bottom = -fitted.halfHeight;
+      // THE LENS IS FIXED; the camera MOVES to fit (2026-09-20). Deriving
+      // `fov` from the current distance here fed straight back into
+      // `applyPerspectiveFraming`, which now derives the distance from the
+      // fov — the two chased each other until the fov saturated at 180° and
+      // `scale()` returned 2.8e7. A perspective camera is re-fitted by
+      // re-applying the framing, which is the line below.
+      if (!this.ortho) applyPerspectiveFraming(this.perspCamera, fitted);
+      this.rebuildGrid();
     }
+    // Held mode keeps the actual vertical extent/zoom, not an old fit's scale.
+    const halfWidth = this.orthoCamera.top * aspect;
+    this.orthoCamera.left = -halfWidth;
+    this.orthoCamera.right = halfWidth;
+    this.orthoCamera.updateProjectionMatrix();
+    this.perspCamera.aspect = aspect;
+    this.perspCamera.updateProjectionMatrix();
     this.render();
   }
 
@@ -436,6 +533,20 @@ export class ViewportEngine {
   /** Draw one frame now. Synchronous on purpose; see the header. */
   render(): void {
     if (this.disposed) return;
+    this.holdDepthRange();
+    // The floor's quad is a canvas, not an extent: it rides under the camera
+    // and is sized to the view, while its lines stay pinned to world
+    // coordinates. Following here rather than on `frame()` is what makes the
+    // floor survive a wheel zoom, which changes the camera and nothing else.
+    // The ORBIT TARGET, not the camera position: the floor fades outward from
+    // what the camera is looking AT. Centring it on the camera's own ground
+    // projection put the bright middle of the floor off to one side under any
+    // iso view, because that is where an iso camera stands.
+    //
+    // `scale()` is the camera's half-height in model units under BOTH
+    // projections, which is the one number an orthographic zoom actually
+    // moves — its `zoom`, not its position.
+    this.grid?.follow(this.controls.target, this.scale() * 2);
     this.renderer.render(this.scene, this.camera);
     for (const listener of this.frameListeners) listener();
   }
@@ -443,8 +554,10 @@ export class ViewportEngine {
   dispose(): void {
     this.disposed = true;
     if (this.frameRequest !== 0) cancelAnimationFrame(this.frameRequest);
+    this.canvas.removeEventListener("wheel", this.onWheel);
     this.controls.removeEventListener("change", this.requestFrame);
     this.controls.removeEventListener("end", this.settleCamera);
+    this.controls.removeEventListener("start", this.holdCamera);
     this.controls.dispose();
     this.frameListeners.clear();
     this.clearRoot();
@@ -486,9 +599,64 @@ export class ViewportEngine {
     }));
   }
 
+  /** Read-only camera evidence for the existing packaged browser harness. */
+  cameraSnapshot() {
+    return {
+      eye: this.camera.position.toArray(), target: this.controls.target.toArray(),
+      up: this.camera.up.toArray(), zoom: this.camera.zoom, scale: this.scale(),
+      fit: this.fit !== null, projection: this.ortho ? "orthographic" : "perspective",
+      size: this.renderer.getSize(new Vector2()).toArray(),
+    };
+  }
+
+  /**
+   * Keep the perspective clip planes around wherever the camera now stands.
+   *
+   * THE DEFECT THIS CLOSES (2026-09-20): `near` and `far` were written once,
+   * by `applyPerspectiveFraming`, from the distance the camera was FITTED at.
+   * A wheel zoom in perspective DOLLIES — it moves the camera rather than
+   * changing a zoom factor — so scrolling out walked the model straight
+   * through the far plane and the viewport went black with a few stray grid
+   * lines left in it. That is the "not rendering complete" the operator saw.
+   *
+   * Orthographic is untouched: its clip planes do not depend on distance, and
+   * `applyFraming` owns them.
+   */
+  private holdDepthRange(): void {
+    if (this.ortho) return;
+    const distance = this.perspCamera.position.distanceTo(this.controls.target);
+    if (!Number.isFinite(distance) || distance <= 0) return;
+    // A decade either side of where the camera is: enough depth range to hold
+    // the room and the model at any dolly, and near enough to keep the depth
+    // buffer's precision where the geometry actually is.
+    const near = Math.max(distance / 1000, 1e-4);
+    const far = distance * 12;
+    if (this.perspCamera.near === near && this.perspCamera.far === far) return;
+    this.perspCamera.near = near;
+    this.perspCamera.far = far;
+    this.perspCamera.updateProjectionMatrix();
+  }
+
   private aspect(): number {
     const size = this.renderer.getSize(new Vector2());
     return size.y > 0 ? size.x / size.y : 1;
+  }
+
+  /**
+   * Keep OrbitControls' orbit frame aligned with the camera's framing.
+   *
+   * OrbitControls snapshots `object.up` into these quaternions in its
+   * constructor. The cameras are Z-up then, but a named framing subsequently
+   * writes its projected screen-up vector. Leaving the constructor snapshot in
+   * place makes controls orbit in the old Z-up frame while `lookAt` keeps using
+   * the new camera up: a horizontal drag therefore gains a vertical component
+   * and roll (the reported corkscrew). Refresh only that cached basis; damping,
+   * pan, zoom, the target, and the camera pose remain owned by the controls.
+   */
+  private alignControlsUp(): void {
+    const controls = this.controls as OrbitControls & { _quat: Quaternion; _quatInverse: Quaternion };
+    controls._quat.setFromUnitVectors(this.camera.up, new Vector3(0, 1, 0));
+    controls._quatInverse.copy(controls._quat).invert();
   }
 
   /** Apply the last named-view framing to whichever camera is live. */
@@ -531,22 +699,119 @@ export class ViewportEngine {
     }
     const span = framing.halfHeight * 2;
     this.step = gridStep(span);
-    const spec = groundGridSpec(bounds, span);
+    const spec = buildSpaceSpec(bounds, span);
     if (spec === null) {
       this.step = 0;
       return;
     }
-    const grid = buildGroundGrid(spec, this.palette);
+    const grid = buildBuildSpace(spec, this.palette);
     this.grid = grid;
     this.gridRoot.add(grid.object);
   }
 
+  /** A plain click is not a camera change; hold only on a controls change. */
+  private readonly holdCamera = (): void => { this.interacting = true; };
+
+  /**
+   * Take a wheel tick as a zoom INTENT rather than a jump.
+   *
+   * The factor accumulates, so spinning the wheel fast compounds instead of
+   * queueing a backlog of equal steps, and the settle loop consumes it over
+   * several frames.
+   */
+  private readonly onWheel = (event: WheelEvent): void => {
+    if (this.disposed) return;
+    event.preventDefault();
+    // `deltaMode` 1 is lines and 2 is pages; normalise so a trackpad and a
+    // notched wheel do not differ by two orders of magnitude.
+    const lines = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1;
+    const steps = (event.deltaY * lines) / 400;
+    this.zoomPending *= Math.exp(steps * this.controls.zoomSpeed);
+    this.interacting = true;
+    this.fit = null;
+    this.settleControls();
+  };
+
+  /** Consume a slice of the pending zoom. Returns true while any is left. */
+  private stepZoom(): boolean {
+    if (this.zoomPending === 1) return false;
+    // A fifth of what is left per frame: a short exponential ease-out that
+    // reaches the target in a handful of frames and never overshoots.
+    const slice = Math.pow(this.zoomPending, 0.2);
+    this.zoomPending /= slice;
+    if (Math.abs(Math.log(this.zoomPending)) < 1e-3) this.zoomPending = 1;
+
+    if (this.ortho) {
+      this.orthoCamera.zoom = Math.max(this.orthoCamera.zoom / slice, 1e-4);
+      this.orthoCamera.updateProjectionMatrix();
+    } else {
+      const away = this.perspCamera.position.clone().sub(this.controls.target);
+      const distance = Math.max(away.length() * slice, 1e-4);
+      this.perspCamera.position.copy(this.controls.target).addScaledVector(away.normalize(), distance);
+    }
+    return true;
+  }
+
+  /** Land at OrbitControls' asymptotic target and clear its pending deltas. */
+  private flushControlsDamping(): void {
+    const damping = this.controls.enableDamping;
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.enableDamping = damping;
+  }
+
+  /**
+   * Run the damping to rest.
+   *
+   * `OrbitControls.update()` returns true while the camera is still moving
+   * under inertia, so the loop asks it and stops the moment it says no. That
+   * keeps the engine's on-demand contract — there is still no perpetual
+   * animation loop — while giving the wheel and the drag a settle.
+   */
+  private settleControls(): void {
+    if (this.disposed || this.settling) return;
+    this.settling = true;
+    const step = (): void => {
+      if (this.disposed) { this.settling = false; return; }
+      const zooming = this.stepZoom();
+      const moving = this.controls.update();
+      this.holdDepthRange();
+      this.renderer.render(this.scene, this.camera);
+      for (const listener of this.frameListeners) listener();
+      if (zooming || moving) requestAnimationFrame(step);
+      else {
+        /*
+         * `update() === false` means only that this frame moved less than
+         * OrbitControls' change-event epsilon; it does NOT mean its damped
+         * spherical/pan deltas are empty. Stopping there leaves inertia for
+         * the next gesture to inherit. Consume that sub-pixel remainder once
+         * without damping: this lands at the same asymptotic target, rather
+         * than truncating it or compounding it into the next drag.
+         */
+        this.flushControlsDamping();
+        // The final sub-pixel step may itself be below OrbitControls' event
+        // epsilon, so publish it unconditionally to the canvas and view cube.
+        this.holdDepthRange();
+        this.renderer.render(this.scene, this.camera);
+        for (const listener of this.frameListeners) listener();
+        this.settling = false;
+        // The camera has come to rest, so this is where a free orbit or zoom
+        // gets its name — the same settle `controls`'s own `end` event gives
+        // a drag.
+        this.settleCamera();
+      }
+    };
+    requestAnimationFrame(step);
+  }
+
   /** A user drag: coalesce to one frame per animation frame. */
   private readonly requestFrame = (): void => {
+    if (this.interacting) this.fit = null;
     if (this.disposed || this.frameRequest !== 0) return;
     this.frameRequest = requestAnimationFrame(() => {
       this.frameRequest = 0;
       this.render();
+      this.settleControls();
     });
   };
 
@@ -555,6 +820,7 @@ export class ViewportEngine {
    * keeping every reachable camera nameable."
    */
   private readonly settleCamera = (): void => {
+    this.interacting = false;
     const direction = this.camera.position.clone().sub(this.controls.target);
     if (direction.lengthSq() === 0) return;
     direction.normalize();

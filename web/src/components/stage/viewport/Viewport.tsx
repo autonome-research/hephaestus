@@ -50,20 +50,19 @@ import { copy } from "../../../copy";
 import { useBuild } from "../../../api/queries";
 import { useWorkspace, workspaceStore } from "../../../state/react";
 import { NoWebglError, ViewportEngine } from "../../../viewport/engine";
-import { parseSectionPlane } from "../../../viewport/section";
+import { plateOwnsWell as plateOwnsWellFor, parseSectionPlane } from "../../../viewport/section";
 import { installViewportHandle } from "../../../viewport/testHook";
+import { cameraPoseStore } from "../../../state/cameraPose";
+import { anglesFromDirection } from "../../../viewport/cameras";
 import { useGlb } from "../../../viewport/useGlb";
 import { labelsForPart, visibilityStore } from "../../../state/visibility";
-import { Badge, Chip, EmptyState, type IconId } from "../../../system";
+import { Badge, Button, Chip, EmptyState, type IconId } from "../../../system";
 import type { SolidIndex } from "../../../viewport/scene";
 import { appearanceStore } from "../../../state/appearance";
-import { AppearanceControls } from "./AppearanceControls";
-import { AxisTriad } from "./AxisTriad";
 import { ExplodeSlider } from "./ExplodeSlider";
-import { GridReadout } from "./GridReadout";
+import { ViewCube } from "./ViewCube";
 import { SectionControl, type SceneBounds } from "./SectionControl";
 import { SectionPlate } from "./SectionPlate";
-import { ViewCube } from "./ViewCube";
 import styles from "./Viewport.module.css";
 
 type GlbState =
@@ -118,7 +117,6 @@ export function emptyPinAbsence(
  */
 export const BAND_YIELD_WIDTH = 560;
 const SECTION_YIELD_WIDTH = 450;
-const LEGEND_YIELD_WIDTH = 330;
 
 /**
  * The states whose TITLE is the whole fact, so the plate prints no sentence.
@@ -158,6 +156,12 @@ export function ViewportAbsence({
           <EmptyState
             icon={ABSENCE_ICON[state]}
             title={copy.viewport.notBuilt.title(name)}
+            action={<Button variant="secondary" data-unbuilt-conversation="" onClick={() => {
+              // The Stream is always mounted, so this only moves focus.
+              const target = document.querySelector<HTMLElement>("[data-composer-input]:not(:disabled)")
+                ?? document.querySelector<HTMLElement>("#composer");
+              target?.focus({ preventScroll: true });
+            }}>{copy.viewport.notBuilt.open}</Button>}
             body={
               <>
                 <p>{copy.viewport.notBuilt.ask}</p>
@@ -246,15 +250,15 @@ export function Viewport(): React.JSX.Element {
   const framedRef = useRef<string | null>(null);
   const framingKey = `${view}|${explodeT > 0 ? "exploded" : "collapsed"}`;
   const [engineReady, setEngineReady] = useState(false);
-  // The engine as *state* as well as a ref, for the one child that needs the
-  // object rather than the fact of it: `AxisTriad` subscribes to the engine's
-  // frame signal, and a subscription cannot be built from a ref that React never
-  // tells it changed. Written and cleared in the same effect that owns the ref.
-  const [engine, setEngine] = useState<ViewportEngine | null>(null);
+  // The engine as *state* as well as a ref. Its one consumer was `AxisTriad`,
+  // which subscribed to the engine's frame signal; the triad is struck, so the
+  // setter is kept (the effect that owns the ref writes it) and the value is
+  // not read. Left as state rather than collapsed to a ref because the effect
+  // below clears it on teardown and a ref would hide that from React.
+  const [, setEngine] = useState<ViewportEngine | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [bounds, setBounds] = useState<SceneBounds | null>(null);
-  const [scale, setScale] = useState(0);
   /** §5.5 C18: the stage column's width, for the bottom band's yield ladder. */
   const [stageWidth, setStageWidth] = useState<number | null>(null);
   const bandRef = useRef<HTMLDivElement | null>(null);
@@ -285,27 +289,40 @@ export function Viewport(): React.JSX.Element {
     width: 0,
   });
   /** §3.11.5's grid spacing, so the readout describes the grid it is next to. */
-  const [step, setStep] = useState(0);
   // The ref whose geometry the engine last finished loading. It is written only
   // from the load callback; with no pin at all there is nothing on the canvas,
   // which `displayedRef` below expresses without a second write.
   const [loadedIntoScene, setLoadedIntoScene] = useState<string | null>(null);
 
   const onCameraSettled = useCallback((viewName: string): void => {
-    framedRef.current = null;
+    // Recording an orbit's nearest name must not refit its zoom/pan or round
+    // its pose. Explicit view navigation and Fit still frame normally.
+    framedRef.current = `${viewName}|${workspaceStore.getSnapshot().explode_t > 0 ? "exploded" : "collapsed"}`;
     workspaceStore.update({ view: viewName });
   }, []);
 
-  const onFit = useCallback((): void => {
+  /*
+   * RE-FIT, BACK ON THE CUBE (2026-09-20).
+   *
+   * §5.5's Fit — "re-applies `cameras.py`'s framing for the current named
+   * view" — was a button in the appearance cluster. When the cluster moved out
+   * to `StageViewRail`, Fit's HANDLER had to cross a sibling boundary that its
+   * presence never did, and it was dropped rather than threaded. Dropping it
+   * left no way back from a deliberate orbit except picking a DIFFERENT view,
+   * which is a worse answer than the one the operator wanted.
+   *
+   * It belongs on the cube, which lives here and needs nothing threaded:
+   * clicking the cell whose camera you are already on means "frame this view
+   * again", which is what every other view cube does and what the control is
+   * shaped like. A click that CHANGES the view re-frames through `framingKey`
+   * as before; this is only the unchanged case, which that key cannot see.
+   */
+  const refit = useCallback((): void => {
     const live = engineRef.current;
     if (live === null) return;
-    // Fit is an explicit re-frame of the *current* named view, including after
-    // an orbit: `framedRef` would otherwise skip `frame()` for the same key.
-    live.frame(view, explodeT > 0);
-    framedRef.current = framingKey;
-    setScale(live.scale());
-    setStep(live.gridStep());
-  }, [view, explodeT, framingKey]);
+    const state = workspaceStore.getSnapshot();
+    live.frame(state.view, state.explode_t > 0);
+  }, []);
 
   // -- the engine: one per canvas, for the canvas's life --------------------
   useEffect(() => {
@@ -326,9 +343,27 @@ export function Viewport(): React.JSX.Element {
     const removeHandle = installViewportHandle(() => ({
       index: indexRef.current,
       artifactRef: loadedRefRef.current,
+      camera: engineRef.current?.cameraSnapshot() ?? null,
     }));
+    // PUBLISH THE LIVE POSE for the orientation gizmo (2026-09-20). The cube
+    // used to read `workspace.view`, which is written once when a drag SETTLES
+    // — so it stood still through an orbit and then snapped to the nearest
+    // named view. `onFrame` fires after every drawn frame, which is exactly
+    // the rate the gizmo needs to track the camera.
+    const removePose = engine.onFrame(() => {
+      const live = engineRef.current?.cameraSnapshot();
+      if (live === undefined) return;
+      cameraPoseStore.set(
+        anglesFromDirection([
+          live.eye[0] - live.target[0],
+          live.eye[1] - live.target[1],
+          live.eye[2] - live.target[2],
+        ]),
+      );
+    });
     const created = engine;
     return () => {
+      removePose();
       removeHandle();
       engineRef.current = null;
       indexRef.current = null;
@@ -346,7 +381,6 @@ export function Viewport(): React.JSX.Element {
     const observer = new ResizeObserver(() => {
       const rect = host.getBoundingClientRect();
       engineRef.current?.resize(rect.width, rect.height);
-      setScale(engineRef.current?.scale() ?? 0);
       setStageWidth(rect.width);
     });
     observer.observe(host);
@@ -393,8 +427,6 @@ export function Viewport(): React.JSX.Element {
         engine.setHidden(hidden);
         engine.frame(view, explodeT > 0);
         framedRef.current = framingKey;
-        setScale(engine.scale());
-        setStep(engine.gridStep());
       })
       .catch((error: unknown) => {
         if (!cancelled) setLoadError(String(error));
@@ -418,8 +450,6 @@ export function Viewport(): React.JSX.Element {
     if (!engineReady || framedRef.current === framingKey) return;
     engineRef.current?.frame(view, explodeT > 0);
     framedRef.current = framingKey;
-    setScale(engineRef.current?.scale() ?? 0);
-    setStep(engineRef.current?.gridStep() ?? 0);
   }, [framingKey, view, explodeT, engineReady]);
 
   // -- visibility: a scene-graph property (§5.4) ----------------------------
@@ -454,6 +484,7 @@ export function Viewport(): React.JSX.Element {
 
   /** What is actually drawn: the last completed artifact, or nothing at all. */
   const displayedRef = artifactRef === null ? null : loadedIntoScene;
+
 
   const state: GlbState =
     webglError !== null
@@ -512,7 +543,7 @@ export function Viewport(): React.JSX.Element {
    * The surface set under a plate is then the header, the section control and
    * (sometimes) the explode card: disjoint by construction.
    */
-  const plateOwnsWell = overlay === "section" && plane !== null;
+  const plateOwnsWell = plateOwnsWellFor(overlay, sectionPlane);
 
   // -- the bottom band: does it fit? (§5.5 C18, J-web-viewport-3) -----------
   //
@@ -591,22 +622,28 @@ export function Viewport(): React.JSX.Element {
 
       {!hasGeometry ? null : (
         <>
-          {plateOwnsWell ? null : <ViewCube />}
-          {/* §3.11.6. Bottom-left with the readout, and — like the readout — an
-              overlay that never changes size, because a Playwright element
-              screenshot composites what is painted over the canvas and G4.5's
-              control region is exactly that frame (see `GridReadout`'s header). */}
-          {plateOwnsWell ? null : <AxisTriad engine={engine} visible={appearance.triad} />}
-          {/* The grid step is a fact about a grid, so it is reported only while
-              there is one. Derived at render rather than cleared from the load
-              effect: an effect that calls `setState` in its own body is the
-              cascading render `react-hooks/set-state-in-effect` refuses, and the
-              answer is a pure function of state we already hold. Off is the same
-              as "no framing": the readout must not describe a grid the operator
-              has hidden. */}
-          {plateOwnsWell ? null : (
-            <AppearanceControls canFit={displayedRef !== null && state === "ready"} onFit={onFit} />
-          )}
+          {/* The view cube, restored 2026-09-20 with the axes drawn INSIDE it.
+              It was struck earlier the same day as one of two overlays painted
+              over the model; what came back is one widget, not two, in the
+              corner furthest from the controls — and it is again the only thing
+              that SETS a named view by click. Every cell is a face, edge or
+              corner of a bevelled cube, and the drawn polygon IS the hit region
+              (`viewport/cubeTargets.ts`); the axes share its projection, so the
+              letters cannot point somewhere the cube does not. */}
+          {plateOwnsWell ? null : <ViewCube onRefit={refit} />}
+          {/* §3.11's View / Scale / Grid readout is STRUCK (2026-09-20). It was
+              a plate over the model reporting three facts the operator can see
+              or does not need: the named view is in the URL, the grid's step is
+              visible in the grid, and the scale changes as they zoom. The
+              camera-scale and grid-step state it read is gone with it. */}
+          {/* The appearance cluster is DRAWN BY THE STAGE RAIL since
+              2026-09-20 — the same edge the view switches sit on, so every
+              control that changes what you are looking at is one column rather
+              than two corners of the canvas. This component publishes nothing
+              to it: the cluster is four `appearanceStore` flags, and the rail
+              gates them on the stage tab it already reads. Fit was the one
+              control that needed a handler across that boundary, and Fit was
+              struck later the same day. */}
           {/* §5.5 C18: the bottom overlays share ONE flex band — the legend at
               `flex: none` (a readout never stretches), the explode slider at
               `flex: 1` with a 120px minimum track, the section control at its
@@ -615,12 +652,6 @@ export function Viewport(): React.JSX.Element {
               control, the legend last — and no bottom overlay is ever
               absolutely positioned over another. */}
           <div className={styles["band"]} data-viewport-band="" ref={bandRef}>
-            {bandWidth < LEGEND_YIELD_WIDTH || plateOwnsWell ? null : (
-              <GridReadout
-                scale={scale}
-                step={displayedRef === null || !appearance.grid ? 0 : step}
-              />
-            )}
             {/* Under a plate the explode card mounts only while engaged: an
                 explode of 0 authors nothing and the plate is not showing it,
                 but an engaged `t` must stay returnable to 0 (§5.2). */}

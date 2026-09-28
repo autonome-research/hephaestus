@@ -138,6 +138,40 @@ function providersJson(): string {
   return readFileSync(join(serve.projectRoot, ".heph", "providers.json"), "utf8");
 }
 
+/**
+ * Open the workspace and reveal the providers surface.
+ *
+ * §23's panel MOVED 2026-09-20: it is inside the composer's model menu rather
+ * than a section of the side rail. The two belong behind one control — the
+ * list above it chooses among models a credential already makes available, and
+ * this is the only place that signs in, adopts a discovered credential and
+ * names the egress hosts — so "choose a model" and "get a model to choose" are
+ * one door instead of two surfaces that can disagree about what is configured.
+ *
+ * Nothing about §23's contracts moved with it: every hook below is the same
+ * hook on the same element, and every route is unchanged. What the cases need
+ * is one more click to get to it, which is what this is.
+ */
+async function openProviders(page: Page, on: Serve = serve): Promise<void> {
+  await page.goto(`${on.baseUrl}/#t=${on.token}`);
+  await revealProviders(page);
+}
+
+/**
+ * Re-open the panel on a page that is already loaded.
+ *
+ * A popover does not survive a reload, and a reload is how several of these
+ * cases observe state the API changed out of band. Before the move the panel
+ * was a rail section and came back with the document; now it comes back when
+ * the control is pressed.
+ */
+async function revealProviders(page: Page): Promise<void> {
+  const control = page.locator("[data-model-button]");
+  await expect(control).toBeVisible({ timeout: 90_000 });
+  await control.click();
+  await expect(page.getByRole("group", { name: "Choose model" })).toBeVisible();
+}
+
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
@@ -153,7 +187,7 @@ test.afterAll(() => {
 // ---------------------------------------------------------------------------
 
 test("the panel renders the zero-config state and names agent_unavailable", async ({ page }) => {
-  await page.goto(`${serve.baseUrl}/#t=${serve.token}`);
+  await openProviders(page);
 
   // §23.0: "Today a project with no `.heph/providers.json` serves every read
   // route and refuses every session route with `agent_unavailable`. That
@@ -178,7 +212,7 @@ test("the panel renders the zero-config state and names agent_unavailable", asyn
 // ---------------------------------------------------------------------------
 
 test("discovery lists what exists, by four fields and no secret", async ({ page }) => {
-  await page.goto(`${serve.baseUrl}/#t=${serve.token}`);
+  await openProviders(page);
   const run = page.locator("[data-discovery-run]");
   await expect(run).toHaveCount(1, { timeout: 90_000 });
 
@@ -239,7 +273,7 @@ test("a discovered but unadopted source leaves sessions refusing exactly as befo
 });
 
 test("one explicit adoption names the source in providers.json at 0600", async ({ page }) => {
-  await page.goto(`${serve.baseUrl}/#t=${serve.token}`);
+  await openProviders(page);
   await page.locator("[data-discovery-run]").click();
 
   const local = page.locator('[data-discovery-kind="local_endpoint"]');
@@ -350,7 +384,7 @@ test("a remote endpoint needs a typed acknowledgement and then is listed permane
   // §23.13: "A silent redirection is not available; a loud one is." The record
   // is on disk AND on screen, permanently.
   expect(providersJson()).toContain(host);
-  await page.goto(`${serve.baseUrl}/#t=${serve.token}`);
+  await openProviders(page);
   await expect(page.locator(`[data-egress-host="${host}"]`)).toHaveCount(1, { timeout: 90_000 });
 });
 
@@ -361,7 +395,7 @@ test("a remote endpoint needs a typed acknowledgement and then is listed permane
 test("the key field is a password field with no name, and the scope is not defaulted", async ({
   page,
 }) => {
-  await page.goto(`${serve.baseUrl}/#t=${serve.token}`);
+  await openProviders(page);
   const signIn = page.locator("[data-provider-signin]").first();
   await expect(signIn).toBeVisible({ timeout: 90_000 });
   await signIn.click();
@@ -449,7 +483,7 @@ async function runArc(page: Page, serve: Serve): Promise<void> {
     body?: unknown,
     headers: Record<string, string> = {},
   ) => callOn(serve, method, path, body, headers);
-  await page.goto(`${serve.baseUrl}/#t=${serve.token}`);
+  await openProviders(page, serve);
 
   // The process that refuses is the process that will serve: pinned before the
   // attach, so "without restarting" is measured rather than assumed (§23.0).
@@ -496,9 +530,15 @@ async function runArc(page: Page, serve: Serve): Promise<void> {
   // boundary governs a session's OWN turn, not a provider written out of band
   // by this test through the API.
   await page.reload();
+  await revealProviders(page);
   await expect(page.locator('[data-provider-available="true"]').first()).toBeVisible({
     timeout: 120_000,
   });
+  // …and then get out of the way. The panel is inside a popover now, and a
+  // popover has a scrim: leaving it open would block every pointer action on
+  // the composer below for the rest of this arc.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("group", { name: "Choose model" })).toHaveCount(0);
 
   // (3) a session now runs and STREAMS INTO THE PANEL. The reply is a sentinel
   // the harness scripts, so a panel that rendered without a turn having run
@@ -510,7 +550,11 @@ async function runArc(page: Page, serve: Serve): Promise<void> {
   // the input to enable was waiting for a selection nothing had made — that,
   // not a timing budget, is why this failed only in the full suite where the
   // page had not been navigated with an `s` query (CI run 33234619571).
-  const created = (await call("POST", "/sessions", { profile: "orchestrator" })).json;
+  const modelProposal = (await call("GET", "/providers/models")).json["proposed_default"];
+  expect(modelProposal).not.toBeNull();
+  const proposed = modelProposal as { provider_id: string; model_id: string };
+  const created = (await call("POST", "/sessions", { profile: "orchestrator",
+    model: { provider_id: proposed.provider_id, model_id: proposed.model_id } })).json;
   const sessionId = String(created["session_id"] ?? "");
   expect(sessionId).not.toBe("");
   // The token is claimed on the first load and moved to sessionStorage, so the
@@ -537,6 +581,7 @@ async function runArc(page: Page, serve: Serve): Promise<void> {
   const out = await call("POST", "/providers/e2e-scripted/auth/signout", {});
   expect(out.status).toBe(200);
   await page.reload();
+  await revealProviders(page);
   // "returns the panel to `none`" is the SOURCE axis: ProvidersPanel derives
   // signedIn as `row.source !== "none"`, so `none` is the rendered fact that a
   // credential is gone. The health/available axis is about reachability and is

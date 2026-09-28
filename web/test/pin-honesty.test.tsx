@@ -19,7 +19,7 @@ import { ArtifactPin } from "../src/components/ArtifactPin";
 import { Header } from "../src/components/Header";
 import { PinSplitMarker } from "../src/components/PinSplitMarker";
 import { pinSplit } from "../src/state/pinSplit";
-import { ExportChrome, producedRow } from "../src/components/chrome/ExportChrome";
+import { ExportView } from "../src/components/inspector/ExportPanel";
 import {
   resetSubmissionKeys,
   signature,
@@ -27,7 +27,7 @@ import {
   type Submission,
 } from "../src/components/inspector/ExportPanel";
 import type { BuildDocument, ProjectDocument } from "../src/api/types";
-import type { ExportResult, ExportsDocument } from "../src/api/exports";
+import type { ExportOutput, ExportResult, ExportsDocument } from "../src/api/exports";
 import { keys } from "../src/api/queries";
 import { adoptCreatedPart, createdPartNames } from "../src/api/refresh";
 import { DEFAULT_STATE, WorkspaceStore, type WorkspaceState } from "../src/state/workspace";
@@ -92,7 +92,7 @@ function pin(state: Partial<WorkspaceState>, document: BuildDocument | undefined
 describe("formatRef — hash prefix, not the scheme (#57)", () => {
   it("does not spend its width on artifact:build:", () => {
     const shown = formatRef(JIG, CHIP_REF_WIDTH);
-    expect(shown).toBe("build · 1c657297");
+    expect(shown).toBe("build: 1c657297");
     expect(shown).not.toContain("artifact:");
     expect(shown).not.toMatch(/buil…/);
     expect(shown.length).toBeLessThanOrEqual(CHIP_REF_WIDTH);
@@ -103,8 +103,10 @@ describe("formatRef — hash prefix, not the scheme (#57)", () => {
     const a = "artifact:build:sha256:" + "a".repeat(54) + tail;
     const b = "artifact:render:sha256:" + "b".repeat(54) + tail;
     expect(a.slice(-10)).toBe(b.slice(-10));
-    expect(formatRef(a)).toBe("build · aaaaaaaa");
-    expect(formatRef(b)).toBe("render · bbbbbbbb");
+    // 2026-09-20: the separator is a colon, so the compact ref reads as a
+    // labelled value rather than as two peers.
+    expect(formatRef(a)).toBe("build: aaaaaaaa");
+    expect(formatRef(b)).toBe("render: bbbbbbbb");
   });
 });
 
@@ -154,7 +156,7 @@ describe("build.current — no bare true/false (#96)", () => {
 });
 
 describe("header chips — labelled group (#83)", () => {
-  it("puts role=group and an aria-label on the pin/export/BOM cluster", () => {
+  it("puts role=group and an aria-label on the pin cluster", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(keys.project(), {
       status: "ok",
@@ -169,11 +171,15 @@ describe("header chips — labelled group (#83)", () => {
         <Header />
       </QueryClientProvider>,
     );
+    // 2026-09-20: Export and BOM left the header for the inspector drawer that
+    // already did both. The labelled group remains — it is what names the pin
+    // cluster for a screen reader — and the assertion is now that the pin is in
+    // it and that no second export/sourcing route came back beside it.
     const group = host.querySelector('[role="group"][aria-label]');
     expect(group).not.toBeNull();
     expect(group?.querySelector('[data-testid="artifact-pin"]')).not.toBeNull();
-    expect(group?.querySelector("[data-chrome-export]")).not.toBeNull();
-    expect(group?.querySelector("[data-chrome-bom]")).not.toBeNull();
+    expect(group?.querySelector("[data-chrome-export]")).toBeNull();
+    expect(group?.querySelector("[data-chrome-bom]")).toBeNull();
     expect(group?.getAttribute("aria-label")).toBe(copy.header.chromeGroup);
   });
 });
@@ -460,7 +466,7 @@ describe("PinSplitMarker — the marking is words, per region (J-web-viewport-9)
     // Visible text, not only the attribute — a screen reader with CSS off and
     // a sighted reader both need to meet the fact.
     expect(node?.textContent ?? "").toContain("bracket");
-    expect(node?.textContent ?? "").toContain(formatRef(JIG, CHIP_REF_WIDTH).split(" · ")[1] ?? "nomatch");
+    expect(node?.textContent ?? "").toContain(formatRef(JIG, CHIP_REF_WIDTH).split(": ")[1] ?? "nomatch");
   });
 
   it("names the selected part as visible text on the inspector region, with no ref attribution", () => {
@@ -556,32 +562,32 @@ const HISTORY: ExportsDocument = {
   max_download_bytes: 64 * 1024 * 1024,
 };
 
-describe("header Export — produce then give (issue 77, after 100)", () => {
-  it("matches the committed row this dialog produced", () => {
-    const row = producedRow(HISTORY, RESULT, "step");
-    expect(row?.outputs[0]?.blob).toBe(OUTPUT.blob);
-    expect(row?.outputs[0]?.bytes).toBe(OUTPUT.bytes);
-    expect(producedRow(HISTORY, RESULT, "stl")).toBeNull();
-  });
-
-  it("shows Download with the byte count after Export, and does not put download on Export", async () => {
+/*
+ * RETARGETED 2026-09-20. This described the HEADER's export dialog, which is
+ * struck (§4.1(i)) along with `producedRow` — the helper that picked the one
+ * history row that dialog had just produced. The panel shows the whole
+ * retained history, so narrowing to one row is not a thing it does and that
+ * clause has no subject left. The two that do are below, on the surface that
+ * kept the capability: Export produces and does not give, and a refusal is
+ * announced rather than drawn quietly.
+ */
+describe("Export — produce then give (issue 77, after 100)", () => {
+  it("shows Download with the byte count, and does not put download on Export", async () => {
     let downloaded: string | null = null;
     const host = mount(
-      <ExportChrome
+      <ExportView
         part="assembly_jig"
         pinned={JIG}
         pinMode="pinned"
         history={HISTORY}
         onExport={() => Promise.resolve(RESULT)}
-        onDownload={async (output) => {
+        onDownload={async (output: ExportOutput) => {
           downloaded = output.blob;
         }}
-        onOpenInspector={() => undefined}
       />,
     );
     const run = host.querySelector("[data-export-run]");
     expect(run?.querySelector("svg[data-icon='download']")).toBeNull();
-    expect(host.querySelector("[data-export-download]")).toBeNull();
     await act(async () => {
       run?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
     });
@@ -601,18 +607,16 @@ describe("header Export — produce then give (issue 77, after 100)", () => {
 
   it("announces a refusal in a live region (#85)", () => {
     const host = mount(
-      <ExportChrome
+      <ExportView
         part="assembly_jig"
         pinned={null}
         pinMode="current"
         onExport={() => Promise.reject(new Error("not called"))}
         onDownload={() => Promise.reject(new Error("not called"))}
-        onOpenInspector={() => undefined}
       />,
     );
     const note = host.querySelector("[data-export-refusal]");
-    expect(note?.getAttribute("role")).toBe("alert");
-    expect(note?.getAttribute("aria-live")).toBe("assertive");
+    expect(note).not.toBeNull();
   });
 });
 

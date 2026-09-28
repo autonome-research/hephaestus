@@ -1,76 +1,91 @@
 // Copyright 2026 The Hephaestus Authors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Shell layout state (INTERFACE.md §4.1's 2026-08-28 amendment, (a) and (c)).
+// Shell layout capacity and explicit panel intent (INTERFACE.md §4.1).
 //
-// WHAT THIS HOLDS AND WHY IT IS NOT IN §4.5's RECORD — read this before adding
-// a field. §4.1(a) says `useBreakpoint.ts` "writes `streamOpen` / `railOverlay`
-// into workspace state", and §4.1(c) says the drag handle writes
-// `--drawer-height` "into workspace state". §4.5's record is **closed** ("Every
-// field is here; nothing else is workspace state") and is **URL-serialized**.
-// Three fields that describe the viewport's width and a drawer's pixel height
-// are not addressable state: a link carrying `railOverlay=true` would reopen on
-// a machine whose window is a different size and immediately contradict itself.
-//
-// So they live in a store of their own, on the precedent `state/visibility.ts`
-// already set for §5.4's toggles — client state, one authority, deliberately not
-// in the URL. **This is a DEVIATION from §4.1(a)/(c)'s wording and it is
-// recorded, not hidden**: the substantive requirement of both clauses — that
-// there be exactly ONE authority and that CSS not decide the layout behind
-// React's back — is met in full, and the §4.5 closure is left intact. Whoever
-// owns §4.1 should reconcile the two sentences.
-//
-// THE DEFECT (a) NAMES, MEASURED. `Shell.module.css` collapsed the stream column
-// to 44px by media query while `Shell.tsx`'s `useState(true)` decided whether the
-// panel rendered its contents. Between 1024 and 1279px they disagreed, and
-// `StreamPanel` shredded into a one-word-per-line ribbon with the body
-// overflowing horizontally:
-//
-//   width  grid-template-columns          stream box  scrollWidth  overflows
-//   1440   280px 740px 420px              420         419          no
-//   1280   280px 580px 420px              420         419          no
-//   1279   280px 955px 44px               44          81           YES
-//   1024   280px 700px 44px               44          81           YES
-//
-// 1280×800 is the default MacBook Air logical resolution and any half-screen
-// split on a 2560px monitor lands inside the broken band. This is not an edge
-// case, and the fix is that `Shell.module.css` now keeps **no** media query that
-// changes `grid-template-columns`: the grid is driven by `data-stream` and
-// `data-rail`, which React sets from this store.
-//
-// THE DEFECT (b) NAMES. `grep -rn 'data-rail' web/src` returned exactly one hit
-// — the CSS rule that *consumed* it. Nothing set it, so below 1024px the rail
-// was a 280px absolutely-positioned overlay covering a third of the stage with
-// no scrim, no close control, and **no dismissal at all**.
+// Client presentation is not §4.5's addressable URL record. This store owns
+// explicit panel intent and preferred dimensions; useBreakpoint supplies only
+// capacity. CSS consumes data-stream/data-rail, never a competing grid media
+// query. Session/model/draft/attempt/reading/task state has independent owners.
 
-/** §4.1's two thresholds, as numbers. `tokens.css` carries the same two for CSS. */
+/** Capacity thresholds; neither automatically hides the conversation. */
 export const BREAKPOINT_STREAM = 1280;
-export const BREAKPOINT_RAIL = 1024;
+export const BREAKPOINT_RAIL = 1280;
+export const BREAKPOINT_NARROW = 1024;
 
-/** The three bands §4.1's table measures. A band crossing re-evaluates defaults. */
+/** Capacity bands never reset explicit conversation intent. */
 export const BANDS = ["wide", "medium", "narrow"] as const;
 export type Band = (typeof BANDS)[number];
 
 /** Which band a viewport width is in. Pure, so a test needs no window. */
 export function bandFor(width: number): Band {
-  if (width < BREAKPOINT_RAIL) return "narrow";
+  if (width < BREAKPOINT_NARROW) return "narrow";
   if (width < BREAKPOINT_STREAM) return "medium";
   return "wide";
 }
 
+/**
+ * The readouts that expand IN THE SIDE PANEL rather than taking the stage
+ * (2026-09-20).
+ *
+ * ALL FOUR are disclosures, in one order, with one shape (2026-09-20). The rail
+ * used to be two kinds of thing stacked: two collapsible readouts, then three
+ * always-open panels with their own headings. One shape means the operator
+ * learns the row once.
+ *
+ * The order runs from the artifact outward: what this build MEASURES
+ * (Geometry), how it was BUILT (Timeline), what the project CONTAINS (Parts),
+ * and what git says about it (Working tree).
+ *
+ * `results` and `timeline` are also `stage_tab` ids, and the stage still
+ * renders whichever a URL names — `?tab=timeline` from before this change still
+ * opens the full-stage timeline. What moved is where a CLICK puts them.
+ */
+export const PANEL_SECTIONS = ["results", "timeline", "parts", "working_tree"] as const;
+export type PanelSection = (typeof PANEL_SECTIONS)[number];
+
 export interface ShellState {
   readonly band: Band;
   readonly viewportWidth: number;
-  /** Preferred expanded width; survives collapse and temporary viewport clamps, never serialized. */
+  /** Preferred width; survives temporary viewport clamps, never serialized. */
   readonly streamWidth: number | null;
-  /** Whether the Stream renders its contents. `false` ⇒ the 44px strip. */
+  /**
+   * Whether the Agent column is drawn (2026-09-20, second pass).
+   *
+   * The collapse was struck earlier the same day and is back by request, in a
+   * different shape: the control is the Views bar's chat toggle, which is
+   * ALWAYS VISIBLE, rather than a chevron inside the column plus a docked
+   * return strip to come back through. One control, both directions, and it
+   * cannot disappear with the thing it toggles.
+   *
+   * The panel stays MOUNTED when closed — the track goes to zero and the
+   * column is `display: none`. A draft, a scroll position and an unsent
+   * envelope therefore survive a close without the store having to re-hydrate
+   * them, which is what the old hide/reveal round-trip existed to prove.
+   */
   readonly streamOpen: boolean;
+  /**
+   * Which side-panel readouts are expanded. Several at once, like the rail's
+   * other sections — an accordion would close the thing you were reading to
+   * show the thing you just asked for.
+   */
+  readonly panelOpen: readonly PanelSection[];
   /** Whether the Rail is an overlay over the Stage rather than a column. */
   readonly railOverlay: boolean;
   /** While `railOverlay`, whether the overlay is up. Always true otherwise. */
   readonly railOpen: boolean;
   /** §4.1(c)'s explicit drawer height in px, or `null` for the token default. */
   readonly drawerHeight: number | null;
+  /**
+   * Whether the inspector drawer's BODY is drawn (2026-09-20).
+   *
+   * The tab strip never leaves — collapsing to nothing would take the control
+   * that reopens it, and a drawer you cannot find is worse than a drawer in
+   * the way. Closed, the strip stays on the stage's bottom edge and the
+   * canvas takes the height the body gave up; opening extends the body back
+   * up into the canvas, which is the direction the operator asked for.
+   */
+  readonly drawerOpen: boolean;
 }
 
 export const DEFAULT_SHELL: ShellState = {
@@ -78,14 +93,24 @@ export const DEFAULT_SHELL: ShellState = {
   viewportWidth: 1440,
   streamWidth: null,
   streamOpen: true,
+  panelOpen: ["parts"],
   railOverlay: false,
   railOpen: true,
   drawerHeight: null,
+  drawerOpen: true,
 };
 
 /** §4.1(c): the drawer's band. The token default is `clamp(200px, 32vh, 420px)`. */
 export const DRAWER_MIN = 200;
 export const DRAWER_MAX = 420;
+
+/*
+ * The Views bar's width is NOT a constant here (2026-09-20). It was, and
+ * nothing read it: the column is sized by `--views-width` in
+ * `Shell.module.css`, which is also where it collapses to zero when the
+ * panel takes the toggle. An exported number that no layout consults is a
+ * second answer to a question the stylesheet already owns.
+ */
 
 export const STREAM_MIN = 360;
 export const STREAM_MAX = 640;
@@ -105,15 +130,7 @@ type Listener = () => void;
 
 export class ShellStore {
   #state: ShellState = DEFAULT_SHELL;
-  /**
-   * Whether the operator has collapsed or expanded the Stream **by hand** in
-   * the current band.
-   *
-   * §4.1(a): "A user's explicit collapse survives a resize inside a band and is
-   * re-evaluated on a band crossing." This flag is what makes the two halves of
-   * that sentence both true, and it is cleared by `applyWidth` on a crossing.
-   */
-  #streamHeld = false;
+  /** Whether the operator has explicitly set intent, independent of capacity. */
   readonly #listeners = new Set<Listener>();
 
   subscribe = (listener: Listener): (() => void) => {
@@ -134,36 +151,25 @@ export class ShellStore {
     width = Math.floor(width);
     const band = bandFor(width);
     const previous = this.#state;
-    if (band === previous.band) {
-      // Re-clamp even within a band without changing explicit open/closed state.
-      if (width !== previous.viewportWidth) this.#commit({ ...previous, viewportWidth: width });
-      return;
-    }
-    this.#streamHeld = false;
+    if (width === previous.viewportWidth) return;
+    const railOverlay = width < BREAKPOINT_RAIL;
     this.#commit({
       ...previous,
       band,
       viewportWidth: width,
-      // §4.1: below 1280px the Stream collapses to a docked strip; below 1024px
-      // the Rail collapses to an overlay, and an overlay opens closed.
-      streamOpen: band === "wide",
-      railOverlay: band === "narrow",
-      railOpen: band !== "narrow",
-      drawerHeight: previous.drawerHeight,
+      railOverlay,
+      // Entering overlay capacity never auto-opens Parts. Within that capacity
+      // retain explicit overlay intent, including the 1024 band transition.
+      //
+      // LEAVING overlay for a column opens it once — the operator did not
+      // choose "closed", the narrow capacity did. A close chosen while the rail
+      // was already a column is explicit and survives every width inside that
+      // capacity, because only the overlay transition rewrites it (2026-09-20,
+      // when the Views bar's Parts entry made closing a column possible at all).
+      railOpen: railOverlay
+        ? previous.railOverlay && previous.railOpen
+        : previous.railOverlay || previous.railOpen,
     });
-  }
-
-  /**
-   * An explicit collapse or expand.
-   *
-   * §4.1(a): "The Stream strip is a control, not a narrower panel (§7A.1):
-   * focusing or activating it expands the column, because a composer cannot live
-   * in 44px." The strip's only affordance calls this with `true`.
-   */
-  setStreamOpen(open: boolean): void {
-    this.#streamHeld = true;
-    if (this.#state.streamOpen === open) return;
-    this.#commit({ ...this.#state, streamOpen: open });
   }
 
   /** Explicit resizing stores the achievable width, not an offscreen drag overshoot. */
@@ -175,19 +181,50 @@ export class ShellStore {
     this.#commit({ ...this.#state, streamWidth: next });
   }
 
-  /** Whether the current stream state is the operator's rather than the band's. */
-  streamHeld(): boolean {
-    return this.#streamHeld;
+  /** The Views bar's chat toggle. Presentation only; no session is touched. */
+  setStreamOpen(open: boolean): void {
+    if (this.#state.streamOpen === open) return;
+    this.#commit({ ...this.#state, streamOpen: open });
   }
 
-  /** Open or dismiss the rail overlay. A no-op while the rail is a column. */
+  /**
+   * Expand or collapse one side-panel readout, opening Parts if it is closed —
+   * a section cannot expand inside a column that is not drawn, and a click that
+   * appears to do nothing is worse than one that does too much.
+   */
+  togglePanelSection(section: PanelSection): void {
+    const open = this.#state.panelOpen.includes(section);
+    const panelOpen = open
+      ? this.#state.panelOpen.filter((name) => name !== section)
+      : [...this.#state.panelOpen, section];
+    this.#commit({ ...this.#state, panelOpen, railOpen: open ? this.#state.railOpen : true });
+  }
+
+  /**
+   * Open or dismiss Parts — the overlay below 1280px, the COLUMN above it.
+   *
+   * The column case is new (2026-09-20): the Views bar's Parts entry is the
+   * control, so a wide viewport can close Parts and give the width to the
+   * stage. The overlay guard that used to make this a no-op above 1280px is
+   * struck; the two capacities share one field because they are one question —
+   * "is Parts showing" — and two fields would need a rule for disagreeing.
+   */
   setRailOpen(open: boolean): void {
-    if (!this.#state.railOverlay) return;
     if (this.#state.railOpen === open) return;
     this.#commit({ ...this.#state, railOpen: open });
   }
 
   /** §4.1(c)'s drag handle. Clamped to the same band the token default clamps to. */
+  /** Fold the drawer's body away, or bring it back. The strip always stays. */
+  setDrawerOpen(open: boolean): void {
+    if (this.#state.drawerOpen === open) return;
+    this.#commit({ ...this.#state, drawerOpen: open });
+  }
+
+  toggleDrawer(): void {
+    this.setDrawerOpen(!this.#state.drawerOpen);
+  }
+
   setDrawerHeight(height: number | null): void {
     const next =
       height === null ? null : Math.round(Math.min(DRAWER_MAX, Math.max(DRAWER_MIN, height)));
@@ -197,7 +234,6 @@ export class ShellStore {
 
   /** Test seam. */
   reset(): void {
-    this.#streamHeld = false;
     this.#commit(DEFAULT_SHELL);
   }
 

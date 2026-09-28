@@ -21,7 +21,7 @@
 
 .transcript {
   margin: 0;
-  padding: var(--space-2) var(--space-3) var(--space-5);
+  padding: var(--space-4) var(--space-4) var(--space-5);
   list-style: none;
   display: flex;
   flex-direction: column;
@@ -275,9 +275,15 @@
   align-items: center;
   gap: var(--space-2);
   min-height: var(--target-min);
-  padding-block: var(--space-1);
+  padding-block: 0;
   cursor: pointer;
   list-style: none;
+  color: var(--ink-muted);
+}
+
+.toolDone {
+  composes: label from "../../system/type.module.css";
+  flex: none;
   color: var(--ink-muted);
 }
 
@@ -616,7 +622,9 @@ details[open] > .rawSummary::before {
 .imageCaption {
   composes: code from "../../system/type.module.css";
   display: flex;
-  gap: var(--gap-inline);
+  /* Identity fields are sentences, not five shrinking table columns. */
+  flex-direction: column;
+  gap: var(--space-1);
   margin-top: var(--space-1);
   color: var(--ink-muted);
 }
@@ -624,20 +632,22 @@ details[open] > .rawSummary::before {
 /* ---- §7.3 / §7A.7's ask_user widget --------------------------------- */
 
 .ask {
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-card);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-dialog);
   background: var(--surface-raised);
   padding: var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: var(--gap-stack);
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .askHeader {
-  display: flex;
-  align-items: center;
-  gap: var(--gap-inline);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .askTitle {
@@ -663,10 +673,14 @@ details[open] > .rawSummary::before {
 
 .askOption {
   display: grid;
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
-  gap: var(--gap-inline);
+  grid-template-columns: minmax(7rem, auto) minmax(0, 1fr);
+  gap: var(--space-2);
   align-items: center;
+  padding: var(--space-1);
+  border-radius: var(--radius-card);
 }
+.askOption:hover { background: var(--surface-control); }
+.askOption button { justify-content: flex-start; }
 
 .askCheck {
   composes: label from "../../system/type.module.css";
@@ -703,6 +717,8 @@ details[open] > .rawSummary::before {
 }
 
 .askAnswer {
+  composes: body from "../../system/type.module.css";
+  overflow-wrap: anywhere;
   margin-top: var(--space-2);
   display: flex;
   flex-direction: column;
@@ -803,8 +819,10 @@ details[open] > .rawSummary::before {
      7.01:1 on this surface and promises nothing, so the bar is drawn in it.
      Reported as an open concern: the ladder is missing a non-interactive rung
      that carries meaning, and this is the second surface to want one. */
-  border-inline-start: 2px solid var(--ink-muted);
-  padding-inline-start: var(--space-3);
+  margin-inline-start: 12%;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-dialog);
+  background: var(--surface-raised);
 }
 
 .localPrompt,
@@ -822,12 +840,12 @@ details[open] > .rawSummary::before {
    a marker that fell off the end of the line would be a marker the reader
    cannot see, which is the state this clause exists to retire. */
 .markerLine {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--gap-inline);
-  min-width: 0;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 /*
@@ -948,10 +966,9 @@ details[open] > .envelopeSummary::before {
   color: var(--ink-muted);
 }
 
-/* The record's own wording, VERBATIM and BESIDE the house sentence — never in
-   place of it, because the recorded message may be empty or unhelpful. */
+/* Readable cause first; the full recorded envelope remains in Details. */
 .turnOutcomeMessage {
-  composes: code from "../../system/type.module.css";
+  composes: body from "../../system/type.module.css";
   min-width: 0;
   color: var(--ink-base);
   overflow-wrap: anywhere;
