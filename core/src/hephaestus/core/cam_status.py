@@ -29,7 +29,9 @@ def program_blockers(program: Mapping[str, JSONValue]) -> tuple[tuple[str, str],
         )
     for section, success in PROGRAM_SUCCESS.items():
         raw = program.get(section)
-        block = cast("Mapping[str, JSONValue]", raw) if isinstance(raw, dict) else {}
+        block: Mapping[str, JSONValue] = (
+            cast("Mapping[str, JSONValue]", raw) if isinstance(raw, dict) else {}
+        )
         verdict = block.get("verdict")
         if verdict != success:
             out.append(
