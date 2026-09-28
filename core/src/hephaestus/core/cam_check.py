@@ -181,9 +181,18 @@ def cam_sim_timeout_s() -> float:
     if raw is None:
         return CAM_SIM_TIMEOUT_S
     try:
-        return float(raw)
-    except ValueError:
-        return CAM_SIM_TIMEOUT_S
+        return _timeout(float(raw))
+    except ValueError as exc:
+        raise CamCheckError("invalid CAM timeout", reason="invalid_cam_timeout") from exc
+
+
+def _timeout(value: float) -> float:
+    if not math.isfinite(value) or not 0 < value <= CAM_SIM_TIMEOUT_S:
+        raise CamCheckError(
+            f"CAM timeout must be finite and in (0, {CAM_SIM_TIMEOUT_S:g}] seconds",
+            reason="invalid_cam_timeout",
+        )
+    return value
 
 
 class CamCheckError(ValidationError):
@@ -596,7 +605,11 @@ def resolve_scene(
         part, _, selector = member.anchor.partition(":")
         try:
             geometry, resolution = resolver.locate(part, selector or "part")
-            shape = geometry.shape_for(resolution)
+            anchor_min, _ = _feature_bbox(geometry.shape_for(resolution))
+            body_geometry, _ = resolver.locate(member.part, "part")
+            shape = body_geometry.shape
+            if not shape.solids():
+                raise UnresolvableAnchorError("missing_artifact", "fixture body has no solids")
         except UnresolvableAnchorError as exc:
             raise CamCheckError(
                 f"fixture {fixture.id}: member anchor {member.anchor!r} is unresolvable "
@@ -604,7 +617,7 @@ def resolve_scene(
                 reason="undeclared_scene",
                 data={"fixture": fixture.id, "anchor": member.anchor},
             ) from exc
-        placed = Pos(*member.offset_mm) * shape
+        placed = Pos(*(anchor_min[i] + member.offset_mm[i] for i in range(3))) * shape
         bodies.append(
             SceneBody(
                 name=f"fixture:{fixture.id}:{member.part}", shape=resolved.frame.local_shape(placed)
@@ -880,6 +893,8 @@ def _sim_child(conn: Any, spec: Mapping[str, Any]) -> None:  # pragma: no cover
         # Gate seam (clause G14C-13): the parent's kill must leave a DEAD
         # subprocess, and the gate proves it by pid rather than by trust.
         Path(pid_file).write_text(str(os.getpid()), encoding="utf-8")
+    if fault_early.get("child_exit"):
+        os._exit(23)  # gate-only worker-death seam, never a tool argument
     target = load_brep_shape(Path(str(spec["target_brep"])).read_bytes())
     if not isinstance(target, Shape):
         raise ValueError("CAM target is not a BRep shape")
@@ -1022,7 +1037,11 @@ def _bounded_sim(
         proc.join()
         parent.close()
     if died:
-        cut_short = f"subprocess died (exit code {proc.exitcode})"
+        return (
+            None,
+            ("cam_sim_child_died", f"subprocess died (exit code {proc.exitcode})"),
+            tuple(ops),
+        )
 
     if outcome is not None:
         kind, payload = outcome
@@ -1124,6 +1143,17 @@ def _simulation_report(
     per_op: tuple[Mapping[str, JSONValue], ...],
 ) -> SimulationReport:
     """Assemble the §5.3 record and decide the verdict from the directed halves."""
+    for name in ("a_only_mm3", "b_only_mm3", "common_mm3", "iou", "max_deviation_mm"):
+        value = record.get(name)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int | float)
+            or not math.isfinite(value)
+            or value < 0
+        ):
+            raise CamCheckError(
+                f"simulation produced invalid {name}", reason="removal_boolean_failed"
+            )
     budgets = {name: float(resolved.setup.tolerance[name]) for name in resolved.setup.tolerance}
     a_only = float(cast("float", record["a_only_mm3"]))
     b_only = float(cast("float", record["b_only_mm3"]))
@@ -1154,8 +1184,9 @@ def _simulation_report(
                 "budget_mm3": budgets["gouge_budget_mm3"],
             }
         )
-    elif a_only > budgets.get("rest_budget_mm3", math.inf):
-        verdict = "rest_at_samples"
+    if a_only > budgets.get("rest_budget_mm3", math.inf):
+        if verdict == "matches_at_samples":
+            verdict = "rest_at_samples"
         findings.append(
             {
                 "id": f"rest:{resolved.setup.id}",
@@ -1163,6 +1194,20 @@ def _simulation_report(
                 "reason": "rest_at_samples",
                 "a_only_mm3": a_only,
                 "budget_mm3": budgets["rest_budget_mm3"],
+            }
+        )
+    deviation = float(cast("float", record["max_deviation_mm"]))
+    if deviation > budgets["max_deviation_mm"]:
+        if verdict == "matches_at_samples":
+            # Deviation has no directed sign. Do not mislabel it as gouge/rest.
+            verdict = "unverifiable"
+        findings.append(
+            {
+                "id": f"deviation:{resolved.setup.id}",
+                "severity": "part_risk",
+                "reason": "max_deviation_exceeded_at_samples",
+                "max_deviation_mm": deviation,
+                "budget_mm": budgets["max_deviation_mm"],
             }
         )
     return SimulationReport(
@@ -1212,6 +1257,7 @@ def check_setup(
     """
     from hephaestus.core.executor.artifact_geometry import write_brep_shape
 
+    ceiling = cam_sim_timeout_s() if timeout_s is None else _timeout(timeout_s)
     scratch_dir = scratch or Path(tempfile.mkdtemp(prefix="heph-cam-check-"))
     if states is None or resolver is None:
         captured, pinned, _revision = _capture(layout, store, scratch_dir)
@@ -1376,7 +1422,6 @@ def check_setup(
             geometry, _ = resolver.locate(target_part, "part")
             target_path = scratch_dir / f"cam-target-{setup_id}.brep"
             write_brep_shape(resolved.frame.local_shape(geometry.shape), target_path)
-            ceiling = timeout_s if timeout_s is not None else cam_sim_timeout_s()
             spec: dict[str, Any] = {
                 "target_brep": str(target_path),
                 "stock_min": list(resolved.stock_wcs_min_mm),
@@ -1419,7 +1464,17 @@ def check_setup(
             )
             if sim_refusal is not None:
                 reason, detail = sim_refusal
-                refusals.append({"reason": reason, "message": detail, "data": {"setup": setup_id}})
+                refusals.append(
+                    {
+                        "reason": reason,
+                        "message": detail,
+                        "data": {
+                            "setup": setup_id,
+                            "ops_simulated": [dict(op) for op in per_op],
+                            "cheap": cheap,
+                        },
+                    }
+                )
             elif record is not None:
                 simulation = _simulation_report(resolved, record, per_op)
                 findings.extend(simulation.findings)
@@ -1430,6 +1485,8 @@ def check_setup(
             # simulation never empties the rest of the record.
             if raise_timeout:
                 raise
+            refusals.append(exc.to_json())
+        except CamCheckError as exc:
             refusals.append(exc.to_json())
         except UnresolvableAnchorError as exc:  # pragma: no cover - resolution passed above
             refusals.append({"reason": exc.reason, "message": exc.detail, "data": {}})

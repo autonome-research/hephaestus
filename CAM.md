@@ -546,6 +546,12 @@ rides its parent (`KINEMATICS.md` §2, applied through
  "provenance": {"assumed": "shop standard 100 mm vise, measured 2026-08-20"}}
 ```
 
+The `part` field selects the complete fixture body, independently of `anchor`.
+The anchor's world bounding-box minimum plus `offset_mm` is the translation
+applied to that body's authored coordinates; the result is then transformed
+to the setup WCS. Anchor faces never substitute for fixture solids. Both
+artifact identities are captured and reported.
+
 Consequences, stated rather than hidden:
 
 - A collision check against a fixture nobody declared is `undeclared_scene` — an
@@ -817,7 +823,9 @@ Conflating the two, as an earlier draft of this section did, makes every
 correctly-cleared pocket end in a named refusal, and would put clause (G14B-2)
 and clause (G14B-16) in direct contradiction.
 
-**Verification time** — `removal_boolean_failed` (a null or failed boolean;
+**Verification time** — `invalid_cam_timeout` (a nonfinite, nonpositive, or above-default ceiling),
+`cam_sim_child_died` (worker exit without a terminal result, distinct from an
+elapsed deadline), `removal_boolean_failed` (a null or failed boolean;
 `CompareBooleanError` at `core/src/hephaestus/geom/compare.py:433`, coined for
 this OCCT failure mode, reused rather than reinvented), `cam_sim_timeout`
 (carrying the moves already simulated and which halves were lost — the
@@ -952,7 +960,11 @@ a volume proxy"). The right statistics are the **directed halves**, which
 | `b_only_mm3` (target minus sim) | material the program **removes** that the design wants — **gouge** | `gouge_at_samples` above `gouge_budget_mm3` |
 | `surface_distance` max-deviation | where the worst disagreement is, localized | reported with both, compared to `max_deviation_mm` |
 
-Success is `matches_at_samples`, never `matches`.
+Success is `matches_at_samples`, never `matches`. All three declared thresholds
+are enforced independently; simultaneous rest and gouge retain both findings.
+A deviation-only excess carries `max_deviation_exceeded_at_samples` as a
+`part_risk` finding and verdict `unverifiable`: the symmetric distance alone
+cannot attribute the defect to rest or gouge. It never reports a match.
 
 **The resolution floor, as a published formula.** Below some volume, a boolean
 difference cannot be told from the sampling's own discretization artefact at the
@@ -1091,7 +1103,7 @@ error (a pocket declared 6 mm deep on an 8 mm feature).
 | `CAM_COLLISION_SUBSAMPLE` | 8 | collision grid as every *n*th simulation sample; overridable **downward only** (§5.5) |
 | `CAM_COLLISION_SAMPLES_MAX` | 5000 | computed collision samples per setup; refusal names the total (§5.5) |
 | `TOOLPATH_MIN_LOOP_AREA_MM2` | 1e-6 | offset-ladder **termination**, never a refusal (§4.1); the `kerf.py:74` floor read as a stop |
-| `CAM_SIM_TIMEOUT_S` | 300.0 | wall clock, env `HEPHAESTUS_CAM_SIM_TIMEOUT_S` |
+| `CAM_SIM_TIMEOUT_S` | 300.0 | wall clock, env `HEPHAESTUS_CAM_SIM_TIMEOUT_S`; finite positive overrides may tighten, never increase it |
 | `CAM_MIN_RESOLVABLE_MM3` | published formula, reported (§5.3) | floor under any declared volume budget, checked at **resolution** |
 | `CAM_RESOLUTION_K` | 10.0 | the margin factor inside that formula |
 | `CAM_KERNEL_NOISE_MM3` | 1e-6 | absolute term inside that formula; 10³ above `OVERLAP_EPS_MM3` (`measure.py:59`) |
