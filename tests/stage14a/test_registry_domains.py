@@ -75,6 +75,26 @@ def test_material_identity_and_physical_numbers_are_refused(tmp_path: Path, patc
         MaterialsIndex(load_registry(tmp_path))
 
 
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("tool_diameter_mm", 0),
+        ("tool_diameter_mm", -1),
+        ("max_depth_diameter_ratio", 0),
+        ("max_bore_aspect", -1),
+        ("approach_axis_tol_deg", 91),
+        ("min_web_mm", -1),
+    ],
+)
+@pytest.mark.parametrize("process", ["cnc_mill", "cnc_router"])
+def test_machining_pack_parameter_domains(tmp_path: Path, name, value, process) -> None:
+    (tmp_path / "pack.toml").write_text(
+        f'[pack]\nprocess="{process}"\nversion="1"\n[params]\n{name}={value}\n'
+    )
+    with pytest.raises(ValidationError, match=name):
+        load_pack(tmp_path)
+
+
 @pytest.mark.parametrize("value", ["nan", "inf", "-inf", "{ value = nan }"])
 def test_dfm_parameter_finiteness_is_enforced(tmp_path: Path, value: str) -> None:
     (tmp_path / "pack.toml").write_text(

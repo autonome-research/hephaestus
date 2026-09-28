@@ -228,6 +228,24 @@ def _parse_pack(text: str, *, source: str) -> _PackHeader:
         )
     params_raw = table(data, "params", source=source)
     params = {name: _param(name, value, source=source) for name, value in params_raw.items()}
+    if process in ("cnc_mill", "cnc_router"):
+        positive = {
+            "tool_diameter_mm",
+            "max_depth_diameter_ratio",
+            "max_bore_aspect",
+            "chipload_mm",
+            "feed_mm_min",
+        }
+        for name, param in params.items():
+            if (
+                param.value < 0
+                or (name in positive and param.value == 0)
+                or (name == "approach_axis_tol_deg" and param.value > 90)
+            ):
+                raise ValidationError(
+                    f"{source}: machining parameter {name!r} is outside its numeric domain",
+                    kind="contract",
+                )
     return _PackHeader(
         process=process,
         name=opt_str(header, "name", process),
