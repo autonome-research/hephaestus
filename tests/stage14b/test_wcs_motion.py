@@ -93,7 +93,10 @@ def test_zero_modes_translate_moves_without_moving_the_world_cut(
     declare_baseline(cam)
     cam.stock.update("st-plate", {"extents_mm": [120.0, 80.0, 25.0]}, "stock allowance")
     cam.wcs.update("w-g54", {"datum": "bracket:pocket_rect", "z_zero": mode}, "datum")
-    cam.operations.declare(operation_entry())
+    # Stock entry is world Z=25 and the independently known floor is Z=14.
+    # The previous 6-mm declaration reached that floor only via F4's invented
+    # floor+depth entry. Keep the exact world-floor/WCS assertions below.
+    cam.operations.declare(operation_entry(depth_mm=11.0))
     resolved = resolve_setup(
         layout, store, "s-op1", tools=tools_index(), materials=materials_index(), scratch=tmp_path
     )
