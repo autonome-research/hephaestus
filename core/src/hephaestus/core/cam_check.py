@@ -1736,8 +1736,7 @@ def check_setup(
             refusals.append({"reason": exc.reason, "message": exc.detail, "data": {}})
 
     records["artifact_refs"] = dict(resolver.artifact_refs())
-    if isinstance(resolver, _PinnedResolver):
-        records["input_refs"] = dict(resolver.input_refs)
+    records["input_refs"] = dict(resolver.input_refs)
     source_ref = resolved.wcs_artifact_ref
     status = ProgramStatus(
         setup_id=setup_id,
@@ -1847,8 +1846,6 @@ def check_program(
     # current refs here: they may already belong to a different request.
     statuses = tuple(
         replace(status, records={**status.records, "input_refs": dict(resolver.input_refs)})
-        if isinstance(resolver, _PinnedResolver)
-        else status
         for status in statuses
     )
     if record and not partial:
