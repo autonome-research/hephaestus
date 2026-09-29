@@ -8,8 +8,10 @@ transaction against external editors (architecture §3.5).
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any, cast
 
 from hephaestus.core.project_store.cam import CamState
@@ -23,32 +25,88 @@ from opstore.types import JSONValue
 from opstore import OpStore
 
 
-def _available(store: OpStore, ref: object) -> bool:
-    """Check availability, not native geometry or corrupt-but-present integrity.
+@dataclass(frozen=True)
+class NativeIntegrity:
+    """Native dependency hashes measured outside authority locks.
 
-    Opening and reading also rejects unreadable/empty blobs; ``has`` alone
-    only establishes a directory entry. Never deserialize a BRep under locks.
+    The cheap stat tuple is rechecked while the locks are held. It closes the
+    publication TOCTOU for cooperative writers and detects ordinary out-of-band
+    replacement between hashing and the decision without doing unbounded I/O
+    under a final authority lock. Direct filesystem attackers able to forge
+    inode timestamps remain outside advisory transaction guarantees.
     """
-    if not isinstance(ref, str):
-        return False
+
+    stale: tuple[str, ...]
+    signatures: Mapping[tuple[str, str], tuple[int, int, int, int, int]]
+
+
+def native_integrity(store: OpStore, refs: Mapping[str, Any]) -> NativeIntegrity:
+    stale: list[str] = []
+    signatures: dict[tuple[str, str], tuple[int, int, int, int, int]] = {}
     try:
-        blob = blob_hash_of_ref(ref)
-        if not store.blobs.has(blob):
-            return False
-        with store.blobs.open_stream(blob) as stream:
-            return bool(stream.read(1))
+        parts = refs["parts"]
+        if not isinstance(parts, dict):
+            raise TypeError("parts is not a mapping")
+        for name, captured in parts.items():
+            if not isinstance(name, str) or not isinstance(captured, dict):
+                raise TypeError("invalid captured part")
+            if captured.get("artifact_ref") is None:
+                continue
+            for identity, key in (("artifact", "artifact_ref"), ("bundle", "bundle_ref")):
+                ref = captured.get(key)
+                reason = f"{identity}_unavailable:{name}"
+                if not isinstance(ref, str):
+                    stale.append(reason)
+                    continue
+                try:
+                    blob = blob_hash_of_ref(ref)
+                    path = store.blobs.path_for(blob)
+                    before = path.stat()
+                    digest = hashlib.sha256()
+                    with path.open("rb") as stream:
+                        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                            digest.update(chunk)
+                    after = path.stat()
+                    signature = (
+                        after.st_dev,
+                        after.st_ino,
+                        after.st_size,
+                        after.st_mtime_ns,
+                        after.st_ctime_ns,
+                    )
+                    if (
+                        before.st_dev,
+                        before.st_ino,
+                        before.st_size,
+                        before.st_mtime_ns,
+                        before.st_ctime_ns,
+                    ) != signature:
+                        stale.append(reason)
+                    elif "sha256:" + digest.hexdigest() != blob:
+                        stale.append(f"{identity}_mismatched:{name}")
+                    else:
+                        signatures[(identity, name)] = signature
+                except Exception:
+                    stale.append(reason)
     except Exception:
-        return False
+        stale.append("input_epoch_unavailable")
+    return NativeIntegrity(tuple(sorted(set(stale))), signatures)
 
 
-def stale_epoch(layout: ProjectLayout, store: OpStore, refs: Mapping[str, Any]) -> tuple[str, ...]:
+def stale_epoch(
+    layout: ProjectLayout,
+    store: OpStore,
+    refs: Mapping[str, Any],
+    *,
+    native: NativeIntegrity,
+) -> tuple[str, ...]:
     """Compare captured inputs, never substitute live inputs into old facts.
 
     Caller holds config then lexical part locks. Build freshness includes source,
     imports and consumed constants, not just the artifact's publication stamp.
     Missing/malformed/unreadable identity is not evidence of freshness.
     """
-    stale = list(stale_inputs(store, refs))
+    stale = [*stale_inputs(store, refs), *native.stale]
     try:
         parts = refs["parts"]
         if set(parts) != set(layout.part_names()):
@@ -56,13 +114,28 @@ def stale_epoch(layout: ProjectLayout, store: OpStore, refs: Mapping[str, Any]) 
         publisher = Publisher(layout, store)
         state = publisher.projections.state()
         for name, captured in parts.items():
-            # A pointer and fresh build inputs do not establish that the
-            # measured geometry (including fixture bodies) can still be read.
+            # Hashing happened before authority locks. Under the locks only a
+            # cheap identity recheck is allowed; geometry/reviewer/transport
+            # work and unbounded reads remain outside.
             if captured.get("artifact_ref") is not None:
-                if not _available(store, captured.get("artifact_ref")):
-                    stale.append(f"artifact_unavailable:{name}")
-                if not _available(store, captured.get("bundle_ref")):
-                    stale.append(f"bundle_unavailable:{name}")
+                for identity, key in (("artifact", "artifact_ref"), ("bundle", "bundle_ref")):
+                    signature = native.signatures.get((identity, name))
+                    if signature is None:
+                        continue
+                    try:
+                        path = store.blobs.path_for(blob_hash_of_ref(captured.get(key)))
+                        stat = path.stat()
+                        current = (
+                            stat.st_dev,
+                            stat.st_ino,
+                            stat.st_size,
+                            stat.st_mtime_ns,
+                            stat.st_ctime_ns,
+                        )
+                    except Exception:
+                        current = None
+                    if current != signature:
+                        stale.append(f"{identity}_unavailable:{name}")
             bundle = publisher.current_bundle(name)
             current = None if bundle is None else bundle.get("artifact_ref")
             if current != captured.get("artifact_ref"):
@@ -101,6 +174,20 @@ def current_programs(
     ``complete`` additionally checks the active census, including empty -> new
     setup while a reviewer was running.
     """
+    # Native blobs can be large. Hash all required geometry and bundle bytes
+    # before taking final authority locks, then recheck cheap file identities
+    # under the locks immediately before the caller's decision.
+    native_by_refs: dict[str, NativeIntegrity] = {}
+    from opstore import canonical_json
+
+    for program in programs:
+        records = program.get("records")
+        refs = records.get("input_refs") if isinstance(records, dict) else None
+        if isinstance(refs, dict):
+            key = canonical_json(refs)
+            if key not in native_by_refs:
+                native_by_refs[key] = native_integrity(store, refs)
+
     locks = LockManager(store)
     with locks.holding(PROJECT_CONFIG_LOCK):
         names = set(layout.part_names())
@@ -117,7 +204,6 @@ def current_programs(
             # Repeated rows in a full run share one epoch. Cache only for this
             # locked boundary, never for a bridge/service lifetime.
             checked: dict[str, tuple[str, ...]] = {}
-            from opstore import canonical_json
 
             for program in programs:
                 records = program.get("records")
@@ -125,7 +211,7 @@ def current_programs(
                 if isinstance(refs, dict):
                     key = canonical_json(refs)
                     if key not in checked:
-                        checked[key] = stale_epoch(layout, store, refs)
+                        checked[key] = stale_epoch(layout, store, refs, native=native_by_refs[key])
                     stale = checked[key]
                 else:
                     stale = ("incomplete_input_epoch",)

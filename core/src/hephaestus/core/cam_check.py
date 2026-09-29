@@ -47,11 +47,11 @@ boolean; a null boolean), the ``on_between_scans`` test-seam precedent.
 from __future__ import annotations
 
 import math
-import multiprocessing
 import os
 import tempfile
 import time
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, cast
@@ -64,7 +64,7 @@ from hephaestus.core.cam_text import (
     parse_program,
     round_trip,
 )
-from hephaestus.core.errors import ValidationError
+from hephaestus.core.errors import AddressingError, ValidationError
 from hephaestus.core.machining import (
     MachiningError,
     ResolvedSetup,
@@ -193,6 +193,34 @@ def cam_sim_timeout_s() -> float:
         return _timeout(float(raw))
     except ValueError as exc:
         raise CamCheckError("invalid CAM timeout", reason="invalid_cam_timeout") from exc
+
+
+def _phase_gate(fault: Mapping[str, JSONValue], phase: str) -> None:
+    """Cross-process test gate with a positive entered/release edge."""
+    entered = fault.get(f"{phase}_entered_file")
+    release = fault.get(f"{phase}_release_file")
+    if not isinstance(entered, str) or not isinstance(release, str):
+        return
+    Path(entered).write_text(str(os.getpid()), encoding="utf-8")
+    release_path = Path(release)
+    while not release_path.exists():
+        time.sleep(0.005)
+
+
+def _native_fault_delay(fault: Mapping[str, JSONValue], key: str, *, entered_key: str) -> None:
+    """Finite libc delay at a named native boundary; test seam, never a hang claim."""
+    delay = fault.get(key)
+    if not isinstance(delay, int | float) or delay <= 0:
+        return
+    entered = fault.get(entered_key)
+    if isinstance(entered, str) and entered:
+        Path(entered).write_text(str(os.getpid()), encoding="utf-8")
+    import ctypes
+
+    libc = ctypes.CDLL(None)
+    libc.usleep.argtypes = [ctypes.c_uint]
+    libc.usleep.restype = ctypes.c_int
+    libc.usleep(int(float(delay) * 1_000_000))
 
 
 def _timeout(value: float) -> float:
@@ -633,6 +661,8 @@ class CollisionReport:
     booleans_evaluated: int
     checked_bodies: tuple[str, ...]
     scene: tuple[str, ...]
+    potential_booleans: int = 0
+    work_by_operation: tuple[Mapping[str, JSONValue], ...] = ()
     not_checked: tuple[str, ...] = NOT_CHECKED
     events: tuple[Mapping[str, JSONValue], ...] = ()
     findings: tuple[Mapping[str, JSONValue], ...] = ()
@@ -646,6 +676,8 @@ class CollisionReport:
             "samples_evaluated": self.samples_evaluated,
             "subsample": self.subsample,
             "booleans_evaluated": self.booleans_evaluated,
+            "potential_booleans": self.potential_booleans,
+            "work_by_operation": [dict(item) for item in self.work_by_operation],
             "checked_bodies": list(self.checked_bodies),
             "scene": list(self.scene),
             IN_PROCESS_STOCK_STAMP: True,
@@ -853,6 +885,7 @@ def collision_check(
     scene: tuple[SceneBody, ...],
     *,
     subsample: int,
+    fault: Mapping[str, JSONValue] | None = None,
 ) -> CollisionReport:
     """§5.5: tool shank + holder against the declared scene, at counted samples.
 
@@ -919,10 +952,29 @@ def collision_check(
                 holder_length_mm=holder.length_mm,
             )
     collision_grid = _collision_grid(resolved, program)[::subsample]
+    sample_counts = Counter(op_id for op_id, _move_index, _point in collision_grid)
+    body_names: dict[str, tuple[str, ...]] = {
+        op_id: (("shank", "holder") if solid.shank is not None else ("holder",))
+        for op_id, solid in solids.items()
+    }
+    present_names = {name for op_id, _, _ in collision_grid for name in body_names[op_id]}
+    checked_names = [name for name in ("shank", "holder") if name in present_names]
+    work: dict[str, dict[str, JSONValue]] = {
+        op_id: {
+            "operation": op_id,
+            "samples_evaluated": samples,
+            "checked_bodies": list(body_names[op_id]),
+            "potential_booleans": samples * len(body_names[op_id]) * len(scene),
+            "booleans_evaluated": 0,
+        }
+        for op_id, samples in sample_counts.items()
+    }
+    potential_booleans = sum(int(item["potential_booleans"]) for item in work.values())
 
     rotation = (0.0, 0.0, 0.0)  # tool, motion and scene all use resolved WCS
     stock_top = resolved.stock_wcs_max_mm[2]
     booleans = 0
+    delay_pending = bool((fault or {}).get("slow_collision_native_s"))
     events: list[Mapping[str, JSONValue]] = []
     findings: list[Mapping[str, JSONValue]] = []
     holder_worst: tuple[int, float] | None = None
@@ -932,12 +984,23 @@ def collision_check(
         if solid.shank is not None:
             bodies.append(("shank", solid.shank))
         bodies.append(("holder", solid.holder))
-        checked_names = [name for name, _ in bodies]
         for body_name, body in bodies:
             placed = _placed_body(body, rotation, point)
             for scene_body in scene:
                 try:
-                    overlap = float(interference(placed, scene_body.shape))
+                    if delay_pending:
+                        _native_fault_delay(
+                            fault or {},
+                            "slow_collision_native_s",
+                            entered_key="collision_entered_file",
+                        )
+                        delay_pending = False
+                    injected_overlap = (fault or {}).get("collision_overlap")
+                    overlap = (
+                        float(injected_overlap)
+                        if isinstance(injected_overlap, int | float)
+                        else float(interference(placed, scene_body.shape))
+                    )
                 except Exception as exc:
                     raise CamCheckError(
                         f"invalid collision volume for {body_name} "
@@ -948,9 +1011,16 @@ def collision_check(
                             "sample": sample_index,
                             "body": body_name,
                             "scene_body": scene_body.name,
+                            "samples_evaluated": len(collision_grid),
+                            "checked_bodies": checked_names,
+                            "scene": [item.name for item in scene],
+                            "booleans_evaluated": booleans,
+                            "potential_booleans": potential_booleans,
+                            "work_by_operation": list(work.values()),
                         },
                     ) from exc
                 booleans += 1
+                work[op_id]["booleans_evaluated"] = int(work[op_id]["booleans_evaluated"]) + 1
                 if not math.isfinite(overlap) or overlap < 0:
                     raise CamCheckError(
                         f"invalid collision volume for {body_name} against {scene_body.name}",
@@ -960,6 +1030,12 @@ def collision_check(
                             "sample": sample_index,
                             "body": body_name,
                             "scene_body": scene_body.name,
+                            "samples_evaluated": len(collision_grid),
+                            "checked_bodies": checked_names,
+                            "scene": [item.name for item in scene],
+                            "booleans_evaluated": booleans,
+                            "potential_booleans": potential_booleans,
+                            "work_by_operation": list(work.values()),
                         },
                     )
                 if overlap > 0.0:
@@ -1006,8 +1082,10 @@ def collision_check(
         samples_evaluated=len(collision_grid),
         subsample=subsample,
         booleans_evaluated=booleans,
-        checked_bodies=tuple(dict.fromkeys(checked_names)),
+        checked_bodies=tuple(checked_names),
         scene=tuple(body.name for body in scene),
+        potential_booleans=potential_booleans,
+        work_by_operation=tuple(work.values()),
         events=tuple(events),
         findings=tuple(findings),
     )
@@ -1087,6 +1165,9 @@ def _balanced_fuse(shapes: list[Any]) -> Any:
 
 
 def _sim_child(conn: Any, spec: Mapping[str, Any]) -> None:  # pragma: no cover
+    from hephaestus.geom.step_io import quiet_messenger
+
+    quiet_messenger()
     try:
         _sim_child_run(conn, spec)
     except Exception as exc:
@@ -1216,6 +1297,7 @@ def _bounded_sim(
     setup_id: str,
     timeout_s: float,
     cheap: Mapping[str, JSONValue] | None,
+    on_progress: Callable[[tuple[Mapping[str, JSONValue], ...]], None] | None = None,
 ) -> tuple[
     dict[str, JSONValue] | None, tuple[str, str] | None, tuple[Mapping[str, JSONValue], ...]
 ]:
@@ -1226,50 +1308,30 @@ def _bounded_sim(
     streamed in, the names of the lost halves, and the cheap facts the
     parent already holds.
     """
-    ctx = multiprocessing.get_context("spawn")
-    parent, child = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=_sim_child, args=(child, spec))
-    proc.start()
-    child.close()
+    from hephaestus.core.executor.bounded_pass import run_bounded_pass
 
     ops: list[Mapping[str, JSONValue]] = []
     outcome: tuple[str, Any] | None = None
-    died = False
     cut_short = f"did not finish within {timeout_s:g}s and was killed"
-    deadline = time.monotonic() + timeout_s
 
-    def _receive() -> bool:
+    def _receive(kind: str, payload: Any) -> bool:
         nonlocal outcome
-        kind, payload = parent.recv()
         if kind == "op":
             ops.append(cast("Mapping[str, JSONValue]", payload))
+            if on_progress is not None:
+                on_progress(tuple(ops))
             return False
-        outcome = (str(kind), payload)
+        outcome = (kind, payload)
         return True
 
-    try:
-        while outcome is None and time.monotonic() < deadline:
-            try:
-                if parent.poll(0.05):
-                    _receive()
-                elif not proc.is_alive():
-                    while parent.poll(0.2) and not _receive():
-                        pass
-                    died = outcome is None
-                    break
-            except EOFError:
-                proc.join(5.0)
-                died = True
-                break
-    finally:
-        if proc.is_alive():
-            proc.kill()
-        proc.join()
-        parent.close()
-    if died:
+    pass_outcome = run_bounded_pass(_sim_child, (spec,), timeout_s=timeout_s, on_message=_receive)
+    if pass_outcome.died:
         return (
             None,
-            ("cam_sim_child_died", f"subprocess died (exit code {proc.exitcode})"),
+            (
+                "cam_sim_child_died",
+                f"subprocess died (exit code {pass_outcome.exit_code})",
+            ),
             tuple(ops),
         )
 
@@ -1458,7 +1520,7 @@ def _simulation_report(
     )
 
 
-def check_setup(
+def _check_setup_local(
     layout: ProjectLayout,
     store: OpStore,
     setup_id: str,
@@ -1474,6 +1536,7 @@ def check_setup(
     fault: Mapping[str, JSONValue] | None = None,
     simulate: bool = True,
     raise_timeout: bool = False,
+    progress: Callable[[ProgramStatus], None] | None = None,
 ) -> ProgramStatus:
     """One setup's §5.9 record: resolve, generate, then check every half.
 
@@ -1502,8 +1565,10 @@ def check_setup(
         fault=fault,
         simulate=simulate,
         raise_timeout=raise_timeout,
+        progress=progress,
     )
     status = replace(status, records={**status.records, "input_refs": dict(resolver.input_refs)})
+    _phase_gate(fault or {}, "setup_return")
     # Supplying a captured resolver changes computation inputs, never the
     # authority of this public live API. Historical replay uses the private
     # computation below explicitly, not a resolver-class authority switch.
@@ -1523,6 +1588,7 @@ def _check_captured_setup(
     fault: Mapping[str, JSONValue] | None = None,
     simulate: bool = True,
     raise_timeout: bool = False,
+    progress: Callable[[ProgramStatus], None] | None = None,
 ) -> ProgramStatus:
     """Immutable computation only; never supplies current publication authority.
 
@@ -1584,6 +1650,7 @@ def _check_captured_setup(
             detail=exc.message,
         )
 
+    _phase_gate(fault or {}, "generation")
     program, trip = _parsed_program(generate_setup(resolved), post)
     refusals, refused_ops, collision_capped = _generation_census(resolved, program, subsample)
 
@@ -1673,24 +1740,59 @@ def _check_captured_setup(
             if "feeds" in fact
         ],
     }
+    records["artifact_refs"] = dict(resolver.artifact_refs())
+    records["input_refs"] = dict(resolver.input_refs)
+    source_ref = resolved.wcs_artifact_ref
+    collision: CollisionReport | None = None
+
+    def report_progress(
+        sim_ops: tuple[Mapping[str, JSONValue], ...] = (),
+    ) -> None:
+        if progress is None:
+            return
+        progress_records = dict(records)
+        if sim_ops:
+            progress_records["_timeout_ops"] = [dict(op) for op in sim_ops]
+        progress(
+            ProgramStatus(
+                setup_id=setup_id,
+                state="checked",
+                source_artifact_ref=source_ref,
+                records=progress_records,
+                operations=tuple(op_facts),
+                coverage=coverage,
+                round_trip=trip,
+                collision=collision,
+                refusals=tuple(refusals),
+                findings=tuple(findings),
+            )
+        )
+
+    report_progress()
 
     # -- collision (declared scene only, §5.5) ------------------------------
-    collision: CollisionReport | None = None
     if not collision_capped and trip is not None and trip.verdict == "round_trip_identical":
         fixture = resolved.fixture
         try:
             scene = resolve_scene(resolved, fixture, resolver)
-            collision = collision_check(resolved, program, scene, subsample=subsample)
+            collision = collision_check(resolved, program, scene, subsample=subsample, fault=fault)
         except CamCheckError as exc:
             refusals.append(exc.to_json())
             collision = CollisionReport(
                 state="unresolvable",
                 verdict=None,
-                samples_evaluated=0,
+                samples_evaluated=int(exc.data.get("samples_evaluated", 0)),
                 subsample=subsample,
-                booleans_evaluated=0,
-                checked_bodies=(),
-                scene=(),
+                booleans_evaluated=int(exc.data.get("booleans_evaluated", 0)),
+                checked_bodies=tuple(cast("Sequence[str]", exc.data.get("checked_bodies", []))),
+                scene=tuple(cast("Sequence[str]", exc.data.get("scene", []))),
+                potential_booleans=int(exc.data.get("potential_booleans", 0)),
+                work_by_operation=tuple(
+                    cast(
+                        "Sequence[Mapping[str, JSONValue]]",
+                        exc.data.get("work_by_operation", []),
+                    )
+                ),
                 reason=exc.reason,
                 detail=exc.message,
             )
@@ -1703,6 +1805,7 @@ def _check_captured_setup(
                     "data": {"setup": setup_id},
                 }
             )
+        report_progress()
 
     # -- the removal simulation, bounded (§5.3/§5.8) ------------------------
     simulation: SimulationReport | None = None
@@ -1761,7 +1864,11 @@ def _check_captured_setup(
                 ],
             }
             record, sim_refusal, per_op = _bounded_sim(
-                spec, setup_id=setup_id, timeout_s=ceiling, cheap=cheap
+                spec,
+                setup_id=setup_id,
+                timeout_s=ceiling,
+                cheap=cheap,
+                on_progress=None if progress is None else report_progress,
             )
             if sim_refusal is not None:
                 reason, detail = sim_refusal
@@ -1792,9 +1899,6 @@ def _check_captured_setup(
         except UnresolvableAnchorError as exc:  # pragma: no cover - resolution passed above
             refusals.append({"reason": exc.reason, "message": exc.detail, "data": {}})
 
-    records["artifact_refs"] = dict(resolver.artifact_refs())
-    records["input_refs"] = dict(resolver.input_refs)
-    source_ref = resolved.wcs_artifact_ref
     status = ProgramStatus(
         setup_id=setup_id,
         state="checked",
@@ -1837,7 +1941,7 @@ def current_statuses(
         )
 
 
-def check_program(
+def _check_program_local(
     layout: ProjectLayout,
     store: OpStore,
     setup_ids: Sequence[str] | None = None,
@@ -1850,6 +1954,7 @@ def check_program(
     scratch: Path | None = None,
     record: bool = True,
     fault: Mapping[str, JSONValue] | None = None,
+    progress: Callable[[ProgramStatus], None] | None = None,
 ) -> tuple[tuple[ProgramStatus, ...], bool]:
     """``check_program(setup_ids?)``: every active setup's §5.9 record.
 
@@ -1892,6 +1997,7 @@ def check_program(
             scratch=scratch_dir,
             resolver=resolver,
             fault=fault,
+            progress=progress,
         )
         for setup_id in targets
     )
@@ -1902,7 +2008,14 @@ def check_program(
         for status in statuses
     )
     if record and not partial:
+        _phase_gate(fault or {}, "publication")
+        _native_fault_delay(
+            fault or {},
+            "slow_publication_native_s",
+            entered_key="publication_entered_file",
+        )
         _project(store, cam, statuses, resolver, states, revision)
+    _phase_gate(fault or {}, "return")
     return current_statuses(layout, store, statuses, complete=not partial), partial
 
 
@@ -1915,7 +2028,7 @@ def _project(
     revision: int,
 ) -> None:
     """Record one full run onto the program-status projection (§11 item 26)."""
-    from hephaestus.core.cam_epoch import stale_epoch
+    from hephaestus.core.cam_epoch import native_integrity, stale_epoch
     from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager, part_lock
     from hephaestus.core.project_store.projections import ProgramProjection, Projections
 
@@ -1926,21 +2039,24 @@ def _project(
         resolver.link_inputs(blob)
     locks = LockManager(store)
     projections = Projections(store, locks=locks)
-    with locks.holding(PROJECT_CONFIG_LOCK):
-        layout = resolver.layout
-        with locks.holding(*(part_lock(name) for name in sorted(layout.part_names()))):
-            refs = resolver.input_refs if isinstance(resolver, _PinnedResolver) else {}
-            projections.record_program(
-                ProgramProjection(
-                    statuses_blob=blob,
-                    setup_generation=states["setup"].generation,
-                    operation_generation=states["operation"].generation,
-                    audit_revision=revision,
-                    parts=resolver.artifact_refs(),
-                    stale=stale_epoch(layout, store, refs),
-                    input_refs=refs,
-                )
+    layout = resolver.layout
+    refs = resolver.input_refs if isinstance(resolver, _PinnedResolver) else {}
+    native = native_integrity(store, refs)
+    with (
+        locks.holding(PROJECT_CONFIG_LOCK),
+        locks.holding(*(part_lock(name) for name in sorted(layout.part_names()))),
+    ):
+        projections.record_program(
+            ProgramProjection(
+                statuses_blob=blob,
+                setup_generation=states["setup"].generation,
+                operation_generation=states["operation"].generation,
+                audit_revision=revision,
+                parts=resolver.artifact_refs(),
+                stale=stale_epoch(layout, store, refs, native=native),
+                input_refs=refs,
             )
+        )
 
 
 def projected_statuses(store: OpStore) -> tuple[Mapping[str, JSONValue], ...] | None:
@@ -1978,6 +2094,419 @@ def projected_statuses(store: OpStore) -> tuple[Mapping[str, JSONValue], ...] | 
 
 
 # --------------------------------------------------------------------------
+# one killable whole-check boundary (§5.8)
+
+
+def _cam_check_child(conn: Any, request: Mapping[str, Any]) -> None:  # pragma: no cover
+    """Run capture through publication/return authority in one process group."""
+    os.setsid()
+    from hephaestus.geom.step_io import quiet_messenger
+
+    quiet_messenger()
+    try:
+        from hephaestus.core.project_store.cam_snapshot import restore
+        from hephaestus.core.project_store.layout import load_project, open_store
+
+        layout = load_project(Path(str(request["root"])))
+        scratch_value = request.get("scratch")
+        scratch = (
+            Path(str(scratch_value))
+            if isinstance(scratch_value, str)
+            else Path(tempfile.mkdtemp(prefix="heph-cam-check-"))
+        )
+        scratch.mkdir(parents=True, exist_ok=True)
+        fault = cast("Mapping[str, JSONValue]", request.get("fault") or {})
+        pid_file = fault.get("check_pid_file")
+        if isinstance(pid_file, str) and pid_file:
+            Path(pid_file).write_text(str(os.getpid()), encoding="utf-8")
+
+        def report(status: ProgramStatus) -> None:
+            conn.send(("progress", status))
+
+        with open_store(layout) as store:
+            _native_fault_delay(
+                fault,
+                "slow_capture_native_s",
+                entered_key="capture_entered_file",
+            )
+            if request["kind"] == "setup":
+                resolver = None
+                captured = request.get("captured")
+                if isinstance(captured, dict):
+                    refs = cast("Mapping[str, Any]", captured["input_refs"])
+                    states, registries = restore(layout, store, refs)
+                    resolver = _PinnedResolver(
+                        layout,
+                        store,
+                        Publisher(layout, store),
+                        scratch,
+                        pinned=cast(
+                            "Mapping[str, Mapping[str, JSONValue]]",
+                            captured.get("pinned", refs.get("parts", {})),
+                        ),
+                        snapshot_ref="captured CAM run",
+                        input_refs=cast("Mapping[str, JSONValue]", refs),
+                        states=states,
+                        registries=registries,
+                    )
+                post = cast("CamPost", request["post"])
+                subsample = cast("int | None", request.get("collision_subsample"))
+                child_timeout = float(request["timeout_s"])
+                simulate = bool(request.get("simulate", True))
+                raise_timeout = bool(request.get("raise_timeout", False))
+                if request.get("historical"):
+                    if resolver is None:
+                        raise ValueError("historical CAM check requires a captured resolver")
+                    result = _check_captured_setup(
+                        layout,
+                        store,
+                        str(request["setup_id"]),
+                        resolver=resolver,
+                        scratch=scratch,
+                        post=post,
+                        collision_subsample=subsample,
+                        timeout_s=child_timeout,
+                        fault=fault,
+                        simulate=simulate,
+                        raise_timeout=raise_timeout,
+                        progress=report,
+                    )
+                else:
+                    result = _check_setup_local(
+                        layout,
+                        store,
+                        str(request["setup_id"]),
+                        post=post,
+                        collision_subsample=subsample,
+                        timeout_s=child_timeout,
+                        scratch=scratch,
+                        resolver=resolver,
+                        fault=fault,
+                        simulate=simulate,
+                        raise_timeout=raise_timeout,
+                        progress=report,
+                    )
+            else:
+                result = _check_program_local(
+                    layout,
+                    store,
+                    cast("Sequence[str] | None", request.get("setup_ids")),
+                    post=cast("CamPost", request["post"]),
+                    collision_subsample=cast("int | None", request.get("collision_subsample")),
+                    timeout_s=float(request["timeout_s"]),
+                    scratch=scratch,
+                    record=bool(request.get("record", True)),
+                    fault=fault,
+                    progress=report,
+                )
+        conn.send(("result", result))
+    except CamCheckError as exc:
+        conn.send(("cam_error", exc.to_json()))
+    except AddressingError as exc:
+        conn.send(
+            (
+                "addressing_error",
+                {
+                    "message": exc.message,
+                    "selector": exc.selector,
+                    "candidates": exc.candidates,
+                    "reason": exc.reason,
+                },
+            )
+        )
+    except BaseException as exc:
+        conn.send(("exception", (type(exc).__name__, str(exc))))
+    finally:
+        conn.close()
+
+
+def _timeout_status(status: ProgramStatus | None, setup_id: str, timeout_s: float) -> ProgramStatus:
+    cheap: dict[str, JSONValue] = {}
+    if status is not None:
+        cheap = {
+            "coverage": None if status.coverage is None else status.coverage.verdict,
+            "round_trip": None if status.round_trip is None else status.round_trip.verdict,
+            "moves": sum(int(op.get("moves", 0)) for op in status.operations),
+            "feed_sources": [
+                {
+                    "op": op.get("op"),
+                    "sources": cast("Mapping[str, JSONValue]", op.get("feeds", {})).get("sources"),
+                }
+                for op in status.operations
+                if "feeds" in op
+            ],
+        }
+    sim_ops: tuple[Mapping[str, JSONValue], ...] = ()
+    clean_records: Mapping[str, JSONValue] | None = None
+    if status is not None:
+        clean = dict(status.records)
+        raw_ops = clean.pop("_timeout_ops", [])
+        if isinstance(raw_ops, list):
+            sim_ops = tuple(
+                cast("Mapping[str, JSONValue]", op) for op in raw_ops if isinstance(op, dict)
+            )
+        clean_records = clean
+    lost = (
+        ("removal_boolean", "surface_sampling")
+        if sim_ops
+        else ("unfinished_check_phases", "publication", "return_authority")
+    )
+    refusal = CamSimTimeout(
+        f"setup {setup_id}: CAM check did not finish within {timeout_s:g}s and its process "
+        f"group was killed (CAM.md §5.8, ceiling {timeout_s:g}s via "
+        f"{CAM_SIM_TIMEOUT_ENV}); lost: {', '.join(lost)}",
+        setup_id=setup_id,
+        timeout_s=timeout_s,
+        moves_simulated=sum(int(op.get("moves", 0)) for op in sim_ops),
+        ops_simulated=sim_ops,
+        lost=lost,
+        cheap=cheap,
+    ).to_json()
+    if status is None:
+        return ProgramStatus(
+            setup_id=setup_id,
+            state="unresolvable",
+            refusals=(refusal,),
+            reason="cam_sim_timeout",
+            detail=str(refusal["message"]),
+        )
+    return replace(
+        status,
+        records=cast("Mapping[str, JSONValue]", clean_records),
+        collision=None,
+        simulation=None,
+        refusals=(*status.refusals, refusal),
+    )
+
+
+def _run_cam_request(request: dict[str, Any], *, timeout_s: float) -> Any:
+    from hephaestus.core.executor.bounded_pass import run_bounded_pass
+
+    deadline = time.monotonic() + timeout_s
+    request["deadline"] = deadline
+    progress: dict[str, ProgramStatus] = {}
+    terminal: tuple[str, Any] | None = None
+
+    def receive(kind: str, payload: Any) -> bool:
+        nonlocal terminal
+        if kind == "progress":
+            status = cast("ProgramStatus", payload)
+            progress[status.setup_id] = status
+            return False
+        terminal = (kind, payload)
+        return True
+
+    outcome = run_bounded_pass(
+        _cam_check_child,
+        (request,),
+        timeout_s=timeout_s,
+        deadline=deadline,
+        on_message=receive,
+        kill_process_group=True,
+    )
+    if terminal is not None:
+        kind, payload = terminal
+        if kind == "cam_error":
+            data = cast("Mapping[str, Any]", payload)
+            raise CamCheckError(
+                str(data["message"]),
+                reason=str(data["reason"]),
+                data=cast("Mapping[str, JSONValue]", data.get("data", {})),
+            )
+        if kind == "addressing_error":
+            data = cast("Mapping[str, Any]", payload)
+            raise AddressingError(
+                str(data["message"]),
+                selector=str(data["selector"]),
+                candidates=tuple(cast("Sequence[str]", data["candidates"])),
+                reason=cast("Any", data["reason"]),
+            )
+        if kind == "exception":
+            name, message = cast("tuple[str, str]", payload)
+            raise RuntimeError(f"CAM check child raised {name}: {message}")
+        return payload
+
+    requested = str(request.get("setup_id", "<all>"))
+    if outcome.died:
+        status = progress.get(requested)
+        cheap: dict[str, JSONValue] = {}
+        if status is not None:
+            cheap = {
+                "coverage": None if status.coverage is None else status.coverage.verdict,
+                "round_trip": None if status.round_trip is None else status.round_trip.verdict,
+                "moves": sum(int(op.get("moves", 0)) for op in status.operations),
+            }
+        refusal: Mapping[str, JSONValue] = {
+            "reason": "cam_sim_child_died",
+            "message": f"CAM check process died (exit code {outcome.exit_code})",
+            "data": {"exit_code": outcome.exit_code, "cheap": cheap},
+        }
+        dead = (
+            ProgramStatus(
+                setup_id=requested,
+                state="unresolvable",
+                refusals=(refusal,),
+                reason="cam_sim_child_died",
+                detail=str(refusal["message"]),
+            )
+            if status is None
+            else replace(
+                status,
+                collision=None,
+                simulation=None,
+                refusals=(*status.refusals, refusal),
+            )
+        )
+        if request["kind"] == "setup":
+            return dead
+        rows = tuple(progress.values()) or (dead,)
+        return rows, request.get("setup_ids") is not None
+
+    timed = _timeout_status(progress.get(requested), requested, timeout_s)
+    if request.get("raise_timeout"):
+        refusal = timed.refusals[-1]
+        raise CamSimTimeout(
+            str(refusal["message"]),
+            setup_id=requested,
+            timeout_s=timeout_s,
+            moves_simulated=int(cast("int", refusal["moves_simulated"])),
+            ops_simulated=tuple(
+                cast("Sequence[Mapping[str, JSONValue]]", refusal["ops_simulated"])
+            ),
+            lost=tuple(cast("Sequence[str]", refusal["lost"])),
+            cheap=cast("Mapping[str, JSONValue]", refusal["cheap"]),
+        )
+    if request["kind"] == "setup":
+        return timed
+    rows = tuple(progress.values())
+    if rows:
+        last = rows[-1]
+        rows = (*rows[:-1], _timeout_status(last, last.setup_id, timeout_s))
+    else:
+        rows = (timed,)
+    return rows, request.get("setup_ids") is not None
+
+
+def check_setup(
+    layout: ProjectLayout,
+    store: OpStore,
+    setup_id: str,
+    *,
+    tools: Any = None,
+    materials: Any | None = None,
+    post: CamPost = REFERENCE_POST,
+    collision_subsample: int | None = None,
+    timeout_s: float | None = None,
+    scratch: Path | None = None,
+    resolver: AnchorResolver | None = None,
+    states: Mapping[str, CamLedgerState] | None = None,
+    fault: Mapping[str, JSONValue] | None = None,
+    simulate: bool = True,
+    raise_timeout: bool = False,
+) -> ProgramStatus:
+    """Run one complete CAM check behind one killable wall-clock boundary."""
+    del tools, materials, states
+    ceiling = cam_sim_timeout_s() if timeout_s is None else _timeout(timeout_s)
+    captured = None
+    if isinstance(resolver, _PinnedResolver):
+        captured = {
+            "input_refs": dict(resolver.input_refs),
+            "pinned": dict(resolver.pinned),
+        }
+    return cast(
+        "ProgramStatus",
+        _run_cam_request(
+            {
+                "kind": "setup",
+                "root": str(layout.root),
+                "setup_id": setup_id,
+                "post": post,
+                "collision_subsample": collision_subsample,
+                "timeout_s": ceiling,
+                "scratch": None if scratch is None else str(scratch),
+                "captured": captured,
+                "fault": dict(fault or {}),
+                "simulate": simulate,
+                "raise_timeout": raise_timeout,
+            },
+            timeout_s=ceiling,
+        ),
+    )
+
+
+def _check_historical_setup(
+    layout: ProjectLayout,
+    setup_id: str,
+    *,
+    resolver: _PinnedResolver,
+    timeout_s: float | None,
+    scratch: Path,
+    raise_timeout: bool,
+    fault: Mapping[str, JSONValue] | None = None,
+) -> ProgramStatus:
+    ceiling = cam_sim_timeout_s() if timeout_s is None else _timeout(timeout_s)
+    return cast(
+        "ProgramStatus",
+        _run_cam_request(
+            {
+                "kind": "setup",
+                "historical": True,
+                "root": str(layout.root),
+                "setup_id": setup_id,
+                "post": REFERENCE_POST,
+                "collision_subsample": None,
+                "timeout_s": ceiling,
+                "scratch": str(scratch),
+                "captured": {
+                    "input_refs": dict(resolver.input_refs),
+                    "pinned": dict(resolver.pinned),
+                },
+                "fault": dict(fault or {}),
+                "simulate": True,
+                "raise_timeout": raise_timeout,
+            },
+            timeout_s=ceiling,
+        ),
+    )
+
+
+def check_program(
+    layout: ProjectLayout,
+    store: OpStore,
+    setup_ids: Sequence[str] | None = None,
+    *,
+    tools: Any = None,
+    materials: Any | None = None,
+    post: CamPost = REFERENCE_POST,
+    collision_subsample: int | None = None,
+    timeout_s: float | None = None,
+    scratch: Path | None = None,
+    record: bool = True,
+    fault: Mapping[str, JSONValue] | None = None,
+) -> tuple[tuple[ProgramStatus, ...], bool]:
+    """Run capture, checking, projection and return authority under one ceiling."""
+    del store, tools, materials
+    ceiling = cam_sim_timeout_s() if timeout_s is None else _timeout(timeout_s)
+    return cast(
+        "tuple[tuple[ProgramStatus, ...], bool]",
+        _run_cam_request(
+            {
+                "kind": "program",
+                "root": str(layout.root),
+                "setup_ids": None if setup_ids is None else list(setup_ids),
+                "post": post,
+                "collision_subsample": collision_subsample,
+                "timeout_s": ceiling,
+                "scratch": None if scratch is None else str(scratch),
+                "record": record,
+                "fault": dict(fault or {}),
+            },
+            timeout_s=ceiling,
+        ),
+    )
+
+
+# --------------------------------------------------------------------------
 # the CHECKS read surface over one frozen snapshot (§9, script_contract §6)
 
 
@@ -1990,24 +2519,27 @@ def _capture(
     Geometry is loaded later from immutable blobs, never from CURRENT.
     """
     from hephaestus.core.project_store.cam_snapshot import capture
-    from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager
+    from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager, part_lock
 
     publisher = Publisher(layout, store)
-    with LockManager(store).holding(PROJECT_CONFIG_LOCK):
+    locks = LockManager(store)
+    with locks.holding(PROJECT_CONFIG_LOCK):
         input_refs, states, registries = capture(layout, store)
-        projection = publisher.projections.state()
-        parts: dict[str, Mapping[str, JSONValue]] = {}
-        for name in layout.part_names():
-            bundle = publisher.current_bundle(name)
-            ref = None if bundle is None else bundle.get("artifact_ref")
-            if isinstance(ref, str):
-                parts[name] = {
-                    "artifact_ref": ref,
-                    "bundle_ref": publisher.bundle_ref_for_artifact(name, ref),
-                }
-            else:
-                parts[name] = {}
-        input_refs["parts"] = {name: dict(part) for name, part in parts.items()}
+        names = sorted(layout.part_names())
+        with locks.holding(*(part_lock(name) for name in names)):
+            projection = publisher.projections.state()
+            parts: dict[str, Mapping[str, JSONValue]] = {}
+            for name in names:
+                bundle = publisher.current_bundle(name)
+                ref = None if bundle is None else bundle.get("artifact_ref")
+                if isinstance(ref, str):
+                    parts[name] = {
+                        "artifact_ref": ref,
+                        "bundle_ref": publisher.bundle_ref_for_artifact(name, ref),
+                    }
+                else:
+                    parts[name] = {}
+            input_refs["parts"] = {name: dict(part) for name, part in parts.items()}
     return (
         states,
         _PinnedResolver(
@@ -2056,6 +2588,11 @@ class _PinnedResolver(AnchorResolver):
         self.states = states
         self.registries = registries
 
+    @property
+    def pinned(self) -> Mapping[str, Mapping[str, JSONValue]]:
+        """Captured part artifact and build-bundle identities."""
+        return self._pinned
+
     def link_inputs(self, owner: str) -> None:
         from hephaestus.core.project_store.cam_snapshot import link
         from hephaestus.core.project_store.store import blob_hash_of_ref
@@ -2080,6 +2617,7 @@ class _PinnedResolver(AnchorResolver):
 
         from hephaestus.core.executor.artifact_geometry import load_brep_shape
         from hephaestus.core.executor.published_geometry import part_geometry, published_index
+        from hephaestus.core.project_store.cam_snapshot import required_blob
         from hephaestus.core.project_store.store import blob_hash_of_ref
         from hephaestus.core.types import BuildResult
 
@@ -2088,12 +2626,14 @@ class _PinnedResolver(AnchorResolver):
         if not isinstance(ref, str) or not isinstance(bundle_ref, str):
             raise UnresolvableAnchorError("no_current_build", f"no captured build for {part!r}")
         try:
-            bundle = json.loads(self._store.blobs.get(blob_hash_of_ref(bundle_ref)))
+            bundle_blob = blob_hash_of_ref(bundle_ref)
+            artifact_blob = blob_hash_of_ref(ref)
+            bundle = json.loads(required_blob(self._store, bundle_blob))
             result = BuildResult.from_json(bundle["result"])
             if result.artifact_ref != ref:
                 raise ValueError("captured bundle does not name captured geometry")
             shape = load_brep_shape(
-                self._store.blobs.get(blob_hash_of_ref(ref)), scratch_dir=self._scratch
+                required_blob(self._store, artifact_blob), scratch_dir=self._scratch
             )
         except Exception as exc:
             raise UnresolvableAnchorError(
@@ -2130,6 +2670,7 @@ class SnapshotProgramContext:
         tools: Any,
         materials: Any | None = None,
         timeout_s: float | None = None,
+        fault: Mapping[str, JSONValue] | None = None,
     ) -> None:
         import json
 
@@ -2142,6 +2683,7 @@ class SnapshotProgramContext:
         self._tools = tools
         self._materials = materials
         self._timeout_s = timeout_s
+        self._fault = fault
         manifest = json.loads(store.blobs.get(blob_hash_of_ref(snapshot_ref)).decode("utf-8"))
         parts = cast("Mapping[str, Mapping[str, JSONValue]]", manifest.get("parts", {}))
         from hephaestus.core.project_store.cam_snapshot import restore
@@ -2181,14 +2723,14 @@ class SnapshotProgramContext:
             ).to_json()
         result = self._results.get(setup_id)
         if result is None:
-            result = _check_captured_setup(
+            result = _check_historical_setup(
                 self._layout,
-                self._store,
                 setup_id,
                 scratch=self._scratch,
                 resolver=self._resolver,
                 timeout_s=self._timeout_s,
                 raise_timeout=True,
+                fault=self._fault,
             ).to_json()
             self._results[setup_id] = result
         return result

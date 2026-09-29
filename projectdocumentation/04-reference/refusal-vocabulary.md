@@ -64,7 +64,7 @@ engine's own code rather than flattening it.
 
 ## Bounded operations: a ceiling is not a death
 
-Five operations run a child process under a wall clock through one shared
+Six operations run a child process under a wall clock through one shared
 supervision helper (`core/src/hephaestus/core/executor/bounded_pass.py`). Each
 must distinguish two facts, because the remedies differ: more time cures a slow
 pass and cures nothing about a crashed one.
@@ -76,6 +76,7 @@ pass and cures nothing about a crashed one.
 | solver verification | `solver_timeout` | `verification_process_died` |
 | scan distance | `scan_timeout` | `scan_timeout` — **still conflated** |
 | mesh sew | `mesh_sew_timeout` | `mesh_sew_timeout` — **still conflated** |
+| whole CAM check | `cam_sim_timeout` | `cam_sim_child_died` |
 
 The last two rows are a known open item, recorded in the repository's audit
 ledger and in [known open issues](../06-operations/known-open-issues.md). They

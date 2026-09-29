@@ -53,8 +53,8 @@ Where two surfaces must agree, they call one function.
 - The `serve.json` record and its reader live in one module that both
   `heph serve --web` and `heph agent` import — `heph agent` may not import the
   web client API to read a file the two verbs share.
-- `bounded_pass.py` is the one subprocess-supervision helper the five bounded
-  operations share.
+- `bounded_pass.py` is the one subprocess-supervision helper the six bounded
+  operations share, including the whole CAM check.
 - The workspace API prefix is one constant read by the server that serves it and
   the client-mode CLI that calls it.
 

@@ -45,6 +45,8 @@ so the clock those tests drive is the clock this loop reads.
 from __future__ import annotations
 
 import multiprocessing
+import os
+import signal
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -106,6 +108,8 @@ def run_bounded_pass(
     timeout_s: float,
     on_message: Callable[[str, Any], bool],
     poll_s: float = POLL_S,
+    deadline: float | None = None,
+    kill_process_group: bool = False,
 ) -> BoundedPassOutcome:
     """Run ``child(conn, *args)`` in a spawned process under ``timeout_s``.
 
@@ -118,7 +122,11 @@ def run_bounded_pass(
     ``on_message(kind, payload)`` is the caller's whole protocol: it consumes
     the message — accumulating streamed facts wherever it keeps them, which is
     what the partial evidence a refusal carries is built from — and returns
-    True exactly when that message was the terminal one.
+    True exactly when that message was the terminal one. ``deadline`` lets a
+    caller start the clock before process startup. ``kill_process_group`` is
+    for workers that create descendants: the worker must establish its own
+    process group before doing bounded work, and the helper kills and reaps the
+    group leader at the ceiling.
 
     A child that touches OCCT must quiet the kernel messenger as its first act
     (``J-cli-robustness-14``); that is done inside each child beside its own
@@ -128,12 +136,21 @@ def run_bounded_pass(
     ``core/tests/test_bounded_pass.py`` checks every child reachable from a
     ``run_bounded_pass`` call site actually does it, so it cannot be forgotten.
     """
+    absolute_deadline = time.monotonic() + timeout_s if deadline is None else deadline
     ctx = multiprocessing.get_context("spawn")
     parent, write_end = ctx.Pipe(duplex=False)
     proc = ctx.Process(target=child, args=(write_end, *args))
     proc.start()
     write_end.close()
-    return supervise(proc, parent, timeout_s=timeout_s, on_message=on_message, poll_s=poll_s)
+    return supervise(
+        proc,
+        parent,
+        timeout_s=timeout_s,
+        on_message=on_message,
+        poll_s=poll_s,
+        deadline=absolute_deadline,
+        kill_process_group=kill_process_group,
+    )
 
 
 def supervise(
@@ -143,6 +160,8 @@ def supervise(
     timeout_s: float,
     on_message: Callable[[str, Any], bool],
     poll_s: float = POLL_S,
+    deadline: float | None = None,
+    kill_process_group: bool = False,
 ) -> BoundedPassOutcome:
     """The supervision body: poll ``parent`` until a terminal message or the ceiling.
 
@@ -171,7 +190,7 @@ def supervise(
     """
     terminal: tuple[str, Any] | None = None
     died = False
-    deadline = time.monotonic() + timeout_s
+    absolute_deadline = time.monotonic() + timeout_s if deadline is None else deadline
 
     def _receive() -> bool:
         """Consume one message; True when the caller called it terminal."""
@@ -183,7 +202,7 @@ def supervise(
         return False
 
     try:
-        while terminal is None and time.monotonic() < deadline:
+        while terminal is None and time.monotonic() < absolute_deadline:
             try:
                 if parent.poll(poll_s):
                     _receive()
@@ -219,7 +238,13 @@ def supervise(
         died = died and terminal is None
     finally:
         if proc.is_alive():
-            proc.kill()
+            if kill_process_group:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (AttributeError, ProcessLookupError):
+                    proc.kill()
+            else:
+                proc.kill()
         proc.join()
         parent.close()
     return BoundedPassOutcome(terminal=terminal, died=died, exit_code=proc.exitcode)

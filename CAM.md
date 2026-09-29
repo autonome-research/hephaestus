@@ -1067,8 +1067,13 @@ machine pose is declared: `approach_before_first_declared_endpoint` is explicitl
 not checked. This tightens coverage without increasing either cap.
 
 **The collision grid is its own grid, with its own cap.** Collision cost is
-exactly `collision_samples_evaluated × |checked bodies| × |scene bodies|` OCCT
-intersections, and it must be bounded in **that** dimension rather than
+the exact weighted sum `Σ(sample count for operation × checked bodies for that
+operation × |scene bodies|)` of potential OCCT intersections. The result reports
+that potential separately from actual completed calls and carries the same
+breakdown per operation; fixed-tool setups reduce to
+`collision_samples_evaluated × |checked bodies| × |scene bodies|`, but that
+product is not truthful for heterogeneous tools. Cost must be bounded in **that**
+dimension rather than
 inheriting `CAM_SIM_SAMPLES_MAX` — 200000 samples against two checked bodies and
 a three-member vise is 1.2 million intersections against a 120 s `check_program`
 budget (§5.8), in a repo whose nearest existing budget is "`measure
@@ -1136,16 +1141,21 @@ gives: "Thresholds do not live here. 'iou ≥ 0.99 is a pass' is a claim owned b
 
 ### 5.8 Bounded execution, and the performance problem stated plainly
 
-The simulation runs under the `COMPARE.md` §5 pattern, both legs: a killable
-subprocess under a wall-clock ceiling (`CAM_SIM_TIMEOUT_S`, env-overridable —
-the local-floor pattern, mirroring `COMPARE_TIMEOUT_S = 300.0` at
-`core/src/hephaestus/core/project_compare.py:82-85` and `MOTION_TIMEOUT_S` at
-`core/src/hephaestus/core/motion.py:1434`), with the cheap facts — coverage,
-round-trip, move count, per-op feed sources — computed and streamed **first**, so
-a ceiling kill still returns everything that did not need the kernel. A timeout
-is the named refusal `cam_sim_timeout` carrying the moves already simulated and
-naming which halves were lost. Inside a `CHECKS` predicate, a CAM timeout makes
-that check `unverifiable` — "not a pass and not a crash" (`COMPARE.md` §5).
+The complete CAM check runs under the `COMPARE.md` §5 pattern, both legs: one
+killable spawned process group under a wall-clock ceiling (`CAM_SIM_TIMEOUT_S`,
+env-overridable — the local-floor pattern, mirroring `COMPARE_TIMEOUT_S = 300.0`
+at `core/src/hephaestus/core/project_compare.py:82-85` and `MOTION_TIMEOUT_S` at
+`core/src/hephaestus/core/motion.py:1434`). The absolute deadline begins before
+worker startup and includes capture, immutable loading, resolution, generation,
+grids, scene construction, placement/collision, removal, serialization,
+projection and final return authority. The parent performs no CAM geometry or
+publication and supervises through `core.executor.bounded_pass`; on a ceiling it
+kills and reaps the process group, so nested native work cannot survive or
+publish late. Cheap facts — coverage, round-trip, move count, per-op feed sources
+— are streamed **first**, so a ceiling kill still returns everything already
+measured. A timeout is the named refusal `cam_sim_timeout` carrying available
+progress and naming unfinished phases. Inside a `CHECKS` predicate, a CAM timeout
+makes that check `unverifiable` — "not a pass and not a crash" (`COMPARE.md` §5).
 
 **The open risk, stated rather than hidden.** `COMPARE.md` §5 records the
 measurement: "one editing sample held a core for ~19 h; five of six live-run
@@ -1170,10 +1180,11 @@ consequences, all binding:
    loops carry their own caps and their own counted curves: the removal
    simulation at `CAM_SIM_SAMPLES_MAX` (§5.3), and the collision check at
    `CAM_COLLISION_SAMPLES_MAX` over a subsampled grid, with clause (G14C-12)
-   asserting its boolean count equals
-   `collision_samples_evaluated × |checked bodies| × |scene bodies|` exactly at
-   two sample counts. That is what makes the 120 s number a bound rather than an
-   observation. The in-process stock booleans that would have dominated both are
+   asserting its potential count equals the weighted per-operation sum and its
+   actual count equals completed calls exactly, including two heterogeneous-tool
+   orders and two fixed-tool sample counts. That is what makes the 120 s number
+   a bound rather than an observation. The in-process stock booleans that would
+   have dominated both are
    not deferred-and-hoped-for: §5.5 removes them from the check and names the
    omission.
 3. It is an argument for the declared scope: drilling (cylinders subtracted from
@@ -1363,9 +1374,14 @@ simplifications = [
   This includes the active setup census, all five ledgers, config/pins,
   consumed registry digests, build/bundle identities, readable artifact/bundle
   availability (including fixtures), and build freshness. Captured declaration,
-  config and registry archive bytes must remain readable and match their content
-  hashes; an unchanged pointer is not proof of availability. Geometry availability
-  is not corrupt-but-present BRep integrity verification. Live calls, including
+  config, registry archive, native BRep and build-bundle bytes must remain readable
+  and match their content hashes; an unchanged pointer is not proof of availability.
+  Native bytes are hashed outside final authority locks, then cheap inode/size/time
+  identities are rechecked under project-config → lexical part locks immediately
+  before the decision. This closes cooperative publication races and ordinary
+  replacement between hash and decision without hashing large artifacts under
+  locks; it does not claim a filesystem transaction against an attacker able to
+  forge file identity metadata. Live calls, including
   supplied captured-resolver calls, recheck current authority; historical snapshot
   replay explicitly uses the separate immutable computation. All consume the
   captured registry indexes, never caller-supplied cached pin authority.
@@ -1577,7 +1593,8 @@ assuming it.
     The stamp is what makes the omission a named non-claim rather than silence;
     the advisory is the cheap declared-numbers signal that replaces the
     remaining-material check this stage does not have.)*
-25. Bounded execution for the simulation — killable subprocess, ceiling,
+25. Bounded execution for the whole CAM check — one killable process group,
+    absolute ceiling from pre-start through projection/return authority, and
     `cam_sim_timeout` with partial facts. *(New instance of the `COMPARE.md` §5
     pattern; the pattern is not reusable code today, it is a shape implemented
     twice already, `project_compare.py:82-85` and `motion.py:1434`.)*
@@ -1845,8 +1862,10 @@ sub-stage.
     not fire when it clears, and is asserted to carry severity `advisory` —
     **never** `crash_risk`, since it is not evidence of contact (§1.3, §5.5).
 12. The collision budget binds to a **counted curve**, not to one fixture: the
-    OCCT intersection count is asserted to equal
-    `collision_samples_evaluated × |checked bodies| × |scene bodies|` **exactly**,
+    potential OCCT intersection count is asserted to equal the weighted
+    per-operation sample/body sum and the actual count equals completed calls
+    **exactly**. Two heterogeneous-tool orders independently yield 35 and 40 for
+    the retained 10/15 sample split with 2/1-body tools; fixed-tool counts are
     measured at two different simulation sample counts on the same scene so the
     linear relation is checked rather than assumed; the collision grid is the
     declared subsample of the simulation grid at `CAM_COLLISION_SUBSAMPLE`; a
