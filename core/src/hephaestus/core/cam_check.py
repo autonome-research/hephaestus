@@ -1259,6 +1259,7 @@ class ProgramStatus:
     findings: tuple[Mapping[str, JSONValue], ...] = ()
     reason: str | None = None
     detail: str | None = None
+    stale: tuple[str, ...] = ()
 
     def blocking(self) -> tuple[str, ...]:
         """Incomplete, refused or non-success checks block (CAM.md §9)."""
@@ -1270,6 +1271,7 @@ class ProgramStatus:
         return {
             "setup": self.setup_id,
             "state": self.state,
+            "stale": list(self.stale),
             "source_artifact_ref": self.source_artifact_ref,
             "records": dict(self.records),
             "operations": [dict(op) for op in self.operations],
@@ -1428,6 +1430,7 @@ def check_setup(
 
     ceiling = cam_sim_timeout_s() if timeout_s is None else _timeout(timeout_s)
     scratch_dir = scratch or Path(tempfile.mkdtemp(prefix="heph-cam-check-"))
+    live = states is None or resolver is None
     if states is None or resolver is None:
         captured, pinned, _revision, registries = _capture(layout, store, scratch_dir)
         states = captured if states is None else states
@@ -1704,7 +1707,7 @@ def check_setup(
     if isinstance(resolver, _PinnedResolver):
         records["input_refs"] = dict(resolver.input_refs)
     source_ref = resolved.wcs_artifact_ref
-    return ProgramStatus(
+    status = ProgramStatus(
         setup_id=setup_id,
         state="checked",
         source_artifact_ref=source_ref,
@@ -1717,6 +1720,33 @@ def check_setup(
         refusals=tuple(refusals),
         findings=tuple(findings),
     )
+    return current_statuses(layout, store, (status,))[0] if live else status
+
+
+def current_statuses(
+    layout: ProjectLayout,
+    store: OpStore,
+    statuses: tuple[ProgramStatus, ...],
+    *,
+    complete: bool = False,
+) -> tuple[ProgramStatus, ...]:
+    """Current return boundary; never changes captured measurement fields."""
+    from hephaestus.core.cam_epoch import current_programs
+
+    with current_programs(
+        layout, store, [status.to_json() for status in statuses], complete=complete
+    ) as rows:
+        return tuple(
+            replace(statuses[index], stale=tuple(cast("list[str]", row["stale"])))
+            if index < len(statuses)
+            else ProgramStatus(
+                setup_id=str(row["setup"]),
+                state="unresolvable",
+                reason="input_epoch_changed",
+                stale=tuple(cast("list[str]", row["stale"])),
+            )
+            for index, row in enumerate(rows)
+        )
 
 
 def check_program(
@@ -1780,9 +1810,17 @@ def check_program(
         )
         for setup_id in targets
     )
+    # Even a resolution refusal names the captured epoch. Do not stamp the
+    # current refs here: they may already belong to a different request.
+    statuses = tuple(
+        replace(status, records={**status.records, "input_refs": dict(resolver.input_refs)})
+        if isinstance(resolver, _PinnedResolver)
+        else status
+        for status in statuses
+    )
     if record and not partial:
         _project(store, cam, statuses, resolver, states, revision)
-    return statuses, partial
+    return current_statuses(layout, store, statuses, complete=not partial), partial
 
 
 def _project(
@@ -1794,7 +1832,8 @@ def _project(
     revision: int,
 ) -> None:
     """Record one full run onto the program-status projection (§11 item 26)."""
-    from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager
+    from hephaestus.core.cam_epoch import stale_epoch
+    from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager, part_lock
     from hephaestus.core.project_store.projections import ProgramProjection, Projections
 
     document = canonical_json([status.to_json() for status in statuses]).encode("utf-8")
@@ -1805,21 +1844,20 @@ def _project(
     locks = LockManager(store)
     projections = Projections(store, locks=locks)
     with locks.holding(PROJECT_CONFIG_LOCK):
-        changed = any(
-            ledger.state().artifact_ref != states[ledger.KIND_LABEL].artifact_ref
-            for ledger in cam.ledgers()
-        )
-        projections.record_program(
-            ProgramProjection(
-                statuses_blob=blob,
-                setup_generation=states["setup"].generation,
-                operation_generation=states["operation"].generation,
-                audit_revision=revision,
-                parts=resolver.artifact_refs(),
-                stale=("declarations",) if changed else (),
-                input_refs=resolver.input_refs if isinstance(resolver, _PinnedResolver) else {},
+        layout = resolver.layout
+        with locks.holding(*(part_lock(name) for name in sorted(layout.part_names()))):
+            refs = resolver.input_refs if isinstance(resolver, _PinnedResolver) else {}
+            projections.record_program(
+                ProgramProjection(
+                    statuses_blob=blob,
+                    setup_generation=states["setup"].generation,
+                    operation_generation=states["operation"].generation,
+                    audit_revision=revision,
+                    parts=resolver.artifact_refs(),
+                    stale=stale_epoch(layout, store, refs),
+                    input_refs=refs,
+                )
             )
-        )
 
 
 def projected_statuses(store: OpStore) -> tuple[Mapping[str, JSONValue], ...] | None:
@@ -1833,10 +1871,27 @@ def projected_statuses(store: OpStore) -> tuple[Mapping[str, JSONValue], ...] | 
     if state.program is None:
         return None
     raw = json.loads(store.blobs.get(state.program.statuses_blob).decode("utf-8"))
-    rows = tuple(cast("Sequence[Mapping[str, JSONValue]]", raw))
+    rows: tuple[Mapping[str, JSONValue], ...] = tuple(
+        cast("Sequence[Mapping[str, JSONValue]]", raw)
+    )
     if state.program.stale:
-        return tuple({**row, "stale": list(state.program.stale)} for row in rows)
-    return rows
+        rows = tuple({**row, "stale": cast("JSONValue", list(state.program.stale))} for row in rows)
+    # Old projections without a complete epoch remain readable but cannot
+    # regain live authority through this read channel.
+    from hephaestus.core.cam_epoch import current_programs
+    from hephaestus.core.project_store.layout import load_project
+
+    path = state.program.input_refs.get("config_path")
+    if not isinstance(path, str):
+        return tuple(
+            {**row, "stale": cast("JSONValue", ["incomplete_input_epoch"])} for row in rows
+        )
+    try:
+        layout = load_project(Path(path).parent)
+    except (OSError, ValidationError):
+        return tuple({**row, "stale": cast("JSONValue", ["inputs_unavailable"])} for row in rows)
+    with current_programs(layout, store, rows) as current:
+        return current
 
 
 # --------------------------------------------------------------------------
@@ -1869,6 +1924,7 @@ def _capture(
                 }
             else:
                 parts[name] = {}
+        input_refs["parts"] = {name: dict(part) for name, part in parts.items()}
     return (
         states,
         _PinnedResolver(

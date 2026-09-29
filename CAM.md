@@ -823,7 +823,8 @@ Conflating the two, as an earlier draft of this section did, makes every
 correctly-cleared pocket end in a named refusal, and would put clause (G14B-2)
 and clause (G14B-16) in direct contradiction.
 
-**Verification time** — `incomplete_cam_snapshot` (a historical snapshot lacking the captured CAM input epoch),
+**Verification time** — `input_epoch_changed` (a newly active setup missing from a live full-run census),
+`incomplete_cam_snapshot` (a historical snapshot lacking the captured CAM input epoch),
 `invalid_cam_timeout` (a nonfinite, nonpositive, or above-default ceiling),
 `unverifiable_motion` (an arc with missing or inconsistent centre/radius),
 `cam_sim_child_died` (worker exit without a terminal result, distinct from an
@@ -1357,6 +1358,18 @@ simplifications = [
   config and registry digests as well as build freshness; stale records remain
   readable but cannot count as current passing evidence. A long-lived bridge's
   advisory registry cache supplies no pin authority for a new CAM run.
+  Live setup/program returns, projection publication, CLI/bridge result
+  decisions and final termination review revalidate the captured input epoch.
+  This includes the active setup census, all five ledgers, config/pins,
+  consumed registry digests, build/bundle identities and build freshness.
+  The reviewer runs outside writer locks; final normalization and ladder
+  selection reacquire project-config then lexical part locks. No remeasurement
+  combines old geometry with new declarations. Historical verdicts remain
+  readable and unchanged; a separate `stale` list blocks their current use.
+  Registry CLI pin commits share the config lock and reject intervening config
+  changes. As in `architecture.md` §3.5, direct filesystem edits are outside
+  advisory atomicity: observed differences refuse current authority, but no
+  response promises freshness after its locked decision point.
 - An emitted program carries `source_artifact_ref`, `source_input_hashes` and
   `export_hashes` under the existing `export_part` provenance contract
   (`tool_schema.md:1256-1275`): create-only confined targets beneath

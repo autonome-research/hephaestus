@@ -238,10 +238,32 @@ def _path_to_persist(
     )
 
 
+def _commit_pins(project_root: Path, pins: Mapping[str, RegistryPin], expected: str) -> None:
+    """Serialize live pin edits with CAM capture/publication/review authority.
+
+    Registry inspection runs outside the lock. A moved config refuses instead
+    of overwriting another writer's changes or waiting while holding part locks.
+    Direct filesystem registry edits remain outside advisory atomicity.
+    """
+    from hephaestus.core.project_store.layout import load_project, open_store
+    from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager
+
+    with (
+        open_store(load_project(project_root)) as store,
+        LockManager(store).holding(PROJECT_CONFIG_LOCK),
+    ):
+        if (project_root / "hephaestus.toml").read_text(encoding="utf-8") != expected:
+            raise ValidationError(
+                "project config changed while preparing registry pins", kind="contract"
+            )
+        write_pins(project_root, pins)
+
+
 def _cmd_pin(args: argparse.Namespace) -> int:
     project_root = project_root_or_refuse()
     name = cast("str", args.name)
-    pins = dict(read_pins(project_root))
+    config = (project_root / "hephaestus.toml").read_text(encoding="utf-8")
+    pins = dict(read_pins(project_root, config_text=config))
     path = _path_to_persist(name, pins, cast("str | None", args.path), project_root)
     root = RegistryPin(name=name, path=path).resolve(project_root)
     if not (root / MANIFEST_FILENAME).is_file():
@@ -256,7 +278,7 @@ def _cmd_pin(args: argparse.Namespace) -> int:
         )
         return 1
     pins[name] = RegistryPin(name=name, path=path, digest=digest)
-    write_pins(project_root, pins)
+    _commit_pins(project_root, pins, config)
     _report_pin(name, root, digest, json_out=bool(args.json), verb="pinned")
     return 0
 
@@ -273,7 +295,8 @@ def _cmd_publish(args: argparse.Namespace) -> int:
     """
     project_root = project_root_or_refuse()
     name = cast("str", args.name)
-    pins = dict(read_pins(project_root))
+    config = (project_root / "hephaestus.toml").read_text(encoding="utf-8")
+    pins = dict(read_pins(project_root, config_text=config))
     path = cast("str | None", args.path)
     if path is None:
         candidate = pins.get(name) or bundled_pins().get(name)
@@ -304,7 +327,7 @@ def _cmd_publish(args: argparse.Namespace) -> int:
         )
         return 1
     pins[name] = RegistryPin(name=name, path=path, digest=record.digest)
-    write_pins(project_root, pins)
+    _commit_pins(project_root, pins, config)
     record_path = cast("str | None", args.record)
     written: str | None = None
     if record_path is not None:
@@ -353,7 +376,8 @@ def _read_record(path_text: str, project_root: Path) -> PublicationRecord:
 
 def _cmd_update(args: argparse.Namespace) -> int:
     project_root = project_root_or_refuse()
-    pins = dict(read_pins(project_root))
+    config = (project_root / "hephaestus.toml").read_text(encoding="utf-8")
+    pins = dict(read_pins(project_root, config_text=config))
     for name, pin in bundled_pins().items():
         pins.setdefault(name, pin)
     selected = _select(pins, cast("list[str]", args.name))
@@ -374,7 +398,7 @@ def _cmd_update(args: argparse.Namespace) -> int:
             }
         )
         pins[name] = RegistryPin(name=name, path=pin.path, digest=digest)
-    write_pins(project_root, pins)
+    _commit_pins(project_root, pins, config)
     if bool(args.json):
         print(json_listing("registries", updated))
         return 0

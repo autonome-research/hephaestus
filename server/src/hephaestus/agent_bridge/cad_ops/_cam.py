@@ -25,6 +25,7 @@ filesystem: there is no emission tool, structurally, and ``check_program``
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, cast
 
@@ -125,6 +126,14 @@ class CamOps(CadOpsState):
 
     # -- check_program (CAM.md §5.9/§9, Stage 14C) ---------------------------
 
+    def program_authority(
+        self, programs: Sequence[Mapping[str, JSONValue]]
+    ) -> AbstractContextManager[tuple[Mapping[str, JSONValue], ...]]:
+        """Current full-census authority held through a review decision."""
+        from hephaestus.core.cam_epoch import current_programs
+
+        return current_programs(self.layout, self._store, programs, complete=True)
+
     def check_program(self, setup_ids: Sequence[str] | None = None) -> dict[str, JSONValue]:
         """Simulate and verify now (CAM.md §5): per-setup ``ProgramStatus``.
 
@@ -155,8 +164,16 @@ class CamOps(CadOpsState):
                     "unknown_setup",
                     f"{exc.message} (declared: {', '.join(exc.candidates) or 'none'})",
                 ) from exc
-        return {
-            "status": "ok",
-            "programs": [cast("JSONValue", status.to_json()) for status in statuses],
-            "partial": partial,
-        }
+        from hephaestus.core.cam_epoch import current_programs
+
+        with current_programs(
+            self.layout,
+            self._store,
+            [status.to_json() for status in statuses],
+            complete=not partial,
+        ) as programs:
+            return {
+                "status": "ok",
+                "programs": [cast("JSONValue", dict(program)) for program in programs],
+                "partial": partial,
+            }

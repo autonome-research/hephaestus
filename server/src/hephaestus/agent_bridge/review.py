@@ -114,8 +114,9 @@ import ast
 import json
 import re
 import time
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Generator, Iterable, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal, Protocol, cast, runtime_checkable
 
 from hephaestus.contract.tools_decl import REVIEWER_TOOLS
@@ -998,6 +999,22 @@ def program_status(cad: object) -> tuple[Mapping[str, JSONValue], ...]:
     return tuple(
         cast("Mapping[str, JSONValue]", entry) for entry in programs if isinstance(entry, dict)
     )
+
+
+@contextmanager
+def current_program_review(
+    cad: object, programs: Sequence[Mapping[str, JSONValue]]
+) -> Generator[tuple[Mapping[str, JSONValue], ...]]:
+    """Hold current CAM authority through normalization/terminal selection only.
+
+    The reviewer and geometry run outside writer locks. Their measurements stay
+    historical; a concurrent edit can only add blockers, never redirect facts.
+    """
+    if not isinstance(cad, CamOps):
+        yield tuple(programs)
+        return
+    with cad.program_authority(programs) as current:
+        yield current
 
 
 def program_review_findings(
@@ -2133,82 +2150,45 @@ class TerminationReviewService:
             max_output_tokens=self._max_output_tokens,
             timeout_s=self._timeout_s,
         )
+
+        def finish(
+            findings: Sequence[Mapping[str, JSONValue]], *, error: str | None = None
+        ) -> ReviewReport:
+            with current_program_review(self._cad, programs) as current:
+                return normalize_findings(
+                    state.entries,
+                    findings,
+                    cycle=cycle,
+                    error=error,
+                    dimensions=open_dimensions,
+                    image_references=images,
+                    assembly=assembly,
+                    motion=motion,
+                    motion_checks=motion_checks,
+                    motion_timeouts=motion_timeouts,
+                    programs=current,
+                )
+
         started = time.monotonic()
         try:
             response = self._reviewer.call(review_request)
         except Exception as exc:
-            return normalize_findings(
-                state.entries,
-                (),
-                cycle=cycle,
-                error=f"{type(exc).__name__}: {exc}",
-                dimensions=open_dimensions,
-                image_references=images,
-                assembly=assembly,
-                motion=motion,
-                motion_checks=motion_checks,
-                motion_timeouts=motion_timeouts,
-                programs=programs,
-            )
+            return finish((), error=f"{type(exc).__name__}: {exc}")
         elapsed = time.monotonic() - started
         # Re-enforce the reviewer's budget Python-side, whatever the child claims.
         if elapsed > self._timeout_s:
-            return normalize_findings(
-                state.entries,
-                (),
-                cycle=cycle,
-                error=f"reviewer exceeded {self._timeout_s}s",
-                dimensions=open_dimensions,
-                image_references=images,
-                assembly=assembly,
-                motion=motion,
-                motion_checks=motion_checks,
-                motion_timeouts=motion_timeouts,
-                programs=programs,
-            )
+            return finish((), error=f"reviewer exceeded {self._timeout_s}s")
         if response.turns > self._max_turns:
-            return normalize_findings(
-                state.entries,
-                (),
-                cycle=cycle,
-                error=f"reviewer used {response.turns} turns (max {self._max_turns})",
-                dimensions=open_dimensions,
-                image_references=images,
-                assembly=assembly,
-                motion=motion,
-                motion_checks=motion_checks,
-                motion_timeouts=motion_timeouts,
-                programs=programs,
-            )
+            return finish((), error=f"reviewer used {response.turns} turns (max {self._max_turns})")
         if response.output_tokens > self._max_output_tokens:
-            return normalize_findings(
-                state.entries,
+            return finish(
                 (),
-                cycle=cycle,
                 error=(
                     f"reviewer produced {response.output_tokens} output tokens "
                     f"(max {self._max_output_tokens})"
                 ),
-                dimensions=open_dimensions,
-                image_references=images,
-                assembly=assembly,
-                motion=motion,
-                motion_checks=motion_checks,
-                motion_timeouts=motion_timeouts,
-                programs=programs,
             )
-        return normalize_findings(
-            state.entries,
-            response.findings,
-            cycle=cycle,
-            dimensions=open_dimensions,
-            image_references=images,
-            assembly=assembly,
-            motion=motion,
-            motion_checks=motion_checks,
-            motion_timeouts=motion_timeouts,
-            programs=programs,
-        )
+        return finish(response.findings)
 
 
 # --------------------------------------------------------------------------
@@ -2832,10 +2812,18 @@ def run_review_ladder(
         report = service.review(
             request=request, run_id=f"{run_id}-r{cycle}", cycle=cycle, parts=parts
         )
-        reports.append(report)
         entries = cad.ledger_state().entries
         dimensions = open_dimension_findings(cad)
-        continuation = ladder.advance(report, entries=entries, dimensions=dimensions)
+        with current_program_review(cad, report.programs) as current:
+            known = {finding.id for finding in report.findings}
+            report = replace(
+                report,
+                programs=current,
+                findings=report.findings
+                + tuple(f for f in program_review_findings(current) if f.id not in known),
+            )
+            continuation = ladder.advance(report, entries=entries, dimensions=dimensions)
+        reports.append(report)
         continuations.append(continuation)
         if continuation.terminated:
             terminal = continuation.terminal

@@ -199,6 +199,8 @@ def format_program_status(status: Mapping[str, Any]) -> str:
     setup = status.get("setup", "?")
     state = status.get("state", "?")
     lines = [f"{setup}: {state}"]
+    if status.get("stale"):
+        lines.append(f"  stale inputs: {status['stale']} — historical measurements only")
     if state == "unresolvable":
         lines.append(f"  reason: {status.get('reason')} — {status.get('detail')}")
     for name in ("coverage", "round_trip", "simulation", "collision"):
@@ -235,20 +237,23 @@ def _cmd_check(args: argparse.Namespace) -> int:
             store,
             cast("list[str] | None", args.setups) or None,
         )
+        from hephaestus.core.cam_epoch import current_programs
+        from hephaestus.core.cam_status import program_blockers
+
+        with current_programs(
+            layout, store, [status.to_json() for status in statuses], complete=not partial
+        ) as programs:
+            payload = {"status": "ok", "partial": partial, "programs": programs}
+            output = (
+                json.dumps(payload, sort_keys=True)
+                if bool(args.json)
+                else "\n".join(format_program_status(program) for program in programs)
+            )
+            blocked = any(program_blockers(program) for program in programs)
+        print(output)
+        return 1 if blocked else 0
     finally:
         store.close()
-    payload = {
-        "status": "ok",
-        "partial": partial,
-        "programs": [status.to_json() for status in statuses],
-    }
-    if bool(args.json):
-        print(json.dumps(payload, sort_keys=True))
-    else:
-        for status in statuses:
-            print(format_program_status(status.to_json()))
-    blocked = any(status.blocking() for status in statuses)
-    return 1 if blocked else 0
 
 
 def add_subparsers(
