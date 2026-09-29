@@ -77,6 +77,7 @@ from hephaestus.core.project_store.cam import (
     CamState,
     FixtureEntry,
     OperationEntry,
+    SetupEntry,
     operation_kind_for_tag,
 )
 from hephaestus.core.project_store.layout import ProjectLayout
@@ -780,6 +781,70 @@ def _collision_grid(
                 previous = move
         offset += len(op.moves)
     return grid
+
+
+def _parsed_program(
+    program: SetupProgram, post: CamPost
+) -> tuple[SetupProgram, RoundTripReport | None]:
+    """Both local and distributed generation census use the same parsed motion."""
+    if not program.move_list.moves:
+        return program, None
+    text = emit_program(program.move_list, post)
+    trip = round_trip(program.move_list, post, emitter=lambda _moves, _post: text)
+    if trip.verdict == "round_trip_identical":
+        parsed = PARSER(text)
+        moves = tuple(
+            replace(got, op_id=original.op_id, feed_source=original.feed_source)
+            for got, original in zip(parsed.moves, program.move_list.moves, strict=True)
+        )
+        program = replace(
+            program,
+            move_list=MoveList(moves=moves),
+            operations=tuple(
+                replace(op, moves=tuple(m for m in moves if m.op_id == op.op_id))
+                for op in program.operations
+            ),
+        )
+    return program, trip
+
+
+def _generation_census(
+    resolved: ResolvedSetup,
+    program: SetupProgram,
+    subsample: int,
+) -> tuple[list[Mapping[str, JSONValue]], dict[str, Mapping[str, JSONValue]], bool]:
+    """Common no-Boolean sieve, before any operation is credited as coverage.
+
+    Movement and collision caps are setup-wide (including inter-op travel),
+    so either refuses every claim in that setup. Per-operation generation
+    refusals retain their own attribution. No removal verdict enters this census.
+    """
+    refusals: list[Mapping[str, JSONValue]] = list(program.refusals)
+    collision_total = len(range(0, len(_collision_grid(resolved, program)), subsample))
+    collision_capped = collision_total > CAM_COLLISION_SAMPLES_MAX
+    setup_refusals = list(program.refusals)
+    if collision_capped:
+        refusal = CamCheckError(
+            f"setup {resolved.setup.id}: the computed collision-sample total {collision_total} "
+            f"exceeds CAM_COLLISION_SAMPLES_MAX = {CAM_COLLISION_SAMPLES_MAX} at "
+            f"subsample {subsample} (CAM.md §5.5) — refused at generation time, "
+            "before any boolean runs",
+            reason="collision_sample_cap_exceeded",
+            data={
+                "setup": resolved.setup.id,
+                "collision_samples": collision_total,
+                "cap": CAM_COLLISION_SAMPLES_MAX,
+                "subsample": subsample,
+            },
+        ).to_json()
+        refusals.append(refusal)
+        setup_refusals.append(refusal)
+    refused_ops = {op.entry.id: setup_refusals[0] for op in resolved.operations if setup_refusals}
+    for operation in program.operations:
+        refusals.extend(operation.refusals)
+        if operation.refusals:
+            refused_ops[operation.op_id] = operation.refusals[0]
+    return refusals, refused_ops, collision_capped
 
 
 def collision_check(
@@ -1519,56 +1584,8 @@ def _check_captured_setup(
             detail=exc.message,
         )
 
-    program = generate_setup(resolved)
-    refusals: list[Mapping[str, JSONValue]] = [dict(r) for r in program.refusals]
-    refused_ops: dict[str, Mapping[str, JSONValue]] = {}
-    for op_program in program.operations:
-        for refusal in op_program.refusals:
-            refused_ops[op_program.op_id] = dict(refusal)
-            refusals.append(dict(refusal))
-
-    trip: RoundTripReport | None = None
-    if program.move_list.moves:
-        text = emit_program(program.move_list, post)
-        trip = round_trip(program.move_list, post, emitter=lambda _moves, _post: text)
-        if trip.verdict == "round_trip_identical":
-            # Simulate the actual parsed bytes. Only provenance is reattached;
-            # unrounded internal coordinates must never bypass the parser.
-            parsed = PARSER(text)
-            moves = tuple(
-                replace(got, op_id=original.op_id, feed_source=original.feed_source)
-                for got, original in zip(parsed.moves, program.move_list.moves, strict=True)
-            )
-            program = replace(
-                program,
-                move_list=MoveList(moves=moves),
-                operations=tuple(
-                    replace(op, moves=tuple(m for m in moves if m.op_id == op.op_id))
-                    for op in program.operations
-                ),
-            )
-
-    # Generation-time collision cap: the collision grid's own total in its own
-    # dimension (§5.5) — checked here, before any boolean runs.
-    grid_total = len(_collision_grid(resolved, program))
-    collision_total = len(range(0, grid_total, subsample))
-    collision_capped = collision_total > CAM_COLLISION_SAMPLES_MAX
-    if collision_capped:
-        refusals.append(
-            CamCheckError(
-                f"setup {setup_id}: the computed collision-sample total {collision_total} "
-                f"exceeds CAM_COLLISION_SAMPLES_MAX = {CAM_COLLISION_SAMPLES_MAX} at "
-                f"subsample {subsample} (CAM.md §5.5) — refused at generation time, "
-                "before any boolean runs",
-                reason="collision_sample_cap_exceeded",
-                data={
-                    "setup": setup_id,
-                    "collision_samples": collision_total,
-                    "cap": CAM_COLLISION_SAMPLES_MAX,
-                    "subsample": subsample,
-                },
-            ).to_json()
-        )
+    program, trip = _parsed_program(generate_setup(resolved), post)
+    refusals, refused_ops, collision_capped = _generation_census(resolved, program, subsample)
 
     # -- the cheap, exhaustive halves FIRST (§5.8) --------------------------
     active_ops = tuple(entry.entry for entry in resolved.operations)
@@ -1582,7 +1599,13 @@ def _check_captured_setup(
     # another setup's declaration is insufficient: resolve and generate it
     # against this same frozen epoch so a refused/withdrawn claimant cannot
     # manufacture coverage. This is a declaration census, not stock simulation.
-    for other_id in sorted(active_setups - {setup_id}):
+    for other_setup in sorted(
+        (cast("SetupEntry", entry) for entry in states["setup"].active),
+        key=lambda entry: entry.order,
+    ):
+        other_id = other_setup.id
+        if other_id == setup_id:
+            continue
         other_ops = tuple(op for op in all_ops if op.setup == other_id)
         if not other_ops:
             continue
@@ -1597,17 +1620,14 @@ def _check_captured_setup(
                 resolver=resolver,
                 states=states,
             )
-            other_program = generate_setup(other)
+            other_program, _other_trip = _parsed_program(generate_setup(other), post)
         except MachiningError as exc:
             refused_ops.update({op.id: exc.to_json() for op in other_ops})
             continue
-        if other_program.refusals:
-            refused_ops.update({op.id: other_program.refusals[0] for op in other_ops})
-        for operation in other_program.operations:
-            if operation.refusals:
-                refused_ops[operation.op_id] = operation.refusals[0]
-    if program.refusals:
-        refused_ops.update({op.id: program.refusals[0] for op in active_ops})
+        _other_refusals, other_refused, _other_capped = _generation_census(
+            other, other_program, subsample
+        )
+        refused_ops.update(other_refused)
     coverage = coverage_check(resolved, active_ops, refused_ops, resolver, all_operations=all_ops)
     op_facts = _feed_facts(resolved, program)
     findings: list[Mapping[str, JSONValue]] = []

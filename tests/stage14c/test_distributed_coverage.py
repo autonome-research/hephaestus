@@ -85,3 +85,53 @@ def test_other_setup_cannot_hide_a_missing_or_refused_claim(distributed: Any, ch
     assert bad["reason"] == expected
     if change in ("refused", "unresolved"):
         assert bad["operation"] == "op-b" and bad["refusal"]["reason"]
+
+
+@pytest.mark.parametrize("checked", ["s-op1", "s-op2"])
+@pytest.mark.parametrize("capped", ["op-drill", "op-b"])
+def test_collision_generation_cap_cannot_contribute_coverage(
+    distributed: Any,
+    checked: str,
+    capped: str,
+) -> None:
+    from hephaestus.core import cam_check
+    from hephaestus.core.cam_check import CAM_COLLISION_SAMPLES_MAX
+    from hephaestus.core.machining import generate_setup, resolve_setup
+
+    layout, store, cam = distributed
+    cam.operations.update(
+        capped, {"stepdown_mm": 0.003}, reason="legal fine pecks exceed collision cap"
+    )
+    owner = "s-op1" if capped == "op-drill" else "s-op2"
+    tag = "simpart:drill_a" if capped == "op-drill" else "simpart:drill_b"
+    states, resolver, _, registries = cam_check._capture(layout, store, layout.store_root)
+    resolved = resolve_setup(
+        layout,
+        store,
+        owner,
+        tools=registries.tools,
+        materials=registries.materials,
+        resolver=resolver,
+        states=states,
+        scratch=layout.store_root,
+    )
+    program = generate_setup(resolved)
+    assert not program.refusals
+    assert all(not op.refusals and op.moves for op in program.operations)
+    # Actual generated grid, including rapids: not a lowered-cap mock or a
+    # movement refusal being mistaken for the independent collision sieve.
+    count = len(cam_check._collision_grid(resolved, program)[::8])
+    assert count > CAM_COLLISION_SAMPLES_MAX == 5000
+    row = check_setup(layout, store, checked, simulate=False)
+    assert row.coverage.verdict == "uncovered"
+    bad = next(item for item in row.coverage.uncovered if item["tag"] == tag)
+    assert bad["reason"] == "operation_refused" and bad["operation"] == capped
+    assert bad["refusal"]["reason"] == "collision_sample_cap_exceeded"
+    assert bad["refusal"]["data"]["collision_samples"] == count
+    assert capped not in {item["operation"] for item in row.coverage.covered}
+    if checked == owner:
+        assert row.collision is None
+        assert any(r["reason"] == "collision_sample_cap_exceeded" for r in row.refusals)
+    cam.operations.update(capped, {"stepdown_mm": 2.0}, reason="restore legal affordable pecks")
+    restored = check_setup(layout, store, checked, simulate=False)
+    assert restored.coverage.verdict == "covered" and not restored.refusals
