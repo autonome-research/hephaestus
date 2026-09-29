@@ -36,14 +36,15 @@ volume is literal cylinder arithmetic:
 * ``occpart`` — order consistency: a Ø16 pocket 3 deep (floor z = 5) and a
   Ø5 bore drilled 3 further from that floor. Declaring the drill BEFORE the
   pocket buries it: ``feature_occluded_by_order`` naming both.
-* ``deep`` — the §5.5 narrowing fixture: a Ø10 pocket 4 deep milled with
-  em_3mm (flute 12, stickout 18). Against a TALL declared stock
-  (30 x 20 x 40) the shank spans z 14..20 — well inside the undisturbed
-  stock envelope — and the holder's low end (z 20) is below the stock top
-  (40): no collision finding at all (the scene is fixture members and
-  keepouts ONLY), and the ``holder_below_stock_top_at_samples`` advisory
-  fires with the depth. Against the true-height stock (z extent 6) the
-  holder clears and the advisory stays silent.
+* ``deep`` — a Ø10 pocket 4 deep with em_3mm (flute 12, stickout 18).
+  Depth is measured from stock entry, so even against TALL stock (40 mm)
+  the generated shank/holder remain ABOVE stock top (WCS +8/+14 mm).
+  This is NOT a positive deep-shank or holder-advisory fixture. The old
+  generated holder assertion remains a failed obligation; simply increasing
+  depth beyond flute/stickout is refused, not collision coverage. Separate
+  ``test_deep_collision_inputs`` tests real parsed positioning inputs and
+  actual stock overlap at the collision-consumer boundary, not generation
+  or in-process stock removal. Against true-height stock the holder also clears.
 * ``refpart`` — the reference setup (clauses 3, 16, 21, 22): a Ø10 pocket
   2 deep (em_6mm: one clearing ring at inward d=3 -> R=2) plus a Ø5 bore
   4 deep (drill_5mm), fixture ``clampbar`` placed clear.
