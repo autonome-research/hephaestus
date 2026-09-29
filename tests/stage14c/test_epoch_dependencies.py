@@ -12,7 +12,7 @@ from hephaestus.core.cam_epoch import current_programs
 from hephaestus.core.project_store.cam import CamState
 from hephaestus.core.project_store.publication import Publisher
 from hephaestus.core.registry._pins import write_pins
-from test_epoch_storage import unavailable
+from test_epoch_storage import phase_mutation, unavailable
 from test_live_epoch import Reviewer, assert_measured, prepare, review
 
 
@@ -80,18 +80,8 @@ def test_required_dependency_blocks_current_decision(
             held.enter_context(damaged(store, blob, mode))
 
         if boundary in ("publication", "return"):
-            original = cam_check._project
-
-            def publish(*args: Any, **kwargs: Any) -> Any:
-                if boundary == "publication":
-                    damage()
-                result = original(*args, **kwargs)
-                if boundary == "return":
-                    damage()
-                return result
-
-            monkeypatch.setattr(cam_check, "_project", publish)
-            statuses, _ = cam_check.check_program(layout, store)
+            with phase_mutation(layout, boundary, damage) as fault:
+                statuses, _ = cam_check.check_program(layout, store, fault=fault)
             assert statuses[0].blocking()
             row = statuses[0].to_json()
             raw = json.loads(store.blobs.get(store.blobs.read_pointer(STATE_POINTER)))
@@ -103,14 +93,8 @@ def test_required_dependency_blocks_current_decision(
                 assert raw["program"]["stale"]
             assert store.blobs.get(raw["program"]["statuses_blob"]) == history
         elif boundary == "setup":
-            original = cam_check.current_statuses
-
-            def final(*args: Any, **kwargs: Any) -> Any:
-                damage()
-                return original(*args, **kwargs)
-
-            monkeypatch.setattr(cam_check, "current_statuses", final)
-            status = cam_check.check_setup(layout, store, "s-op1")
+            with phase_mutation(layout, "setup_return", damage) as fault:
+                status = cam_check.check_setup(layout, store, "s-op1", fault=fault)
             assert status.blocking()
             row = status.to_json()
         elif boundary in ("bridge", "json", "human"):

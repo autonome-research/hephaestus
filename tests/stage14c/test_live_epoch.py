@@ -2,6 +2,9 @@
 
 import json
 import shutil
+import threading
+import time
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -51,6 +54,36 @@ def review(cad: Any, reviewer: Any) -> Any:
     )
 
 
+@contextmanager
+def phase_mutation(layout: Any, phase: str, mutate: Any) -> Any:
+    entered = layout.store_root / f"test-{phase}-entered"
+    release = layout.store_root / f"test-{phase}-release"
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            deadline = time.monotonic() + 15.0
+            while not entered.exists() and time.monotonic() < deadline:
+                time.sleep(0.005)
+            assert entered.exists(), f"CAM worker never reached {phase} gate"
+            mutate()
+            release.write_text("release", encoding="utf-8")
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    try:
+        yield {
+            f"{phase}_entered_file": str(entered),
+            f"{phase}_release_file": str(release),
+        }
+    finally:
+        thread.join(20.0)
+        assert not thread.is_alive(), f"{phase} mutator did not terminate"
+        assert not errors
+
+
 def assert_measured(row: Any) -> None:
     assert row["simulation"]["verdict"] == "matches_at_samples"
     assert row["simulation"]["samples_evaluated"] > 0
@@ -64,14 +97,14 @@ def test_actual_review_positive_and_midrun_pin_removal(
     control = review(cad, Reviewer())
     assert control.green and control.error is None
     assert_measured(control.programs[0])
-    original = cam_check.generate_setup
+    with phase_mutation(layout, "generation", lambda: write_pins(layout.root, {})) as fault:
+        original = cam_check.check_program
 
-    def mutate(resolved: Any) -> Any:
-        write_pins(layout.root, {})
-        return original(resolved)
+        def checked(*args: Any, **kwargs: Any) -> Any:
+            return original(*args, **kwargs, fault=fault)
 
-    monkeypatch.setattr(cam_check, "generate_setup", mutate)
-    result = review(cad, Reviewer())
+        monkeypatch.setattr(cam_check, "check_program", checked)
+        result = review(cad, Reviewer())
     assert_measured(result.programs[0])
     assert not result.green and result.error is None
     assert "config" in result.programs[0]["stale"]
@@ -149,35 +182,18 @@ def test_live_return_and_publication_do_not_promote_old_epoch(
     bench_copy: Any, monkeypatch: pytest.MonkeyPatch, boundary: str
 ) -> None:
     layout, store, _cad = prepare(bench_copy)
-    if boundary in ("publication", "return"):
-        original = cam_check._project
-
-        def mutate(*args: Any, **kwargs: Any) -> Any:
-            if boundary == "publication":
-                write_pins(layout.root, {})
-            result = original(*args, **kwargs)
-            if boundary == "return":
-                write_pins(layout.root, {})
-            return result
-
-        monkeypatch.setattr(cam_check, "_project", mutate)
-    else:
-        original = cam_check.generate_setup
-
-        def mutate(*args: Any, **kwargs: Any) -> Any:
-            write_pins(layout.root, {})
-            return original(*args, **kwargs)
-
-        monkeypatch.setattr(cam_check, "generate_setup", mutate)
-    if boundary == "setup":
-        statuses = (cam_check.check_setup(layout, store, "s-op1"),)
-    else:
-        statuses, _ = cam_check.check_program(
-            layout,
-            store,
-            ["s-op1"] if boundary == "subset" else None,
-            record=boundary != "recordless",
-        )
+    phase = boundary if boundary in ("publication", "return") else "generation"
+    with phase_mutation(layout, phase, lambda: write_pins(layout.root, {})) as fault:
+        if boundary == "setup":
+            statuses = (cam_check.check_setup(layout, store, "s-op1", fault=fault),)
+        else:
+            statuses, _ = cam_check.check_program(
+                layout,
+                store,
+                ["s-op1"] if boundary == "subset" else None,
+                record=boundary != "recordless",
+                fault=fault,
+            )
     assert_measured(statuses[0].to_json())
     assert statuses[0].blocking()
     assert "config" in statuses[0].to_json()["stale"]
@@ -274,14 +290,8 @@ def test_publication_validates_full_epoch(
 
     layout, store, _cad = prepare(bench_copy)
     change = mutation(layout, store, kind)
-    original = cam_check._project
-
-    def mutate(*args: Any, **kwargs: Any) -> Any:
-        change()
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(cam_check, "_project", mutate)
-    statuses, _ = cam_check.check_program(layout, store)
+    with phase_mutation(layout, "publication", change) as fault:
+        statuses, _ = cam_check.check_program(layout, store, fault=fault)
     assert_measured(statuses[0].to_json())
     assert statuses[0].blocking()
     raw = json.loads(store.blobs.get(store.blobs.read_pointer(STATE_POINTER)))

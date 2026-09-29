@@ -104,11 +104,16 @@ def test_cross_setup_duplicate_claims_block_even_subset_checks(
 def test_collision_measurement_failure_is_not_zero_overlap(
     bench_copy: Any, monkeypatch: Any, capsys: Any, overlap: float
 ) -> None:
-    from hephaestus.geom import measure
+    from hephaestus.core import cam_check
 
     layout, store = bench_copy
     declare_drill_setup(CamState(layout, store))
-    monkeypatch.setattr(measure, "interference", lambda *args: overlap)
+    original = cam_check.check_program
+
+    def checked(*args: Any, **kwargs: Any) -> Any:
+        return original(*args, **kwargs, fault={"collision_overlap": overlap})
+
+    monkeypatch.setattr(cam_check, "check_program", checked)
     monkeypatch.chdir(layout.root)
     assert main(["cam", "check", "--json"]) == 1
     program = json.loads(capsys.readouterr().out)["programs"][0]

@@ -24,6 +24,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -46,13 +47,18 @@ def test_a_slow_boolean_is_cam_sim_timeout_with_the_cheap_facts_and_a_dead_child
     layout, store = bench_copy
     declare_drill_setup(CamState(layout, store))
     pid_file = tmp_path / "child.pid"
+    check_pid_file = tmp_path / "check.pid"
     status = check_setup(
         layout,
         store,
         "s-op1",
         **check_kwargs(),
         timeout_s=10.0,
-        fault={"slow_boolean_s": 120, "pid_file": str(pid_file)},
+        fault={
+            "slow_boolean_s": 120,
+            "pid_file": str(pid_file),
+            "check_pid_file": str(check_pid_file),
+        },
     )
     refusal = next(r for r in status.refusals if r["reason"] == "cam_sim_timeout")
     # The moves already simulated: the per-op progress streamed BEFORE the
@@ -70,9 +76,84 @@ def test_a_slow_boolean_is_cam_sim_timeout_with_the_cheap_facts_and_a_dead_child
     assert status.coverage is not None and status.round_trip is not None
     assert status.simulation is None
     # And the subprocess is dead afterwards: the pid it wrote no longer exists.
-    pid = int(pid_file.read_text(encoding="utf-8"))
+    for path in (pid_file, check_pid_file):
+        pid = int(path.read_text(encoding="utf-8"))
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+
+
+def test_whole_check_kills_capture_and_native_collision_delays_and_recovers(
+    bench_copy: tuple[Any, Any], tmp_path: Path
+) -> None:
+    layout, store = bench_copy
+    declare_drill_setup(CamState(layout, store))
+    for phase, timeout_s in (("capture", 4.0), ("collision", 4.0)):
+        check_pid = tmp_path / f"{phase}-check.pid"
+        entered = tmp_path / f"{phase}-entered.pid"
+        fault = {
+            "check_pid_file": str(check_pid),
+            f"slow_{phase}_native_s": 10.0,
+            f"{phase}_entered_file": str(entered),
+        }
+        started = time.monotonic()
+        status = check_setup(
+            layout,
+            store,
+            "s-op1",
+            **check_kwargs(),
+            timeout_s=timeout_s,
+            fault=fault,
+            simulate=False,
+        )
+        elapsed = time.monotonic() - started
+        refusal = next(item for item in status.refusals if item["reason"] == "cam_sim_timeout")
+        assert refusal["timeout_s"] == timeout_s
+        assert elapsed < timeout_s + 1.0
+        assert entered.read_text(encoding="utf-8") == check_pid.read_text(encoding="utf-8")
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(check_pid.read_text(encoding="utf-8")), 0)
+        if phase == "collision":
+            assert refusal["cheap"]["coverage"] == "covered"
+            assert refusal["cheap"]["round_trip"] == "round_trip_identical"
+
+    recovered = check_setup(
+        layout, store, "s-op1", **check_kwargs(), timeout_s=20.0, simulate=False
+    )
+    assert recovered.collision is not None
+    assert recovered.collision.verdict == "no_collision_at_samples_in_declared_scene"
+    assert not any(item["reason"] == "cam_sim_timeout" for item in recovered.refusals)
+
+
+def test_whole_check_timeout_cannot_publish_late(
+    bench_copy: tuple[Any, Any], tmp_path: Path
+) -> None:
+    from hephaestus.core import cam_check
+    from hephaestus.core.project_store.publication import Publisher
+
+    layout, store = bench_copy
+    declare_drill_setup(CamState(layout, store))
+    check_pid = tmp_path / "publication-check.pid"
+    entered = tmp_path / "publication-entered.pid"
+    started = time.monotonic()
+    statuses, partial = cam_check.check_program(
+        layout,
+        store,
+        timeout_s=5.0,
+        fault={
+            "null_boolean": True,
+            "check_pid_file": str(check_pid),
+            "slow_publication_native_s": 30.0,
+            "publication_entered_file": str(entered),
+        },
+    )
+    elapsed = time.monotonic() - started
+    assert not partial
+    assert elapsed < 6.0
+    assert any(item["reason"] == "cam_sim_timeout" for item in statuses[-1].refusals)
+    assert entered.read_text(encoding="utf-8") == check_pid.read_text(encoding="utf-8")
     with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+        os.kill(int(check_pid.read_text(encoding="utf-8")), 0)
+    assert Publisher(layout, store).projections.state().program is None
 
 
 # -- clause 16: two processes, one record; the sidecar names the world ------

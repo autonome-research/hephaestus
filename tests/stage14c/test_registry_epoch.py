@@ -56,14 +56,16 @@ def test_midrun_pin_edit_does_not_redirect_captured_bytes_but_next_request_refus
     layout, store = bench_copy
     declare_drill_setup(CamState(layout, store))
     cad = CadOps(layout, store, backend=UnsafeLocalBackend())
-    original = cam_check.generate_setup
+    from test_live_epoch import phase_mutation
 
-    def mutate(resolved: Any) -> Any:
-        write_pins(layout.root, {})
-        return original(resolved)
+    with phase_mutation(layout, "generation", lambda: write_pins(layout.root, {})) as fault:
+        original = cam_check.check_program
 
-    monkeypatch.setattr(cam_check, "generate_setup", mutate)
-    first = cad.check_program()["programs"][0]
+        def checked(*args: Any, **kwargs: Any) -> Any:
+            return original(*args, **kwargs, fault=fault)
+
+        monkeypatch.setattr(cam_check, "check_program", checked)
+        first = cad.check_program()["programs"][0]
     assert first["simulation"]["verdict"] == "matches_at_samples"
     assert first["records"]["tools"][0]["registry_digest"]
     second = cad.check_program()["programs"][0]

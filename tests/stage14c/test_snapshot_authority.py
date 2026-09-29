@@ -33,23 +33,17 @@ def test_lazy_context_freezes_declarations_and_artifact_before_first_read(
 def test_mutation_during_check_cannot_stamp_old_result_with_new_generation(
     bench_copy: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from hephaestus.core import cam_check
-
     layout, store = bench_copy
     cam = CamState(layout, store)
     declare_drill_setup(cam)
     generation = cam.operations.state().generation
-    # Full runs now compute privately, then guard publication/return. Keep
-    # the mutation at the computation/publication seam, not on an unused API.
-    original = cam_check._check_captured_setup
+    from test_live_epoch import phase_mutation
 
-    def mutate_after_check(*args: Any, **kwargs: Any) -> Any:
-        result = original(*args, **kwargs)
+    def mutate_after_check() -> None:
         cam.operations.update("op-drill", {"depth_mm": 5.0}, reason="concurrent edit")
-        return result
 
-    monkeypatch.setattr(cam_check, "_check_captured_setup", mutate_after_check)
-    statuses, _ = check_program(layout, store, **check_kwargs())
+    with phase_mutation(layout, "publication", mutate_after_check) as fault:
+        statuses, _ = check_program(layout, store, fault=fault, **check_kwargs())
     projection = Publisher(layout, store).projections.state().program
     assert statuses[0].simulation.verdict == "matches_at_samples"
     assert projection.operation_generation == generation
