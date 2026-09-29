@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from collections.abc import Mapping
 from pathlib import Path
@@ -10,7 +11,15 @@ from types import MappingProxyType
 from typing import Any, cast
 
 from hephaestus.core.errors import ValidationError
-from hephaestus.core.project_store.cam import CamLedgerState, CamState
+from hephaestus.core.project_store.cam import (
+    CamLedgerState,
+    CamState,
+    FixtureSet,
+    OperationSet,
+    SetupSet,
+    StockSet,
+    WcsSet,
+)
 from hephaestus.core.project_store.layout import ProjectLayout
 from hephaestus.core.registry import RegistrySet
 from hephaestus.core.registry._digest import snapshot_digest
@@ -53,20 +62,35 @@ def capture(
     return refs, states, registries
 
 
+def _required_blob(store: OpStore, blob: str) -> bytes:
+    """Metadata is evidence only while its content-addressed bytes are intact.
+
+    No native deserialization here. A present pointer, readable whitespace or
+    valid JSON substituted at the old address is not the captured dependency.
+    """
+    data = store.blobs.get(blob)
+    if "sha256:" + hashlib.sha256(data).hexdigest() != blob:
+        raise ValidationError("captured CAM input digest mismatch", kind="contract")
+    return data
+
+
 def restore(
     layout: ProjectLayout, store: OpStore, refs: Mapping[str, Any]
 ) -> tuple[Mapping[str, CamLedgerState], RegistrySet]:
     """Replay the archived epoch, with no current config, ledger or registry reads."""
+    _required_blob(store, refs["config"])
     declarations = refs["declarations"]
     states: dict[str, CamLedgerState] = {}
     for ledger in CamState(layout, store).ledgers():
         blob = declarations[ledger.KIND_LABEL]
+        if blob is not None:
+            _required_blob(store, blob)
         states[ledger.KIND_LABEL] = (
             ledger.generation(f"artifact:{ledger.ARTIFACT_KIND}:{blob}")
             if blob
             else CamLedgerState(ledger.KIND_LABEL, ledger.ARTIFACT_KIND, 0, (), None)
         )
-    packed = json.loads(store.blobs.get(refs["registries"]))
+    packed = json.loads(_required_blob(store, refs["registries"]))
     registries: dict[str, Registry] = {}
     for name, record in packed.items():
         content = {
@@ -91,12 +115,32 @@ def stale_inputs(store: OpStore, refs: Mapping[str, Any]) -> tuple[str, ...]:
 
     stale: list[str] = []
     try:
-        if Path(refs["config_path"]).read_bytes() != store.blobs.get(refs["config"]):
+        if Path(refs["config_path"]).read_bytes() != _required_blob(store, refs["config"]):
             stale.append("config")
-        for kind, pointer in refs["pointers"].items():
-            if store.blobs.read_pointer(pointer) != refs["declarations"][kind]:
-                stale.append(f"declarations:{kind}")
-        packed = json.loads(store.blobs.get(refs["registries"]))
+    except Exception:
+        stale.append("config_unavailable")
+    expected = {
+        ledger.KIND_LABEL: ledger.POINTER
+        for ledger in (SetupSet, StockSet, FixtureSet, WcsSet, OperationSet)
+    }
+    try:
+        if refs["pointers"] != expected or set(refs["declarations"]) != set(expected):
+            stale.append("incomplete_input_epoch")
+        for kind, pointer in expected.items():
+            try:
+                blob = refs["declarations"][kind]
+                if store.blobs.read_pointer(pointer) != blob:
+                    stale.append(f"declarations:{kind}")
+                # None is the legitimate captured never-declared state. Every
+                # nonempty generation is required even if its pointer survived.
+                if blob is not None:
+                    _required_blob(store, blob)
+            except Exception:
+                stale.append(f"declarations:{kind}:unavailable")
+    except Exception:
+        stale.append("declarations_unavailable")
+    try:
+        packed = json.loads(_required_blob(store, refs["registries"]))
         for name, record in packed.items():
             if merkle_digest(Path(record["root"])) != record["digest"]:
                 stale.append(f"registry:{name}")

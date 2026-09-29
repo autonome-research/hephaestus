@@ -157,18 +157,20 @@ def test_the_snapshot_context_raises_the_timeout_through_check_setup(
     )
     from hephaestus.core import cam_check as engine
 
-    original = engine.check_setup
+    # Historical contexts deliberately use the immutable computation rather
+    # than the public live-return wrapper; inject the same slow Boolean there.
+    original = engine._check_captured_setup
 
     def slow_check(*args: Any, **kwargs: Any) -> Any:
         kwargs["fault"] = {"slow_boolean_s": 120}
         return original(*args, **kwargs)
 
-    engine.check_setup = slow_check
+    engine._check_captured_setup = slow_check
     try:
         with pytest.raises(CamSimTimeout):
             context.program("s-op1")
     finally:
-        engine.check_setup = original
+        engine._check_captured_setup = original
 
 
 # -- clause 17: the projection restales, and the GC edge holds --------------

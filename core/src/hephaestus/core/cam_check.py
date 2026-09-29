@@ -1422,17 +1422,54 @@ def check_setup(
     coarser override is refused ``invalid_collision_subsample`` and an
     override to ``1`` is accepted. ``fault`` is the gate's injection seam.
     """
+    scratch_dir = scratch or Path(tempfile.mkdtemp(prefix="heph-cam-check-"))
+    if not isinstance(resolver, _PinnedResolver):
+        _states, resolver, _revision, _registries = _capture(layout, store, scratch_dir)
+    status = _check_captured_setup(
+        layout,
+        store,
+        setup_id,
+        resolver=resolver,
+        scratch=scratch_dir,
+        post=post,
+        collision_subsample=collision_subsample,
+        timeout_s=timeout_s,
+        fault=fault,
+        simulate=simulate,
+        raise_timeout=raise_timeout,
+    )
+    status = replace(status, records={**status.records, "input_refs": dict(resolver.input_refs)})
+    # Supplying a captured resolver changes computation inputs, never the
+    # authority of this public live API. Historical replay uses the private
+    # computation below explicitly, not a resolver-class authority switch.
+    return current_statuses(layout, store, (status,))[0]
+
+
+def _check_captured_setup(
+    layout: ProjectLayout,
+    store: OpStore,
+    setup_id: str,
+    *,
+    resolver: _PinnedResolver,
+    scratch: Path,
+    post: CamPost = REFERENCE_POST,
+    collision_subsample: int | None = None,
+    timeout_s: float | None = None,
+    fault: Mapping[str, JSONValue] | None = None,
+    simulate: bool = True,
+    raise_timeout: bool = False,
+) -> ProgramStatus:
+    """Immutable computation only; never supplies current publication authority.
+
+    Full runs guard publication and return separately; SnapshotProgramContext
+    deliberately exposes historical facts. No public live path bypasses its
+    current guard merely because these inputs have already been captured.
+    """
     from hephaestus.core.executor.artifact_geometry import write_brep_shape
 
     ceiling = cam_sim_timeout_s() if timeout_s is None else _timeout(timeout_s)
-    scratch_dir = scratch or Path(tempfile.mkdtemp(prefix="heph-cam-check-"))
-    live = not isinstance(resolver, _PinnedResolver)
-    if not isinstance(resolver, _PinnedResolver):
-        _states, resolver, _revision, _registries = _capture(layout, store, scratch_dir)
-    # Even the internal frozen path consumes its resolver's entire captured
-    # epoch. A caller cannot pair that resolver's attribution with different
-    # declarations or cached indexes. Historical replay supplies an archived
-    # resolver; it never reads current pins to fill a missing consumer.
+    scratch_dir = scratch
+    # All consumers belong to the resolver's single captured epoch.
     if resolver.registries is None:
         return ProgramStatus(
             setup_id=setup_id, state="unresolvable", reason="incomplete_cam_snapshot"
@@ -1751,7 +1788,7 @@ def check_setup(
         refusals=tuple(refusals),
         findings=tuple(findings),
     )
-    return current_statuses(layout, store, (status,))[0] if live else status
+    return status
 
 
 def current_statuses(
@@ -1806,10 +1843,9 @@ def check_program(
 
     cam = CamState(layout, store)
     scratch_dir = scratch or Path(tempfile.mkdtemp(prefix="heph-cam-check-"))
-    states, resolver, revision, registries = _capture(layout, store, scratch_dir)
-    # Compatibility arguments confer no live authority. The archived registry
-    # epoch must describe the exact consumers used for this computation.
-    tools, materials = registries.tools, registries.materials
+    states, resolver, revision, _registries = _capture(layout, store, scratch_dir)
+    # Compatibility arguments confer no live authority. Computation consumes
+    # the resolver's captured registries, not the caller's indexes.
     active = [entry.id for entry in states["setup"].active]
     partial = setup_ids is not None
     targets: Sequence[str]
@@ -1826,18 +1862,15 @@ def check_program(
         targets = list(setup_ids)
 
     statuses = tuple(
-        check_setup(
+        _check_captured_setup(
             layout,
             store,
             setup_id,
-            tools=tools,
-            materials=materials,
             post=post,
             collision_subsample=collision_subsample,
             timeout_s=timeout_s,
             scratch=scratch_dir,
             resolver=resolver,
-            states=states,
             fault=fault,
         )
         for setup_id in targets
@@ -2097,8 +2130,14 @@ class SnapshotProgramContext:
         self._states: Mapping[str, CamLedgerState] = {}
         registries = None
         if isinstance(self._input_refs, dict):
-            self._states, registries = restore(layout, store, self._input_refs)
-            self._tools, self._materials = registries.tools, registries.materials
+            try:
+                self._states, registries = restore(layout, store, self._input_refs)
+                self._tools, self._materials = registries.tools, registries.materials
+            except Exception:
+                # A missing/corrupted captured dependency cannot be repaired
+                # with today's bytes. Expose the existing typed refusal, not
+                # a raw filesystem/parser exception from historical reads.
+                self._input_refs = None
         self._resolver = _PinnedResolver(
             layout,
             store,
@@ -2122,15 +2161,12 @@ class SnapshotProgramContext:
             ).to_json()
         result = self._results.get(setup_id)
         if result is None:
-            result = check_setup(
+            result = _check_captured_setup(
                 self._layout,
                 self._store,
                 setup_id,
-                tools=self._tools,
-                materials=self._materials,
                 scratch=self._scratch,
                 resolver=self._resolver,
-                states=self._states,
                 timeout_s=self._timeout_s,
                 raise_timeout=True,
             ).to_json()

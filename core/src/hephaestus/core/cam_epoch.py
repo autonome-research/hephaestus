@@ -138,7 +138,33 @@ def current_programs(
                 reasons: list[JSONValue] = list(sorted({*old, *stale}))
                 rows.append({**program, "stale": reasons})
             if complete:
-                active = {entry.id for entry in CamState(layout, store).setups.state().active}
+                try:
+                    active = {entry.id for entry in CamState(layout, store).setups.state().active}
+                except Exception:
+                    # The census itself is a required input. Missing/corrupt
+                    # setup bytes must not throw past the final decision or
+                    # turn an empty list into vacuous green.
+                    if not rows:
+                        rows.append(
+                            {
+                                "setup": "<unavailable>",
+                                "state": "unresolvable",
+                                "reason": "input_epoch_changed",
+                                "stale": [],
+                            }
+                        )
+                    rows = [
+                        {
+                            **row,
+                            "stale": [
+                                *cast("list[JSONValue]", row["stale"]),
+                                "declarations:setup:unavailable",
+                            ],
+                        }
+                        for row in rows
+                    ]
+                    yield tuple(rows)
+                    return
                 reported = {name for row in rows if isinstance(name := row.get("setup"), str)}
                 for name in sorted(active - reported):
                     rows.append(

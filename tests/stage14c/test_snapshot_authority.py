@@ -39,14 +39,16 @@ def test_mutation_during_check_cannot_stamp_old_result_with_new_generation(
     cam = CamState(layout, store)
     declare_drill_setup(cam)
     generation = cam.operations.state().generation
-    original = cam_check.check_setup
+    # Full runs now compute privately, then guard publication/return. Keep
+    # the mutation at the computation/publication seam, not on an unused API.
+    original = cam_check._check_captured_setup
 
     def mutate_after_check(*args: Any, **kwargs: Any) -> Any:
         result = original(*args, **kwargs)
         cam.operations.update("op-drill", {"depth_mm": 5.0}, reason="concurrent edit")
         return result
 
-    monkeypatch.setattr(cam_check, "check_setup", mutate_after_check)
+    monkeypatch.setattr(cam_check, "_check_captured_setup", mutate_after_check)
     statuses, _ = check_program(layout, store, **check_kwargs())
     projection = Publisher(layout, store).projections.state().program
     assert statuses[0].simulation.verdict == "matches_at_samples"

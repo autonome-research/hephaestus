@@ -1362,8 +1362,12 @@ simplifications = [
   decisions and final termination review revalidate the captured input epoch.
   This includes the active setup census, all five ledgers, config/pins,
   consumed registry digests, build/bundle identities, readable artifact/bundle
-  availability (including fixtures), and build freshness. Availability is not
-  corrupt-but-present BRep integrity verification. Live calls consume the
+  availability (including fixtures), and build freshness. Captured declaration,
+  config and registry archive bytes must remain readable and match their content
+  hashes; an unchanged pointer is not proof of availability. Geometry availability
+  is not corrupt-but-present BRep integrity verification. Live calls, including
+  supplied captured-resolver calls, recheck current authority; historical snapshot
+  replay explicitly uses the separate immutable computation. All consume the
   captured registry indexes, never caller-supplied cached pin authority.
   The reviewer runs outside writer locks; final normalization and ladder
   selection reacquire project-config then lexical part locks. No remeasurement
