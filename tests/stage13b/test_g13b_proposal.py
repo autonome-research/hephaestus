@@ -435,9 +435,9 @@ def test_all_fifty_seven_tool_input_schemas_are_closed() -> None:
     """
     root = Path(__file__).resolve().parents[2]
     schemas = sorted((root / "schemas" / "tools").glob("*.schema.json"))
-    # 57 -> 72 by Stage 14B's CAM quartet families (CAM.md §9, 2026-09-02);
-    # the pin repoints with the sub-stage that adds tools (SOLVER.md §11).
-    assert len(schemas) == 72, [path.name for path in schemas]
+    # 57 -> 72 by 14B's CAM quartets -> 73 by 14C's check_program
+    # (CAM.md §9, 2026-09-02); every input, including CAM, stays closed.
+    assert len(schemas) == 73, [path.name for path in schemas]
     for path in schemas:
         document = json.loads(path.read_text(encoding="utf-8"))
         assert document["parameters"]["additionalProperties"] is False, path.name

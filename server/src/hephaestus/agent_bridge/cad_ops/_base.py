@@ -126,6 +126,7 @@ CAD_OP_REFUSAL_REASONS: Final[frozenset[str]] = frozenset(
         "unknown_page",
         "unknown_reference",
         "unknown_requirement",
+        "unknown_setup",
         "unreadable_reference",
         "unresolvable",
     }

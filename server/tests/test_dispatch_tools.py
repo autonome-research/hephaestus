@@ -1469,6 +1469,7 @@ def _minimal_args(tool: str) -> dict[str, Any]:
         },
         "update_operation": {"id": "op-1", "patch": {"note": "n"}, "reason": "fixture"},
         "read_operations": {},
+        "check_program": {},
         "run_checks": {"name": "widget"},
         "record_requirements": {
             "entries": [

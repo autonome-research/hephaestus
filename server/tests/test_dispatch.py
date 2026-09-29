@@ -464,6 +464,7 @@ _ARGS: dict[str, dict[str, object]] = {
     },
     "update_operation": {"id": "op-1", "patch": {"note": "roughing"}, "reason": "matrix fixture"},
     "read_operations": {},
+    "check_program": {},
 }
 
 

@@ -30,11 +30,11 @@ REPO = Path(__file__).resolve().parents[2]
 #: lever (``SOLVER.md`` §11), on the ``layout="nested_sheet"`` precedent,
 #: because each tool costs five generated drift-tested artifacts, a
 #: per-profile decision, dispatch tests on both profiles and a normative
-#: heading. 57 -> 72 by Stage 14B's CAM quartet families (CAM.md §9,
-#: 2026-09-02): the pin repoints with the sub-stage that adds tools, and what
+#: heading. 57 -> 72 by Stage 14B's CAM quartets -> 73 by 14C's
+#: check_program (CAM.md §9, 2026-09-02): the pin repoints, and what
 #: this clause still asserts is 13C's own zero — no ``solve_params``, no
 #: ``propose_param*`` tool, ever.
-TOOL_COUNT: int = 72
+TOOL_COUNT: int = 73
 
 
 def _schema(name: str) -> Mapping[str, Any]:
