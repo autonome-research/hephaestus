@@ -1912,6 +1912,8 @@ def _check_captured_setup(
         refusals=tuple(refusals),
         findings=tuple(findings),
     )
+    if progress is not None:
+        progress(replace(status, records={**status.records, "_check_complete": True}))
     return status
 
 
@@ -2238,19 +2240,22 @@ def _timeout_status(status: ProgramStatus | None, setup_id: str, timeout_s: floa
         }
     sim_ops: tuple[Mapping[str, JSONValue], ...] = ()
     clean_records: Mapping[str, JSONValue] | None = None
+    check_complete = False
     if status is not None:
         clean = dict(status.records)
+        check_complete = bool(clean.pop("_check_complete", False))
         raw_ops = clean.pop("_timeout_ops", [])
         if isinstance(raw_ops, list):
             sim_ops = tuple(
                 cast("Mapping[str, JSONValue]", op) for op in raw_ops if isinstance(op, dict)
             )
         clean_records = clean
-    lost = (
-        ("removal_boolean", "surface_sampling")
-        if sim_ops
-        else ("unfinished_check_phases", "publication", "return_authority")
-    )
+    if check_complete:
+        lost = ("publication", "return_authority")
+    elif sim_ops:
+        lost = ("removal_boolean", "surface_sampling")
+    else:
+        lost = ("unfinished_check_phases", "publication", "return_authority")
     refusal = CamSimTimeout(
         f"setup {setup_id}: CAM check did not finish within {timeout_s:g}s and its process "
         f"group was killed (CAM.md §5.8, ceiling {timeout_s:g}s via "
@@ -2273,8 +2278,8 @@ def _timeout_status(status: ProgramStatus | None, setup_id: str, timeout_s: floa
     return replace(
         status,
         records=cast("Mapping[str, JSONValue]", clean_records),
-        collision=None,
-        simulation=None,
+        collision=status.collision,
+        simulation=status.simulation,
         refusals=(*status.refusals, refusal),
     )
 
@@ -2352,8 +2357,8 @@ def _run_cam_request(request: dict[str, Any], *, timeout_s: float) -> Any:
             if status is None
             else replace(
                 status,
-                collision=None,
-                simulation=None,
+                collision=status.collision,
+                simulation=status.simulation,
                 refusals=(*status.refusals, refusal),
             )
         )

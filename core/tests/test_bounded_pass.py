@@ -36,6 +36,9 @@ from __future__ import annotations
 import ast
 import os
 import re
+import struct
+import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -94,6 +97,21 @@ def _silent_child(conn: Any) -> None:
     _ = conn
     _report_pid()
     time.sleep(600.0)
+
+
+def _partial_frame_child(conn: Any) -> None:
+    """Make the descriptor readable without completing one framed message."""
+    os.write(conn.fileno(), struct.pack("!i", 1_000_000) + b"x")
+    time.sleep(600.0)
+
+
+def _dead_group_leader_child(conn: Any, descendant_pid_file: str) -> None:
+    """Exit the group leader while a descendant remains alive."""
+    os.setsid()
+    descendant = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    Path(descendant_pid_file).write_text(str(descendant.pid), encoding="utf-8")
+    conn.close()
+    os._exit(19)
 
 
 def _terminal_on(*terminal_kinds: str) -> Any:
@@ -173,6 +191,39 @@ def test_a_child_that_streams_then_dies_is_still_reported_dead() -> None:
     assert outcome.terminal is None
     assert outcome.died is True
     assert outcome.exit_code == 7
+
+
+def test_a_partial_message_cannot_block_the_deadline() -> None:
+    started = time.monotonic()
+    outcome = run_bounded_pass(_partial_frame_child, timeout_s=0.5, on_message=_terminal_on("done"))
+    assert time.monotonic() - started < 1.5
+    assert outcome.terminal is None
+    assert outcome.died is False
+
+
+def test_a_dead_group_leader_cannot_leave_a_running_descendant(tmp_path: Path) -> None:
+    descendant_pid_file = tmp_path / "descendant.pid"
+    outcome = run_bounded_pass(
+        _dead_group_leader_child,
+        (str(descendant_pid_file),),
+        timeout_s=5.0,
+        on_message=_terminal_on("done"),
+        kill_process_group=True,
+    )
+    assert outcome.died is True
+    assert outcome.exit_code == 19
+    pid = int(descendant_pid_file.read_text(encoding="utf-8"))
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").split()[2]
+        except FileNotFoundError:
+            break
+        if state == "Z":
+            break
+        time.sleep(0.01)
+    else:
+        pytest.fail(f"descendant {pid} remained running after group-leader death")
 
 
 def test_a_silent_child_is_killed_at_the_ceiling_and_reaped(tmp_path: Path) -> None:

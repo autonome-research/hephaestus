@@ -46,7 +46,9 @@ from __future__ import annotations
 
 import multiprocessing
 import os
+import queue
 import signal
+import threading
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -150,6 +152,7 @@ def run_bounded_pass(
         poll_s=poll_s,
         deadline=absolute_deadline,
         kill_process_group=kill_process_group,
+        threaded_receive=True,
     )
 
 
@@ -162,6 +165,7 @@ def supervise(
     poll_s: float = POLL_S,
     deadline: float | None = None,
     kill_process_group: bool = False,
+    threaded_receive: bool = False,
 ) -> BoundedPassOutcome:
     """The supervision body: poll ``parent`` until a terminal message or the ceiling.
 
@@ -188,6 +192,17 @@ def supervise(
       child is reaped, so the join has to precede the read; and the join has to
       follow the kill, or a hung child would hang the parent instead.
     """
+    if threaded_receive:
+        return _supervise_with_killable_receive(
+            proc,
+            parent,
+            timeout_s=timeout_s,
+            on_message=on_message,
+            poll_s=poll_s,
+            deadline=deadline,
+            kill_process_group=kill_process_group,
+        )
+
     terminal: tuple[str, Any] | None = None
     died = False
     absolute_deadline = time.monotonic() + timeout_s if deadline is None else deadline
@@ -237,14 +252,98 @@ def supervise(
         # did not die.
         died = died and terminal is None
     finally:
-        if proc.is_alive():
-            if kill_process_group:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except (AttributeError, ProcessLookupError):
-                    proc.kill()
-            else:
+        _kill_and_reap(proc, parent, kill_process_group=kill_process_group)
+    return BoundedPassOutcome(terminal=terminal, died=died, exit_code=proc.exitcode)
+
+
+def _kill_and_reap(proc: Any, parent: Any, *, kill_process_group: bool) -> None:
+    """Kill descendants even when their process-group leader already exited."""
+    if kill_process_group:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (AttributeError, ProcessLookupError):
+            if proc.is_alive():
                 proc.kill()
-        proc.join()
-        parent.close()
+    elif proc.is_alive():
+        proc.kill()
+    proc.join()
+    parent.close()
+
+
+def _supervise_with_killable_receive(
+    proc: Any,
+    parent: Any,
+    *,
+    timeout_s: float,
+    on_message: Callable[[str, Any], bool],
+    poll_s: float,
+    deadline: float | None,
+    kill_process_group: bool,
+) -> BoundedPassOutcome:
+    """Receive on a daemon thread so a partial frame cannot trap supervision.
+
+    ``multiprocessing.Connection.poll`` means that bytes are readable, not that
+    a complete framed pickle is available. Keeping ``recv`` off the supervisor
+    thread lets the deadline kill the worker group even when a child stopped
+    halfway through a message. The callback still runs only on this supervisor
+    thread, so a timed-out receive cannot publish or mutate caller state late.
+    """
+    inbox: queue.Queue[tuple[str, Any]] = queue.Queue()
+    absolute_deadline = time.monotonic() + timeout_s if deadline is None else deadline
+    terminal: tuple[str, Any] | None = None
+    died = False
+
+    def reader() -> None:
+        try:
+            while True:
+                inbox.put(("message", parent.recv()))
+        except (EOFError, OSError) as exc:
+            inbox.put(("closed", exc))
+
+    threading.Thread(target=reader, name="bounded-pass-recv", daemon=True).start()
+
+    def consume(item: tuple[str, Any]) -> bool:
+        nonlocal terminal
+        state, value = item
+        if state != "message":
+            return False
+        kind, payload = value
+        if on_message(str(kind), payload):
+            terminal = (str(kind), payload)
+            return True
+        return False
+
+    try:
+        while terminal is None and time.monotonic() < absolute_deadline:
+            remaining = max(0.0, absolute_deadline - time.monotonic())
+            try:
+                item = inbox.get(timeout=min(poll_s, remaining))
+            except queue.Empty:
+                if not proc.is_alive():
+                    drain_until = min(absolute_deadline, time.monotonic() + poll_s * 4)
+                    while terminal is None and time.monotonic() < drain_until:
+                        try:
+                            wait = min(poll_s, drain_until - time.monotonic())
+                            consume(inbox.get(timeout=wait))
+                        except queue.Empty:
+                            pass
+                    died = terminal is None
+                    break
+                continue
+            if item[0] == "closed" and terminal is None and not proc.is_alive():
+                died = True
+                break
+            consume(item)
+
+        # Retain complete messages queued in the final scheduling window. A
+        # partial frame stays confined to the daemon reader and cannot delay
+        # group termination or the caller's return.
+        while terminal is None:
+            try:
+                consume(inbox.get_nowait())
+            except queue.Empty:
+                break
+        died = died and terminal is None
+    finally:
+        _kill_and_reap(proc, parent, kill_process_group=kill_process_group)
     return BoundedPassOutcome(terminal=terminal, died=died, exit_code=proc.exitcode)

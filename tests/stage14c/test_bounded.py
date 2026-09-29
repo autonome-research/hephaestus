@@ -149,7 +149,10 @@ def test_whole_check_timeout_cannot_publish_late(
     elapsed = time.monotonic() - started
     assert not partial
     assert elapsed < 6.0
-    assert any(item["reason"] == "cam_sim_timeout" for item in statuses[-1].refusals)
+    timeout = next(item for item in statuses[-1].refusals if item["reason"] == "cam_sim_timeout")
+    assert timeout["lost"] == ["publication", "return_authority"]
+    assert statuses[-1].collision is not None
+    assert statuses[-1].collision.verdict == "no_collision_at_samples_in_declared_scene"
     assert entered.read_text(encoding="utf-8") == check_pid.read_text(encoding="utf-8")
     with pytest.raises(ProcessLookupError):
         os.kill(int(check_pid.read_text(encoding="utf-8")), 0)

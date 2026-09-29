@@ -117,3 +117,30 @@ def test_heterogeneous_tool_orders_report_weighted_35_and_40(
             assert len(by_operation[op_id]["checked_bodies"]) == bodies[op_id]
             assert by_operation[op_id]["potential_booleans"] == samples[op_id] * bodies[op_id]
             assert by_operation[op_id]["booleans_evaluated"] == samples[op_id] * bodies[op_id]
+
+
+def test_collision_refusal_separates_completed_calls_from_potential_work(
+    bench_copy: Any,
+) -> None:
+    layout, store = bench_copy
+    declare_drill_setup(CamState(layout, store))
+    status = cam_check.check_setup(
+        layout,
+        store,
+        "s-op1",
+        simulate=False,
+        fault={"collision_overlap": float("nan")},
+    )
+    assert status.collision is not None
+    collision = status.collision.to_json()
+    assert collision["state"] == "unresolvable"
+    assert collision["booleans_evaluated"] == 1
+    assert collision["potential_booleans"] > collision["booleans_evaluated"]
+    assert (
+        sum(item["booleans_evaluated"] for item in collision["work_by_operation"])
+        == collision["booleans_evaluated"]
+    )
+    assert (
+        sum(item["potential_booleans"] for item in collision["work_by_operation"])
+        == collision["potential_booleans"]
+    )
