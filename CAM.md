@@ -1150,8 +1150,10 @@ worker startup and includes capture, immutable loading, resolution, generation,
 grids, scene construction, placement/collision, removal, serialization,
 projection and final return authority. The parent performs no CAM geometry or
 publication and supervises through `core.executor.bounded_pass`; on a ceiling it
-kills and reaps the process group, so nested native work cannot survive or
-publish late. Cheap facts — coverage, round-trip, move count, per-op feed sources
+kills the process group and reaps its owned leader, so nested native work cannot
+survive or publish late (an orphaned descendant may briefly remain as a
+non-running zombie until init reaps it). Cheap facts — coverage, round-trip, move
+count, per-op feed sources
 — are streamed **first**, so a ceiling kill still returns everything already
 measured. A timeout is the named refusal `cam_sim_timeout` carrying available
 progress and naming unfinished phases. Inside a `CHECKS` predicate, a CAM timeout

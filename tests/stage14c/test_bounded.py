@@ -75,11 +75,16 @@ def test_a_slow_boolean_is_cam_sim_timeout_with_the_cheap_facts_and_a_dead_child
     assert refusal["cheap"]["round_trip"] == "round_trip_identical"
     assert status.coverage is not None and status.round_trip is not None
     assert status.simulation is None
-    # And the subprocess is dead afterwards: the pid it wrote no longer exists.
+    # The owned group leader is reaped and its nested native worker is either
+    # reaped or a non-running zombie awaiting init; neither can continue work.
     for path in (pid_file, check_pid_file):
         pid = int(path.read_text(encoding="utf-8"))
-        with pytest.raises(ProcessLookupError):
+        try:
             os.kill(pid, 0)
+        except ProcessLookupError:
+            continue
+        state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").split()[2]
+        assert state == "Z"
 
 
 def test_whole_check_kills_capture_and_native_collision_delays_and_recovers(
