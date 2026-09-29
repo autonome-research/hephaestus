@@ -144,7 +144,7 @@ def test_unavailable_geometry_blocks_every_live_boundary(
 
 
 @pytest.mark.parametrize("supplied", ["tools", "materials", "both"])
-@pytest.mark.parametrize("entry", ["setup", "program"])
+@pytest.mark.parametrize("entry", ["setup", "program", "captured"])
 def test_live_index_injection_cannot_restore_removed_pin_authority(
     bench_copy: Any,
     supplied: str,
@@ -158,9 +158,12 @@ def test_live_index_injection_cannot_restore_removed_pin_authority(
     for name in names:
         pins.pop(name)
     write_pins(layout.root, pins)
+    if entry == "captured":
+        states, resolver, _, _ = cam_check._capture(layout, store, layout.store_root)
+        kwargs.update(states=states, resolver=resolver)
     status = (
         cam_check.check_setup(layout, store, "s-op1", **kwargs)
-        if entry == "setup"
+        if entry in ("setup", "captured")
         else cam_check.check_program(layout, store, **kwargs)[0][0]
     )
     assert status.blocking()

@@ -1426,14 +1426,19 @@ def check_setup(
 
     ceiling = cam_sim_timeout_s() if timeout_s is None else _timeout(timeout_s)
     scratch_dir = scratch or Path(tempfile.mkdtemp(prefix="heph-cam-check-"))
-    live = states is None or resolver is None
-    if states is None or resolver is None:
-        captured, pinned, _revision, registries = _capture(layout, store, scratch_dir)
-        # Live calls consume one complete capture, never a caller's cached
-        # indexes or a partial injected epoch. Explicit consumers are reserved
-        # for the fully frozen resolver+states path (historical replay).
-        states, resolver = captured, pinned
-        tools, materials = registries.tools, registries.materials
+    live = not isinstance(resolver, _PinnedResolver)
+    if not isinstance(resolver, _PinnedResolver):
+        _states, resolver, _revision, _registries = _capture(layout, store, scratch_dir)
+    # Even the internal frozen path consumes its resolver's entire captured
+    # epoch. A caller cannot pair that resolver's attribution with different
+    # declarations or cached indexes. Historical replay supplies an archived
+    # resolver; it never reads current pins to fill a missing consumer.
+    if resolver.registries is None:
+        return ProgramStatus(
+            setup_id=setup_id, state="unresolvable", reason="incomplete_cam_snapshot"
+        )
+    states = resolver.states
+    tools, materials = resolver.registries.tools, resolver.registries.materials
     subsample = CAM_COLLISION_SUBSAMPLE if collision_subsample is None else collision_subsample
     if collision_subsample is not None:
         if type(collision_subsample) is not int or collision_subsample < 1:
@@ -1928,7 +1933,7 @@ def projected_statuses(store: OpStore) -> tuple[Mapping[str, JSONValue], ...] | 
 
 def _capture(
     layout: ProjectLayout, store: OpStore, scratch: Path
-) -> tuple[Mapping[str, CamLedgerState], AnchorResolver, int, RegistrySet]:
+) -> tuple[Mapping[str, CamLedgerState], _PinnedResolver, int, RegistrySet]:
     """Capture declarations and build/bundle identities under the writer lock.
 
     Missing builds stay missing, even if published before their first lazy read.
@@ -1963,6 +1968,8 @@ def _capture(
             pinned=parts,
             snapshot_ref="captured CAM run",
             input_refs=input_refs,
+            states=states,
+            registries=registries,
         ),
         projection.audit_revision,
         registries,
@@ -1988,12 +1995,16 @@ class _PinnedResolver(AnchorResolver):
         *,
         pinned: Mapping[str, Mapping[str, JSONValue]],
         snapshot_ref: str,
+        states: Mapping[str, CamLedgerState],
+        registries: RegistrySet | None,
         input_refs: Mapping[str, JSONValue] | None = None,
     ) -> None:
         super().__init__(layout, store, publisher, scratch)
         self._pinned = dict(pinned)
         self._snapshot_ref = snapshot_ref
         self.input_refs = dict(input_refs or {})
+        self.states = states
+        self.registries = registries
 
     def link_inputs(self, owner: str) -> None:
         from hephaestus.core.project_store.cam_snapshot import link
@@ -2087,6 +2098,7 @@ class SnapshotProgramContext:
 
         self._input_refs = manifest.get("cam_inputs")
         self._states: Mapping[str, CamLedgerState] = {}
+        registries = None
         if isinstance(self._input_refs, dict):
             self._states, registries = restore(layout, store, self._input_refs)
             self._tools, self._materials = registries.tools, registries.materials
@@ -2098,6 +2110,8 @@ class SnapshotProgramContext:
             pinned=parts,
             snapshot_ref=snapshot_ref,
             input_refs=self._input_refs,
+            states=self._states,
+            registries=registries,
         )
         self._results: dict[str, Mapping[str, JSONValue]] = {}
 
