@@ -458,10 +458,6 @@ def coverage_check(
             pass
         return anchor
 
-    claims: dict[str, list[OperationEntry]] = {}
-    for operation in operations:
-        claims.setdefault(feature_key(operation.feature), []).append(operation)
-
     global_claims: dict[str, list[OperationEntry]] = {}
     for operation in all_operations if all_operations is not None else operations:
         global_claims.setdefault(feature_key(operation.feature), []).append(operation)
@@ -503,8 +499,8 @@ def coverage_check(
             if prefix is None or kind == "keepout":
                 continue  # not a CAM feature (keepouts are scene, §5.5)
             anchor = f"{part}:{tag}"
-            claiming = claims.get(feature_key(anchor), [])
-            global_claiming = global_claims.get(feature_key(anchor), [])
+            claiming = global_claims.get(feature_key(anchor), [])
+            global_claiming = claiming
             if len(global_claiming) > 1:
                 uncovered.append(
                     {
@@ -1540,6 +1536,36 @@ def check_setup(
         for entry in states["operation"].active
         if cast("OperationEntry", entry).setup in active_setups
     )
+    # Positive claims, like duplicate claims, are project-wide. Merely seeing
+    # another setup's declaration is insufficient: resolve and generate it
+    # against this same frozen epoch so a refused/withdrawn claimant cannot
+    # manufacture coverage. This is a declaration census, not stock simulation.
+    for other_id in sorted(active_setups - {setup_id}):
+        other_ops = tuple(op for op in all_ops if op.setup == other_id)
+        if not other_ops:
+            continue
+        try:
+            other = resolve_setup(
+                layout,
+                store,
+                other_id,
+                tools=tools,
+                materials=materials,
+                scratch=scratch_dir,
+                resolver=resolver,
+                states=states,
+            )
+            other_program = generate_setup(other)
+        except MachiningError as exc:
+            refused_ops.update({op.id: exc.to_json() for op in other_ops})
+            continue
+        if other_program.refusals:
+            refused_ops.update({op.id: other_program.refusals[0] for op in other_ops})
+        for operation in other_program.operations:
+            if operation.refusals:
+                refused_ops[operation.op_id] = operation.refusals[0]
+    if program.refusals:
+        refused_ops.update({op.id: program.refusals[0] for op in active_ops})
     coverage = coverage_check(resolved, active_ops, refused_ops, resolver, all_operations=all_ops)
     op_facts = _feed_facts(resolved, program)
     findings: list[Mapping[str, JSONValue]] = []
