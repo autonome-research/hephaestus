@@ -1361,7 +1361,10 @@ simplifications = [
   Live setup/program returns, projection publication, CLI/bridge result
   decisions and final termination review revalidate the captured input epoch.
   This includes the active setup census, all five ledgers, config/pins,
-  consumed registry digests, build/bundle identities and build freshness.
+  consumed registry digests, build/bundle identities, readable artifact/bundle
+  availability (including fixtures), and build freshness. Availability is not
+  corrupt-but-present BRep integrity verification. Live calls consume the
+  captured registry indexes, never caller-supplied cached pin authority.
   The reviewer runs outside writer locks; final normalization and ladder
   selection reacquire project-config then lexical part locks. No remeasurement
   combines old geometry with new declarations. Historical verdicts remain

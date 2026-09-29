@@ -17,9 +17,28 @@ from hephaestus.core.project_store.cam_snapshot import stale_inputs
 from hephaestus.core.project_store.layout import ProjectLayout
 from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager, part_lock
 from hephaestus.core.project_store.publication import Publisher
+from hephaestus.core.project_store.store import blob_hash_of_ref
 from opstore.types import JSONValue
 
 from opstore import OpStore
+
+
+def _available(store: OpStore, ref: object) -> bool:
+    """Check availability, not native geometry or corrupt-but-present integrity.
+
+    Opening and reading also rejects unreadable/empty blobs; ``has`` alone
+    only establishes a directory entry. Never deserialize a BRep under locks.
+    """
+    if not isinstance(ref, str):
+        return False
+    try:
+        blob = blob_hash_of_ref(ref)
+        if not store.blobs.has(blob):
+            return False
+        with store.blobs.open_stream(blob) as stream:
+            return bool(stream.read(1))
+    except Exception:
+        return False
 
 
 def stale_epoch(layout: ProjectLayout, store: OpStore, refs: Mapping[str, Any]) -> tuple[str, ...]:
@@ -37,6 +56,13 @@ def stale_epoch(layout: ProjectLayout, store: OpStore, refs: Mapping[str, Any]) 
         publisher = Publisher(layout, store)
         state = publisher.projections.state()
         for name, captured in parts.items():
+            # A pointer and fresh build inputs do not establish that the
+            # measured geometry (including fixture bodies) can still be read.
+            if captured.get("artifact_ref") is not None:
+                if not _available(store, captured.get("artifact_ref")):
+                    stale.append(f"artifact_unavailable:{name}")
+                if not _available(store, captured.get("bundle_ref")):
+                    stale.append(f"bundle_unavailable:{name}")
             bundle = publisher.current_bundle(name)
             current = None if bundle is None else bundle.get("artifact_ref")
             if current != captured.get("artifact_ref"):

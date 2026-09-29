@@ -1433,10 +1433,11 @@ def check_setup(
     live = states is None or resolver is None
     if states is None or resolver is None:
         captured, pinned, _revision, registries = _capture(layout, store, scratch_dir)
-        states = captured if states is None else states
-        resolver = pinned if resolver is None else resolver
-        tools = registries.tools if tools is None else tools
-        materials = registries.materials if materials is None else materials
+        # Live calls consume one complete capture, never a caller's cached
+        # indexes or a partial injected epoch. Explicit consumers are reserved
+        # for the fully frozen resolver+states path (historical replay).
+        states, resolver = captured, pinned
+        tools, materials = registries.tools, registries.materials
     subsample = CAM_COLLISION_SUBSAMPLE if collision_subsample is None else collision_subsample
     if collision_subsample is not None:
         if type(collision_subsample) is not int or collision_subsample < 1:
@@ -1776,8 +1777,9 @@ def check_program(
     cam = CamState(layout, store)
     scratch_dir = scratch or Path(tempfile.mkdtemp(prefix="heph-cam-check-"))
     states, resolver, revision, registries = _capture(layout, store, scratch_dir)
-    tools = registries.tools if tools is None else tools
-    materials = registries.materials if materials is None else materials
+    # Compatibility arguments confer no live authority. The archived registry
+    # epoch must describe the exact consumers used for this computation.
+    tools, materials = registries.tools, registries.materials
     active = [entry.id for entry in states["setup"].active]
     partial = setup_ids is not None
     targets: Sequence[str]
