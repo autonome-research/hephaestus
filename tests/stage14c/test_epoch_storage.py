@@ -39,7 +39,7 @@ def unavailable(store: Any, ref: str, mode: str) -> Any:
 @pytest.mark.parametrize("part", ["simpart", "clampbar"])
 @pytest.mark.parametrize("mode", ["missing", "unreadable"])
 @pytest.mark.parametrize(
-    "boundary", ["publication", "return", "bridge", "json", "human", "review", "ladder"]
+    "boundary", ["publication", "return", "setup", "bridge", "json", "human", "review", "ladder"]
 )
 def test_unavailable_geometry_blocks_every_live_boundary(
     bench_copy: Any,
@@ -88,6 +88,17 @@ def test_unavailable_geometry_blocks_every_live_boundary(
             if boundary == "publication":
                 assert f"{identity}_unavailable:{part}" in raw["program"]["stale"]
             assert store.blobs.get(raw["program"]["statuses_blob"]) == historical_bytes
+        elif boundary == "setup":
+            original = cam_check.current_statuses
+
+            def standalone(*args: Any, **kwargs: Any) -> Any:
+                remove()
+                return original(*args, **kwargs)
+
+            monkeypatch.setattr(cam_check, "current_statuses", standalone)
+            status = cam_check.check_setup(layout, store, "s-op1")
+            assert status.blocking()
+            row = status.to_json()
         elif boundary in ("bridge", "json", "human"):
             original = cam_check.check_program
 
