@@ -105,6 +105,14 @@ def _partial_frame_child(conn: Any) -> None:
     time.sleep(600.0)
 
 
+def _stream_forever_child(conn: Any) -> None:
+    """Keep a receive queue nonempty until supervision kills this child."""
+    value = 0
+    while True:
+        conn.send(("progress", value))
+        value += 1
+
+
 def _dead_group_leader_child(conn: Any, descendant_pid_file: str) -> None:
     """Exit the group leader while a descendant remains alive."""
     os.setsid()
@@ -193,10 +201,40 @@ def test_a_child_that_streams_then_dies_is_still_reported_dead() -> None:
     assert outcome.exit_code == 7
 
 
+def test_an_expired_prestart_deadline_is_checked_immediately_after_spawn() -> None:
+    started = time.monotonic()
+    outcome = run_bounded_pass(
+        _silent_child,
+        timeout_s=30.0,
+        deadline=started - 1.0,
+        on_message=_terminal_on("done"),
+    )
+    assert time.monotonic() - started < 1.0
+    assert outcome.terminal is None
+    assert outcome.died is False
+
+
 def test_a_partial_message_cannot_block_the_deadline() -> None:
     started = time.monotonic()
     outcome = run_bounded_pass(_partial_frame_child, timeout_s=0.5, on_message=_terminal_on("done"))
     assert time.monotonic() - started < 1.5
+    assert outcome.terminal is None
+    assert outcome.died is False
+
+
+def test_streaming_cannot_extend_the_final_deadline_drain() -> None:
+    seen = 0
+
+    def on_message(kind: str, _payload: Any) -> bool:
+        nonlocal seen
+        assert kind == "progress"
+        seen += 1
+        return False
+
+    started = time.monotonic()
+    outcome = run_bounded_pass(_stream_forever_child, timeout_s=0.5, on_message=on_message)
+    assert time.monotonic() - started < 1.5
+    assert seen > 0
     assert outcome.terminal is None
     assert outcome.died is False
 

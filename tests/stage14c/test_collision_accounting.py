@@ -110,6 +110,17 @@ def test_heterogeneous_tool_orders_report_weighted_35_and_40(
         assert collision["booleans_evaluated"] == expected
         assert collision["potential_booleans"] == expected
         assert collision["checked_bodies"] == ["shank", "holder"]
+        if not swapped:
+            scene = cam_check.resolve_scene(resolved, resolved.fixture, resolver)
+            doubled_scene = (
+                scene[0],
+                cam_check.SceneBody(name=f"{scene[0].name}:copy", shape=scene[0].shape),
+            )
+            doubled = cam_check.collision_check(
+                resolved, program, doubled_scene, subsample=8
+            ).to_json()
+            assert doubled["potential_booleans"] == expected * 2
+            assert doubled["booleans_evaluated"] == expected * 2
         by_operation = {item["operation"]: item for item in collision["work_by_operation"]}
         assert set(by_operation) == {"op-drill", "op-b"}
         for op_id in samples:

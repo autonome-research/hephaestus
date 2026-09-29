@@ -144,6 +144,9 @@ def run_bounded_pass(
     proc = ctx.Process(target=child, args=(write_end, *args))
     proc.start()
     write_end.close()
+    if time.monotonic() >= absolute_deadline:
+        _kill_and_reap(proc, parent, kill_process_group=kill_process_group)
+        return BoundedPassOutcome(terminal=None, died=False, exit_code=proc.exitcode)
     return supervise(
         proc,
         parent,
@@ -292,20 +295,22 @@ def _supervise_with_killable_receive(
     absolute_deadline = time.monotonic() + timeout_s if deadline is None else deadline
     terminal: tuple[str, Any] | None = None
     died = False
+    reader_closed = False
 
     def reader() -> None:
         try:
             while True:
                 inbox.put(("message", parent.recv()))
-        except (EOFError, OSError) as exc:
+        except BaseException as exc:
             inbox.put(("closed", exc))
 
     threading.Thread(target=reader, name="bounded-pass-recv", daemon=True).start()
 
     def consume(item: tuple[str, Any]) -> bool:
-        nonlocal terminal
+        nonlocal reader_closed, terminal
         state, value = item
         if state != "message":
+            reader_closed = True
             return False
         kind, payload = value
         if on_message(str(kind), payload):
@@ -320,25 +325,37 @@ def _supervise_with_killable_receive(
                 item = inbox.get(timeout=min(poll_s, remaining))
             except queue.Empty:
                 if not proc.is_alive():
-                    drain_until = min(absolute_deadline, time.monotonic() + poll_s * 4)
-                    while terminal is None and time.monotonic() < drain_until:
+                    if reader_closed:
+                        died = terminal is None
+                        break
+                    # A complete message can still be deserializing in the
+                    # receiver after its sender exited. Keep it eligible until
+                    # the caller's absolute deadline; EOF/malformed input wakes
+                    # this loop through the explicit ``closed`` item.
+                    while terminal is None and time.monotonic() < absolute_deadline:
                         try:
-                            wait = min(poll_s, drain_until - time.monotonic())
-                            consume(inbox.get(timeout=wait))
+                            wait = min(poll_s, absolute_deadline - time.monotonic())
+                            pending = inbox.get(timeout=wait)
                         except queue.Empty:
-                            pass
+                            continue
+                        if pending[0] == "closed":
+                            break
+                        consume(pending)
                     died = terminal is None
                     break
                 continue
-            if item[0] == "closed" and terminal is None and not proc.is_alive():
+            consume(item)
+            if reader_closed and terminal is None and not proc.is_alive():
                 died = True
                 break
-            consume(item)
 
-        # Retain complete messages queued in the final scheduling window. A
-        # partial frame stays confined to the daemon reader and cannot delay
-        # group termination or the caller's return.
-        while terminal is None:
+        # Drain only the queue snapshot that is already complete *and* only
+        # while budget remains. A producer cannot extend this loop by streaming
+        # behind it, and callbacks never begin after the absolute deadline.
+        queued = inbox.qsize()
+        for _ in range(queued):
+            if terminal is not None or time.monotonic() >= absolute_deadline:
+                break
             try:
                 consume(inbox.get_nowait())
             except queue.Empty:
