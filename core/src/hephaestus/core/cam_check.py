@@ -2099,6 +2099,15 @@ def projected_statuses(store: OpStore) -> tuple[Mapping[str, JSONValue], ...] | 
 # one killable whole-check boundary (§5.8)
 
 
+@dataclass(frozen=True)
+class _CamProgress:
+    """Private streamed facts plus supervision-only completion metadata."""
+
+    status: ProgramStatus
+    check_complete: bool = False
+    simulation_ops: tuple[Mapping[str, JSONValue], ...] = ()
+
+
 def _cam_check_child(conn: Any, request: Mapping[str, Any]) -> None:  # pragma: no cover
     """Run capture through publication/return authority in one process group."""
     os.setsid()
@@ -2123,7 +2132,27 @@ def _cam_check_child(conn: Any, request: Mapping[str, Any]) -> None:  # pragma: 
             Path(pid_file).write_text(str(os.getpid()), encoding="utf-8")
 
         def report(status: ProgramStatus) -> None:
-            conn.send(("progress", status))
+            # Completion and simulation-progress fields are transport facts,
+            # never part of the public §5.9 record. Strip them before the
+            # process boundary and carry them in a private envelope instead.
+            records = dict(status.records)
+            check_complete = bool(records.pop("_check_complete", False))
+            raw_ops = records.pop("_timeout_ops", [])
+            simulation_ops = (
+                tuple(cast("Mapping[str, JSONValue]", op) for op in raw_ops if isinstance(op, dict))
+                if isinstance(raw_ops, list)
+                else ()
+            )
+            conn.send(
+                (
+                    "progress",
+                    _CamProgress(
+                        status=replace(status, records=records),
+                        check_complete=check_complete,
+                        simulation_ops=simulation_ops,
+                    ),
+                )
+            )
 
         with open_store(layout) as store:
             _native_fault_delay(
@@ -2222,7 +2251,14 @@ def _cam_check_child(conn: Any, request: Mapping[str, Any]) -> None:  # pragma: 
         conn.close()
 
 
-def _timeout_status(status: ProgramStatus | None, setup_id: str, timeout_s: float) -> ProgramStatus:
+def _timeout_status(
+    status: ProgramStatus | None,
+    setup_id: str,
+    timeout_s: float,
+    *,
+    check_complete: bool = False,
+    sim_ops: tuple[Mapping[str, JSONValue], ...] = (),
+) -> ProgramStatus:
     cheap: dict[str, JSONValue] = {}
     if status is not None:
         cheap = {
@@ -2238,18 +2274,9 @@ def _timeout_status(status: ProgramStatus | None, setup_id: str, timeout_s: floa
                 if "feeds" in op
             ],
         }
-    sim_ops: tuple[Mapping[str, JSONValue], ...] = ()
     clean_records: Mapping[str, JSONValue] | None = None
-    check_complete = False
     if status is not None:
-        clean = dict(status.records)
-        check_complete = bool(clean.pop("_check_complete", False))
-        raw_ops = clean.pop("_timeout_ops", [])
-        if isinstance(raw_ops, list):
-            sim_ops = tuple(
-                cast("Mapping[str, JSONValue]", op) for op in raw_ops if isinstance(op, dict)
-            )
-        clean_records = clean
+        clean_records = dict(status.records)
     if check_complete:
         lost = ("publication", "return_authority")
     elif sim_ops:
@@ -2290,13 +2317,18 @@ def _run_cam_request(request: dict[str, Any], *, timeout_s: float) -> Any:
     deadline = time.monotonic() + timeout_s
     request["deadline"] = deadline
     progress: dict[str, ProgramStatus] = {}
+    progress_complete: dict[str, bool] = {}
+    progress_ops: dict[str, tuple[Mapping[str, JSONValue], ...]] = {}
     terminal: tuple[str, Any] | None = None
 
     def receive(kind: str, payload: Any) -> bool:
         nonlocal terminal
         if kind == "progress":
-            status = cast("ProgramStatus", payload)
+            streamed = cast("_CamProgress", payload)
+            status = streamed.status
             progress[status.setup_id] = status
+            progress_complete[status.setup_id] = streamed.check_complete
+            progress_ops[status.setup_id] = streamed.simulation_ops
             return False
         terminal = (kind, payload)
         return True
@@ -2333,41 +2365,61 @@ def _run_cam_request(request: dict[str, Any], *, timeout_s: float) -> Any:
 
     requested = str(request.get("setup_id", "<all>"))
     if outcome.died:
-        status = progress.get(requested)
-        cheap: dict[str, JSONValue] = {}
-        if status is not None:
-            cheap = {
-                "coverage": None if status.coverage is None else status.coverage.verdict,
-                "round_trip": None if status.round_trip is None else status.round_trip.verdict,
-                "moves": sum(int(op.get("moves", 0)) for op in status.operations),
+
+        def died_status(status: ProgramStatus | None, setup_id: str) -> ProgramStatus:
+            cheap: dict[str, JSONValue] = {}
+            if status is not None:
+                cheap = {
+                    "coverage": None if status.coverage is None else status.coverage.verdict,
+                    "round_trip": (
+                        None if status.round_trip is None else status.round_trip.verdict
+                    ),
+                    "moves": sum(int(cast("int", op.get("moves", 0))) for op in status.operations),
+                }
+            message = f"CAM check process died (exit code {outcome.exit_code})"
+            refusal: Mapping[str, JSONValue] = {
+                "reason": "cam_sim_child_died",
+                "message": message,
+                "data": {
+                    "exit_code": outcome.exit_code,
+                    "cheap": cheap,
+                    "lost": ["terminal_result", "publication", "return_authority"],
+                    "progress_is_historical": True,
+                },
             }
-        refusal: Mapping[str, JSONValue] = {
-            "reason": "cam_sim_child_died",
-            "message": f"CAM check process died (exit code {outcome.exit_code})",
-            "data": {"exit_code": outcome.exit_code, "cheap": cheap},
-        }
-        dead = (
-            ProgramStatus(
-                setup_id=requested,
-                state="unresolvable",
-                refusals=(refusal,),
-                reason="cam_sim_child_died",
-                detail=str(refusal["message"]),
-            )
-            if status is None
-            else replace(
+            if status is None:
+                return ProgramStatus(
+                    setup_id=setup_id,
+                    state="unresolvable",
+                    refusals=(refusal,),
+                    reason="cam_sim_child_died",
+                    detail=message,
+                )
+            # Retain every measured field byte-for-byte, but make the lost
+            # terminal/publication authority explicit. Streamed progress is
+            # historical evidence, never a live successful result.
+            return replace(
                 status,
-                collision=status.collision,
-                simulation=status.simulation,
+                state="unresolvable",
                 refusals=(*status.refusals, refusal),
+                reason="cam_sim_child_died",
+                detail=message,
             )
-        )
+
         if request["kind"] == "setup":
-            return dead
-        rows = tuple(progress.values()) or (dead,)
+            return died_status(progress.get(requested), requested)
+        rows = tuple(died_status(status, setup_id) for setup_id, status in progress.items())
+        if not rows:
+            rows = (died_status(None, requested),)
         return rows, request.get("setup_ids") is not None
 
-    timed = _timeout_status(progress.get(requested), requested, timeout_s)
+    timed = _timeout_status(
+        progress.get(requested),
+        requested,
+        timeout_s,
+        check_complete=progress_complete.get(requested, False),
+        sim_ops=progress_ops.get(requested, ()),
+    )
     if request.get("raise_timeout"):
         refusal = timed.refusals[-1]
         raise CamSimTimeout(
@@ -2386,7 +2438,16 @@ def _run_cam_request(request: dict[str, Any], *, timeout_s: float) -> Any:
     rows = tuple(progress.values())
     if rows:
         last = rows[-1]
-        rows = (*rows[:-1], _timeout_status(last, last.setup_id, timeout_s))
+        rows = (
+            *rows[:-1],
+            _timeout_status(
+                last,
+                last.setup_id,
+                timeout_s,
+                check_complete=progress_complete.get(last.setup_id, False),
+                sim_ops=progress_ops.get(last.setup_id, ()),
+            ),
+        )
     else:
         rows = (timed,)
     return rows, request.get("setup_ids") is not None

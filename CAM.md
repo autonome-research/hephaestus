@@ -1149,15 +1149,22 @@ at `core/src/hephaestus/core/project_compare.py:82-85` and `MOTION_TIMEOUT_S` at
 worker startup and includes capture, immutable loading, resolution, generation,
 grids, scene construction, placement/collision, removal, serialization,
 projection and final return authority. The parent performs no CAM geometry or
-publication and supervises through `core.executor.bounded_pass`; on a ceiling it
-kills the process group and reaps its owned leader, so nested native work cannot
-survive or publish late (an orphaned descendant may briefly remain as a
-non-running zombie until init reaps it). Cheap facts — coverage, round-trip, move
+publication and supervises through `core.executor.bounded_pass`; a dedicated
+contained guardian adopts, kills and reaps the owned worker tree on a ceiling,
+so nested native work cannot survive, remain as a zombie or publish late. The
+application process never becomes a subreaper and unrelated children are never
+eligible for that guardian's waits. Cheap facts — coverage, round-trip, move
 count, per-op feed sources
 — are streamed **first**, so a ceiling kill still returns everything already
 measured. A timeout is the named refusal `cam_sim_timeout` carrying available
-progress and naming unfinished phases. Inside a `CHECKS` predicate, a CAM timeout
-makes that check `unverifiable` — "not a pass and not a crash" (`COMPARE.md` §5).
+progress and naming unfinished phases. If the whole-check worker dies before a
+terminal result, every streamed setup is historical numerical evidence only:
+its measured fields remain unchanged, but its state is `unresolvable` with
+`cam_sim_child_died`, and it has neither publication nor return authority. A
+death before any progress produces the same blocking refusal for `<all>`.
+Completion and timeout bookkeeping remain private transport facts and never
+appear in a public program row. Inside a `CHECKS` predicate, a CAM timeout makes
+that check `unverifiable` — "not a pass and not a crash" (`COMPARE.md` §5).
 
 **The open risk, stated rather than hidden.** `COMPARE.md` §5 records the
 measurement: "one editing sample held a core for ~19 h; five of six live-run

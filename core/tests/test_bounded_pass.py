@@ -137,6 +137,16 @@ def _assert_child_dead(pid_file: Path) -> None:
         os.kill(pid, 0)
 
 
+def _child_subreaper_state() -> int:
+    """Read Linux subreaper state without changing this pytest process."""
+    import ctypes
+
+    value = ctypes.c_int()
+    libc = ctypes.CDLL(None, use_errno=True)
+    assert libc.prctl(37, ctypes.byref(value), 0, 0, 0) == 0
+    return value.value
+
+
 def test_a_terminal_message_is_returned_and_the_child_is_reaped() -> None:
     outcome = run_bounded_pass(
         _answering_child, ("hello",), timeout_s=30.0, on_message=_terminal_on("done")
@@ -241,27 +251,32 @@ def test_streaming_cannot_extend_the_final_deadline_drain() -> None:
 
 def test_a_dead_group_leader_cannot_leave_a_running_descendant(tmp_path: Path) -> None:
     descendant_pid_file = tmp_path / "descendant.pid"
-    outcome = run_bounded_pass(
-        _dead_group_leader_child,
-        (str(descendant_pid_file),),
-        timeout_s=5.0,
-        on_message=_terminal_on("done"),
-        kill_process_group=True,
-    )
+    before = _child_subreaper_state()
+    unrelated = subprocess.Popen([sys.executable, "-c", "raise SystemExit(23)"])
+    try:
+        outcome = run_bounded_pass(
+            _dead_group_leader_child,
+            (str(descendant_pid_file),),
+            timeout_s=5.0,
+            on_message=_terminal_on("done"),
+            kill_process_group=True,
+        )
+    finally:
+        unrelated_exit = unrelated.wait(timeout=5.0)
+    assert _child_subreaper_state() == before == 0
+    assert unrelated_exit == 23, "the dedicated guardian must not reap an unrelated child"
     assert outcome.died is True
     assert outcome.exit_code == 19
     pid = int(descendant_pid_file.read_text(encoding="utf-8"))
     deadline = time.monotonic() + 2.0
     while time.monotonic() < deadline:
         try:
-            state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").split()[2]
-        except FileNotFoundError:
-            break
-        if state == "Z":
+            os.kill(pid, 0)
+        except ProcessLookupError:
             break
         time.sleep(0.01)
     else:
-        pytest.fail(f"descendant {pid} remained running after group-leader death")
+        pytest.fail(f"descendant {pid} remained in the process table after group-leader death")
 
 
 def test_a_silent_child_is_killed_at_the_ceiling_and_reaped(tmp_path: Path) -> None:
@@ -320,7 +335,7 @@ class _FakeProc:
         self.killed = False
 
     def is_alive(self) -> bool:
-        return self._clock.now < self._alive_until
+        return not self.killed and self._clock.now < self._alive_until
 
     def kill(self) -> None:
         self.killed = True
