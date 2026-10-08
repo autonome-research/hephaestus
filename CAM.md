@@ -1155,9 +1155,13 @@ surviving application parent is the finite fallback owner: under a refcounted
 Linux child-subreaper lease it retains independently registered worker identity,
 terminates and reaps only that worker group if the guardian dies, and restores
 the caller's prior subreaper policy after the last concurrent bounded request.
-No broad wait may steal an unrelated child. This is a Linux ownership guarantee,
-not macOS evidence. Cheap facts — coverage, round-trip, move count, per-op feed
-sources — are streamed **first**, so a ceiling kill still returns everything
+The worker leader is reaped **last**, after adopted same-group descendants: its
+unreaped PID is the ownership anchor that prevents the numeric process-group id
+from being recycled during cleanup. A stale PID/start registration therefore
+authorizes no signal at all. No broad wait may steal an unrelated child. This is
+a Linux ownership guarantee, not macOS evidence. Cheap facts — coverage,
+round-trip, move count, per-op feed sources — are streamed **first**, so a
+ceiling kill still returns everything
 already measured.
 
 For a whole-program request, capture also streams a private ordered setup census
@@ -1174,15 +1178,26 @@ explicitly loses current return authority and performs no unbounded parent-side
 recensus.
 
 A timeout is the named refusal `cam_sim_timeout` carrying available progress and
-naming unfinished phases. If the whole-check worker dies before a terminal
-result, every streamed setup is historical numerical evidence only: its measured
-fields remain unchanged, but its state is `unresolvable` with
+naming unfinished phases. If the whole-check worker dies before durable terminal
+acceptance, every streamed setup is historical numerical evidence only: its
+measured fields remain unchanged, but its state is `unresolvable` with
 `cam_sim_child_died`, and it has neither publication nor return authority. A
 death before census or progress produces the same blocking death refusal plus
-the explicit census-unavailable refusal. Completion, census and timeout
-bookkeeping remain private transport facts and never appear as public record
-markers. Inside a `CHECKS` predicate, a CAM timeout makes
-that check `unverifiable` — "not a pass and not a crash" (`COMPARE.md` §5).
+the explicit census-unavailable refusal.
+
+Full-run projection uses a coherent durable completion protocol. Final
+`current_statuses(..., complete=True)` rows are prepared first. An immutable
+completion record binds one private request id to those exact canonical status
+bytes; the project-state pointer CAS that installs a `ProgramProjection`
+referencing both is the single terminal-acceptance and live-visibility point. A
+crash before that CAS leaves the previous valid projection untouched. A lost
+pipe acknowledgement after it is recovered only by matching that exact durable
+request/status binding, never from streamed progress or from another concurrent
+request. Missing, corrupt or legacy completion evidence leaves status bytes
+readable as historical facts but marks them stale and blocking. Completion,
+census and timeout bookkeeping remain private transport facts and never appear
+as public record markers. Inside a `CHECKS` predicate, a CAM timeout makes that
+check `unverifiable` — "not a pass and not a crash" (`COMPARE.md` §5).
 
 **The open risk, stated rather than hidden.** `COMPARE.md` §5 records the
 measurement: "one editing sample held a core for ~19 h; five of six live-run

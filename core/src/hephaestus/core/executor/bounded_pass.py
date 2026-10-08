@@ -404,27 +404,75 @@ def _enable_child_subreaper() -> None:
         raise OSError(error, os.strerror(error))
 
 
-def _signal_worker_group(worker: Any) -> None:
-    """Terminate the owned worker group across its ``setsid`` startup race."""
+def _owned_pid_exited(pid: int) -> bool:
+    """Observe an owned child exit without reaping its PID ownership anchor."""
     try:
-        os.killpg(worker.pid, signal.SIGKILL)
-    except (AttributeError, ProcessLookupError):
-        if worker.is_alive():
-            worker.kill()
+        result = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    except ChildProcessError:
+        return True
+    return result is not None
 
 
-def _reap_adopted_children(deadline: float) -> bool:
-    """Reap only children adopted by this otherwise childless guardian."""
-    while True:
+def _wait_owned_pid_stopped_or_exited(pid: int, deadline: float) -> None:
+    """Wait until SIGSTOP has closed the worker's process-group race."""
+    while time.monotonic() < deadline:
         try:
-            pid, _status = os.waitpid(-1, os.WNOHANG)
+            result = os.waitid(
+                os.P_PID,
+                pid,
+                os.WSTOPPED | os.WEXITED | os.WNOHANG | os.WNOWAIT,
+            )
         except ChildProcessError:
-            return True
-        if pid > 0:
-            continue
-        if time.monotonic() >= deadline:
-            return False
+            return
+        if result is not None:
+            return
+        time.sleep(0.001)
+    raise RuntimeError(f"bounded worker {pid} did not stop inside the fixed wait")
+
+
+def _wait_owned_pid_exit(pid: int, deadline: float) -> None:
+    """Wait boundedly for an owned child to become an unreaped zombie."""
+    while time.monotonic() < deadline:
+        if _owned_pid_exited(pid):
+            return
         time.sleep(0.01)
+    raise RuntimeError(f"bounded worker {pid} did not exit inside the fixed wait")
+
+
+def _stop_and_kill_owned_worker(pid: int, deadline: float, *, pidfd: int | None = None) -> int:
+    """Freeze the exact leader, resolve stable pgrp identity, then kill it."""
+    with suppress(ProcessLookupError):
+        _pidfd_signal(pidfd, pid, signal.SIGSTOP)
+    _wait_owned_pid_stopped_or_exited(pid, deadline)
+    try:
+        pgid = os.getpgid(pid)
+    except ProcessLookupError:
+        pgid = pid
+    if pgid == pid:
+        with suppress(ProcessLookupError):
+            os.killpg(pid, signal.SIGKILL)
+    with suppress(ProcessLookupError):
+        _pidfd_signal(pidfd, pid, signal.SIGKILL)
+    return pgid
+
+
+def _child_pids(pid: int) -> tuple[int, ...]:
+    """Linux direct-child census used for narrow adopted-descendant reaping."""
+    try:
+        text = Path(f"/proc/{pid}/task/{pid}/children").read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ()
+    return tuple(int(item) for item in text.split()) if text else ()
+
+
+def _process_group(pid: int) -> int | None:
+    """Read one process's group without confusing spaces in ``comm``."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    fields = stat.rsplit(")", 1)[1].split()
+    return int(fields[2])
 
 
 def _exit_like_worker(exit_code: int | None) -> None:
@@ -458,14 +506,20 @@ def _registered_worker(
 
 
 def _guardian_cleanup_worker(worker: Any) -> int | None:
-    """Kill and reap the guardian's owned group; return the leader status."""
-    _signal_worker_group(worker)
-    worker.join(REAP_TIMEOUT_S)
-    if worker.is_alive():
-        raise RuntimeError("bounded worker did not stop inside guardian cleanup")
-    _signal_worker_group(worker)
-    if not _reap_adopted_children(time.monotonic() + REAP_TIMEOUT_S):
-        raise RuntimeError("bounded descendants were not reaped inside guardian cleanup")
+    """Kill the owned group, drain descendants, and reap its leader last."""
+    deadline = time.monotonic() + REAP_TIMEOUT_S
+    pgid = _stop_and_kill_owned_worker(worker.pid, deadline)
+    _wait_owned_pid_exit(worker.pid, deadline)
+    # The leader is now an unreaped identity anchor. A second group signal is
+    # therefore still ownership-safe and catches descendants after leader
+    # death; then only adopted members of that exact group are reaped.
+    if pgid == worker.pid:
+        with suppress(ProcessLookupError):
+            os.killpg(worker.pid, signal.SIGKILL)
+        _reap_owned_group(worker.pid, deadline)
+    worker.join(max(0.0, deadline - time.monotonic()))
+    if worker.exitcode is None:
+        raise RuntimeError("bounded worker was not reaped inside guardian cleanup")
     return worker.exitcode
 
 
@@ -501,14 +555,13 @@ def _reaping_guardian(
         worker.start()
         registration.close()
         write_end.close()
-        while worker.is_alive():
+        while not _owned_pid_exited(worker.pid):
             try:
                 if control.poll(POLL_S):
                     control.recv()
                     break
             except (EOFError, OSError):
                 break
-            worker.join(POLL_S)
         exit_code = _guardian_cleanup_worker(worker)
         cleanup_ack.send(("cleanup_complete", worker.pid))
         cleanup_ack.close()
@@ -559,13 +612,29 @@ def _wait_owned_pid(pid: int, deadline: float) -> None:
 
 
 def _reap_owned_group(pgid: int, deadline: float) -> None:
-    """Reap adopted children in one owned group, never an unrelated child."""
+    """Reap adopted same-group descendants while preserving the leader.
+
+    The caller is a subreaper. It enumerates only its direct children, verifies
+    each candidate's current process group, and waits that exact PID. The PID
+    equal to ``pgid`` is deliberately excluded: retaining that zombie until
+    this function returns prevents both PID and process-group reuse during the
+    destructive signal/reap interval.
+    """
+    owner = os.getpid()
     while time.monotonic() < deadline:
-        try:
-            pid, _status = os.waitpid(-pgid, os.WNOHANG)
-        except ChildProcessError:
+        owned = tuple(
+            pid for pid in _child_pids(owner) if pid != pgid and _process_group(pid) == pgid
+        )
+        if not owned:
             return
-        if pid == 0:
+        progressed = False
+        for pid in owned:
+            try:
+                waited, _status = os.waitpid(pid, os.WNOHANG)
+            except ChildProcessError:
+                continue
+            progressed = progressed or waited == pid
+        if not progressed:
             time.sleep(0.01)
     raise RuntimeError(f"bounded process group {pgid} was not reaped inside the fixed wait")
 
@@ -598,26 +667,17 @@ def _parent_cleanup_registered_worker(identity: tuple[int, str], deadline: float
         same_identity = False
 
     try:
-        if same_identity:
-            with suppress(ProcessLookupError):
-                _pidfd_signal(pidfd, pid, signal.SIGSTOP)
-            try:
-                pgid = os.getpgid(pid)
-            except ProcessLookupError:
-                pgid = pid
-            if pgid == pid:
-                with suppress(ProcessLookupError):
-                    os.killpg(pid, signal.SIGKILL)
-            with suppress(ProcessLookupError):
-                _pidfd_signal(pidfd, pid, signal.SIGKILL)
-        else:
-            # A group id cannot be recycled while old members remain. This catches
-            # descendants after leader death without signalling a recycled leader.
-            with suppress(ProcessLookupError):
-                os.killpg(pid, signal.SIGKILL)
-
+        if not same_identity:
+            # Staleness is evidence that this numeric identity is no longer
+            # ours, never authority over its current PID or process group. The
+            # leader-last cleanup invariant guarantees that a legitimately
+            # reaped worker had no same-group descendants left behind.
+            return
+        pgid = _stop_and_kill_owned_worker(pid, deadline, pidfd=pidfd)
+        _wait_owned_pid_exit(pid, deadline)
+        if pgid == pid:
+            _reap_owned_group(pid, deadline)
         _wait_owned_pid(pid, deadline)
-        _reap_owned_group(pid, deadline)
     finally:
         if pidfd is not None:
             os.close(pidfd)

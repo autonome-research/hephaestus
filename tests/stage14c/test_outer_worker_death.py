@@ -252,9 +252,10 @@ def test_guardian_death_during_publication_delay_kills_worker_and_cannot_publish
     assert Publisher(layout, store).projections.state().program is not None
 
 
-def test_full_program_death_after_publication_still_blocks_every_returned_row(
+def test_death_after_durable_completion_recovers_the_exact_authoritative_result(
     bench_copy: Any, tmp_path: Path
 ) -> None:
+    """A lost pipe acknowledgement cannot contradict an accepted durable commit."""
     layout, store = bench_copy
     cam = CamState(layout, store)
     declare_drill_setup(cam)
@@ -268,12 +269,41 @@ def test_full_program_death_after_publication_still_blocks_every_returned_row(
         )
     assert not partial
     assert [status.setup_id for status in statuses] == ["s-op1", "s-op2"]
-    for row in (status.to_json() for status in statuses):
-        _assert_dead_refusal(row)
-        assert row["simulation"]["verdict"] == "matches_at_samples"
-        assert row["collision"]["verdict"] == "no_collision_at_samples_in_declared_scene"
+    assert all(not status.blocking() for status in statuses)
+    projection = Publisher(layout, store).projections.state().program
+    projected = cam_check.projected_statuses(store)
+    assert projection is not None
+    assert projection.request_id and projection.completion_blob
+    assert "completion_evidence_unavailable" not in projection.stale
+    assert projected == tuple(status.to_json() for status in statuses)
+    assert not program_review_findings(projected)
     with pytest.raises(ProcessLookupError):
         os.kill(killed[0], 0)
+
+
+def test_failed_precommit_request_preserves_the_prior_valid_projection(
+    bench_copy: Any, tmp_path: Path
+) -> None:
+    """A failed replacement never erases an earlier authoritative full run."""
+    layout, store = bench_copy
+    declare_drill_setup(CamState(layout, store))
+    healthy, partial = cam_check.check_program(layout, store, timeout_s=30.0)
+    assert not partial and not healthy[0].blocking()
+    before = Publisher(layout, store).projections.state().program
+    assert before is not None
+
+    with _kill_outer_worker(tmp_path, "publication") as (fault, _killed):
+        failed, failed_partial = cam_check.check_program(
+            layout,
+            store,
+            timeout_s=30.0,
+            fault=fault,
+        )
+    assert not failed_partial
+    _assert_dead_refusal(failed[0].to_json())
+    after = Publisher(layout, store).projections.state().program
+    assert after == before
+    assert not program_review_findings(cam_check.projected_statuses(store))
 
 
 def test_setup_outer_death_after_complete_progress_is_not_live_success(

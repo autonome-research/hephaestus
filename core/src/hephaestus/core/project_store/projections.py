@@ -30,7 +30,7 @@ from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager
 from hephaestus.core.project_store.store import blob_hash_of_ref
 from opstore.types import JSONValue
 
-from opstore import OpStore, canonical_json
+from opstore import OpStore, canonical_json, sha256_bytes
 
 __all__ = [
     "PROJECT_SNAPSHOT_REF_PREFIX",
@@ -367,10 +367,17 @@ class ProgramProjection:
     parts: Mapping[str, str] = field(default_factory=dict[str, str])
     stale: tuple[str, ...] = ()
     input_refs: Mapping[str, JSONValue] = field(default_factory=dict[str, JSONValue])
+    #: Private request identity and immutable completion evidence. Their
+    #: validated binding is what distinguishes a terminally accepted projection
+    #: from preterminal measurement bytes.
+    request_id: str = ""
+    completion_blob: str = ""
 
     def to_json(self) -> dict[str, JSONValue]:
         return {
             "statuses_blob": self.statuses_blob,
+            "completion_blob": self.completion_blob,
+            "request_id": self.request_id,
             "setup_generation": self.setup_generation,
             "operation_generation": self.operation_generation,
             "input_refs": dict(self.input_refs),
@@ -409,6 +416,10 @@ class ProgramProjection:
             stale = tuple(
                 item for item in cast("list[JSONValue]", stale_raw) if isinstance(item, str)
             )
+        request_id = data.get("request_id", "")
+        completion_blob = data.get("completion_blob", "")
+        if not isinstance(request_id, str) or not isinstance(completion_blob, str):
+            raise ValidationError("program completion identity must be strings", kind="contract")
         return cls(
             statuses_blob=statuses_blob,
             setup_generation=setup_generation,
@@ -417,7 +428,36 @@ class ProgramProjection:
             parts=parts,
             stale=stale,
             input_refs=cast("Mapping[str, JSONValue]", data.get("input_refs", {})),
+            request_id=request_id,
+            completion_blob=completion_blob,
         )
+
+
+def _program_completion_valid(store: OpStore, program: ProgramProjection) -> bool:
+    """Whether immutable completion bytes authorize this exact projection."""
+    if not program.request_id or not program.completion_blob:
+        return False
+    try:
+        evidence_bytes = store.blobs.get(program.completion_blob)
+        statuses_bytes = store.blobs.get(program.statuses_blob)
+        if sha256_bytes(evidence_bytes) != program.completion_blob:
+            return False
+        if sha256_bytes(statuses_bytes) != program.statuses_blob:
+            return False
+        evidence_raw: object = json.loads(evidence_bytes.decode("utf-8"))
+        statuses: object = json.loads(statuses_bytes.decode("utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return False
+    if not isinstance(evidence_raw, dict):
+        return False
+    evidence = cast("dict[str, object]", evidence_raw)
+    return (
+        evidence.get("version") == 1
+        and evidence.get("request_id") == program.request_id
+        and evidence.get("statuses_blob") == program.statuses_blob
+        and evidence.get("complete") is True
+        and isinstance(statuses, list)
+    )
 
 
 @dataclass(frozen=True)
@@ -610,6 +650,8 @@ class Projections:
         # project. This is the GC edge Gate G14C clause 17 pins.
         if new_state.program is not None:
             self._store.gc.link(blob, new_state.program.statuses_blob)
+            if new_state.program.completion_blob:
+                self._store.gc.link(blob, new_state.program.completion_blob)
         self._store.blobs.cas_swap(STATE_POINTER, expected_pointer, blob)
         return blob
 
@@ -619,11 +661,13 @@ class Projections:
         if state.program is not None:
             from hephaestus.core.project_store.cam_snapshot import stale_inputs
 
-            stale = (
+            stale = set(
                 stale_inputs(self._store, state.program.input_refs)
                 if state.program.input_refs
                 else ("incomplete_input_epoch",)
             )
+            if not _program_completion_valid(self._store, state.program):
+                stale.add("completion_evidence_unavailable")
             state = replace(
                 state,
                 program=replace(state.program, stale=tuple(sorted({*state.program.stale, *stale}))),

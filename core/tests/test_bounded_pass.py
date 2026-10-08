@@ -467,6 +467,34 @@ def test_concurrent_owned_trees_share_and_restore_parent_fallback_ownership(
     assert not any(thread.name == "bounded-pass-recv" for thread in threading.enumerate())
 
 
+def test_stale_registered_identity_never_signals_a_recycled_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lost cleanup acknowledgement is not authority over a reused pgid."""
+    import hephaestus.core.executor.bounded_pass as bounded
+
+    signals: list[tuple[int, signal.Signals]] = []
+
+    def recycled_identity(_pid: int) -> str:
+        return "new-start"
+
+    def record_signal(pgid: int, signum: signal.Signals) -> None:
+        signals.append((pgid, signum))
+
+    monkeypatch.setattr(bounded, "_worker_start_identity", recycled_identity)
+    monkeypatch.setattr(
+        bounded.os,  # pyright: ignore[reportPrivateImportUsage]
+        "killpg",
+        record_signal,
+    )
+
+    bounded._parent_cleanup_registered_worker(  # pyright: ignore[reportPrivateUsage]
+        (4242, "old-start"), time.monotonic() + 1.0
+    )
+
+    assert signals == []
+
+
 # ==========================================================================
 # supervise: the two timing-sensitive properties, driven by a scripted fake
 

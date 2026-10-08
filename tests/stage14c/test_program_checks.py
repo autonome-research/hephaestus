@@ -22,11 +22,13 @@ false) claim about the project.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from _g14c import build_part, check_kwargs, declare_drill_setup
+from hephaestus.agent_bridge.review import program_review_findings
 from hephaestus.core.cam_check import (
     CamSimTimeout,
     SnapshotProgramContext,
@@ -39,6 +41,8 @@ from hephaestus.core.project_store.cam import CamState
 from hephaestus.core.project_store.locks import LockManager
 from hephaestus.core.project_store.projections import STATE_POINTER, Projections
 from hephaestus.core.project_store.publication import Publisher
+
+from opstore import canonical_json
 
 
 def _snapshot_ref(layout: Any, store: Any) -> str:
@@ -201,6 +205,68 @@ def test_the_projection_restales_on_rebuild_and_the_gc_edge_keeps_it_readable(
     assert (new_state_blob, statuses_blob) in store.gc.links()
     recorded = projected_statuses(store)
     assert recorded is not None and recorded[0]["setup"] == "s-op1"
+
+
+def test_missing_or_corrupt_completion_evidence_blocks_live_projection(
+    bench_copy: tuple[Any, Any],
+) -> None:
+    """Status history stays readable, but only exact completion bytes authorize it."""
+    layout, store = bench_copy
+    declare_drill_setup(CamState(layout, store))
+    statuses, partial = check_program(layout, store, None, **check_kwargs())
+    assert not partial and not statuses[0].blocking()
+
+    projections = Projections(store, locks=LockManager(store))
+    original = projections.state().program
+    assert original is not None and original.completion_blob
+    completion_path = store.blobs.path_for(original.completion_blob)
+    exact = completion_path.read_bytes()
+    try:
+        completion_path.write_bytes(b"corrupt completion evidence\n")
+        corrupt = projections.state().program
+        assert corrupt is not None
+        assert "completion_evidence_unavailable" in corrupt.stale
+        projected = projected_statuses(store)
+        assert projected is not None
+        assert projected[0]["simulation"] == statuses[0].to_json()["simulation"]
+        assert program_review_findings(projected)
+    finally:
+        completion_path.write_bytes(exact)
+    repaired_projection = projections.state().program
+    assert repaired_projection is not None
+    assert "completion_evidence_unavailable" not in repaired_projection.stale
+
+    projections.record_program(replace(original, completion_blob=""))
+    missing = projected_statuses(store)
+    assert missing is not None
+    missing_stale = missing[0]["stale"]
+    assert isinstance(missing_stale, list)
+    assert "completion_evidence_unavailable" in missing_stale
+    assert program_review_findings(missing)
+
+    mismatched_blob = store.blobs.put(
+        canonical_json(
+            {
+                "version": 1,
+                "request_id": "another-request",
+                "statuses_blob": original.statuses_blob,
+                "complete": True,
+            }
+        ).encode("utf-8")
+    )
+    projections.record_program(replace(original, completion_blob=mismatched_blob))
+    mismatched = projected_statuses(store)
+    assert mismatched is not None
+    mismatched_stale = mismatched[0]["stale"]
+    assert isinstance(mismatched_stale, list)
+    assert "completion_evidence_unavailable" in mismatched_stale
+    assert program_review_findings(mismatched)
+
+    projections.record_program(original)
+    restored = projected_statuses(store)
+    assert restored is not None
+    assert restored[0] == statuses[0].to_json()
+    assert not program_review_findings(restored)
 
 
 def test_a_named_subset_is_evaluated_but_never_projected(

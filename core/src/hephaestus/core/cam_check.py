@@ -50,6 +50,7 @@ import math
 import os
 import tempfile
 import time
+import uuid
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -1958,6 +1959,8 @@ def _check_program_local(
     fault: Mapping[str, JSONValue] | None = None,
     progress: Callable[[ProgramStatus], None] | None = None,
     census: Callable[[tuple[str, ...], bool], None] | None = None,
+    prepared: Callable[[tuple[tuple[ProgramStatus, ...], bool]], None] | None = None,
+    request_id: str = "",
 ) -> tuple[tuple[ProgramStatus, ...], bool]:
     """``check_program(setup_ids?)``: every active setup's §5.9 record.
 
@@ -2018,6 +2021,11 @@ def _check_program_local(
         replace(status, records={**status.records, "input_refs": dict(resolver.input_refs)})
         for status in statuses
     )
+    # Prepare the candidate before either fault gate. Publication revalidates
+    # it under the authority locks and commits only these exact status bytes.
+    result = (current_statuses(layout, store, statuses, complete=not partial), partial)
+    if prepared is not None:
+        prepared(result)
     if record and not partial:
         _phase_gate(fault or {}, "publication")
         _native_fault_delay(
@@ -2025,9 +2033,23 @@ def _check_program_local(
             "slow_publication_native_s",
             entered_key="publication_entered_file",
         )
-        _project(store, cam, statuses, resolver, states, revision)
+        result = (
+            _project(
+                store,
+                cam,
+                result[0],
+                resolver,
+                states,
+                revision,
+                request_id=request_id,
+            ),
+            False,
+        )
     _phase_gate(fault or {}, "return")
-    return current_statuses(layout, store, statuses, complete=not partial), partial
+    # Preserve the established last-moment return boundary. A mutation after
+    # projection makes both the direct rows and the projection stale; it never
+    # turns prepared bytes into live success.
+    return current_statuses(layout, store, result[0], complete=not partial), partial
 
 
 def _project(
@@ -2037,7 +2059,9 @@ def _project(
     resolver: AnchorResolver,
     states: Mapping[str, CamLedgerState],
     revision: int,
-) -> None:
+    *,
+    request_id: str,
+) -> tuple[ProgramStatus, ...]:
     """Record one full run onto the program-status projection (§11 item 26)."""
     from hephaestus.core.cam_epoch import native_integrity, stale_epoch
     from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager, part_lock
@@ -2045,7 +2069,18 @@ def _project(
 
     document = canonical_json([status.to_json() for status in statuses]).encode("utf-8")
     blob = store.blobs.put(document)
+    completion_blob = store.blobs.put(
+        canonical_json(
+            {
+                "version": 1,
+                "request_id": request_id,
+                "statuses_blob": blob,
+                "complete": True,
+            }
+        ).encode("utf-8")
+    )
     store.gc.pin(blob)
+    store.gc.pin(completion_blob)
     if isinstance(resolver, _PinnedResolver):
         resolver.link_inputs(blob)
     locks = LockManager(store)
@@ -2057,6 +2092,15 @@ def _project(
         locks.holding(PROJECT_CONFIG_LOCK),
         locks.holding(*(part_lock(name) for name in sorted(layout.part_names()))),
     ):
+        stale = set(stale_epoch(layout, store, refs, native=native))
+        try:
+            active = {entry.id for entry in cam.setups.state().active}
+        except Exception:
+            active = set()
+            stale.add("declarations:setup:unavailable")
+        reported = {status.setup_id for status in statuses}
+        if active != reported:
+            stale.update(("declarations:setup", "declarations"))
         projections.record_program(
             ProgramProjection(
                 statuses_blob=blob,
@@ -2064,10 +2108,13 @@ def _project(
                 operation_generation=states["operation"].generation,
                 audit_revision=revision,
                 parts=resolver.artifact_refs(),
-                stale=stale_epoch(layout, store, refs, native=native),
+                stale=tuple(sorted(stale)),
                 input_refs=refs,
+                request_id=request_id,
+                completion_blob=completion_blob,
             )
         )
+    return statuses
 
 
 def projected_statuses(store: OpStore) -> tuple[Mapping[str, JSONValue], ...] | None:
@@ -2080,7 +2127,26 @@ def projected_statuses(store: OpStore) -> tuple[Mapping[str, JSONValue], ...] | 
     state = Projections(store, locks=LockManager(store)).state()
     if state.program is None:
         return None
-    raw = json.loads(store.blobs.get(state.program.statuses_blob).decode("utf-8"))
+    if not store.blobs.has(state.program.statuses_blob):
+        return (
+            ProgramStatus(
+                setup_id="<all>",
+                state="unresolvable",
+                stale=("completion_evidence_unavailable",),
+                detail="committed CAM status bytes are unavailable",
+            ).to_json(),
+        )
+    try:
+        raw = json.loads(store.blobs.get(state.program.statuses_blob).decode("utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return (
+            ProgramStatus(
+                setup_id="<all>",
+                state="unresolvable",
+                stale=("completion_evidence_unavailable",),
+                detail="committed CAM status bytes are corrupt",
+            ).to_json(),
+        )
     rows: tuple[Mapping[str, JSONValue], ...] = tuple(
         cast("Sequence[Mapping[str, JSONValue]]", raw)
     )
@@ -2150,6 +2216,9 @@ def _cam_check_child(conn: Any, request: Mapping[str, Any]) -> None:  # pragma: 
 
         def report_census(setup_ids: tuple[str, ...], partial: bool) -> None:
             conn.send(("census", _CamCensus(setup_ids=setup_ids, partial=partial)))
+
+        def report_prepared(result: tuple[tuple[ProgramStatus, ...], bool]) -> None:
+            conn.send(("prepared", (str(request.get("request_id", "")), result)))
 
         def report(status: ProgramStatus) -> None:
             # Completion and simulation-progress fields are transport facts,
@@ -2250,6 +2319,8 @@ def _cam_check_child(conn: Any, request: Mapping[str, Any]) -> None:  # pragma: 
                     fault=fault,
                     progress=report,
                     census=report_census,
+                    prepared=report_prepared,
+                    request_id=str(request.get("request_id", "")),
                 )
         conn.send(("result", result))
     except CamCheckError as exc:
@@ -2344,10 +2415,11 @@ def _run_cam_request(request: dict[str, Any], *, timeout_s: float) -> Any:
     progress_complete: dict[str, bool] = {}
     progress_ops: dict[str, tuple[Mapping[str, JSONValue], ...]] = {}
     census: _CamCensus | None = None
+    prepared: tuple[tuple[ProgramStatus, ...], bool] | None = None
     terminal: tuple[str, Any] | None = None
 
     def receive(kind: str, payload: Any) -> bool:
-        nonlocal census, terminal
+        nonlocal census, prepared, terminal
         if kind == "census":
             census = cast("_CamCensus", payload)
             return False
@@ -2357,6 +2429,13 @@ def _run_cam_request(request: dict[str, Any], *, timeout_s: float) -> Any:
             progress[status.setup_id] = status
             progress_complete[status.setup_id] = streamed.check_complete
             progress_ops[status.setup_id] = streamed.simulation_ops
+            return False
+        if kind == "prepared":
+            prepared_request_id, candidate = cast(
+                "tuple[str, tuple[tuple[ProgramStatus, ...], bool]]", payload
+            )
+            if prepared_request_id == request.get("request_id"):
+                prepared = candidate
             return False
         terminal = (kind, payload)
         return True
@@ -2390,6 +2469,38 @@ def _run_cam_request(request: dict[str, Any], *, timeout_s: float) -> Any:
             name, message = cast("tuple[str, str]", payload)
             raise RuntimeError(f"CAM check child raised {name}: {message}")
         return payload
+
+    # A full run whose result acknowledgement was lost after the projection
+    # CAS is complete, not failed. Recover only the exact prepared request from
+    # immutable completion evidence; no streamed progress or unrelated current
+    # projection can authorize this branch.
+    if (
+        request.get("kind") == "program"
+        and request.get("record", True)
+        and request.get("setup_ids") is None
+        and prepared is not None
+    ):
+        from hephaestus.core.project_store.layout import load_project, open_store
+        from hephaestus.core.project_store.locks import LockManager
+        from hephaestus.core.project_store.projections import Projections
+
+        from opstore import sha256_bytes
+
+        with open_store(load_project(Path(str(request["root"])))) as recovery_store:
+            projection = (
+                Projections(recovery_store, locks=LockManager(recovery_store)).state().program
+            )
+            if (
+                projection is not None
+                and projection.request_id == request.get("request_id")
+                and not projection.stale
+                and prepared[1] is False
+                and sha256_bytes(
+                    canonical_json([status.to_json() for status in prepared[0]]).encode("utf-8")
+                )
+                == projection.statuses_blob
+            ):
+                return prepared
 
     requested = str(request.get("setup_id", "<all>"))
 
@@ -2610,6 +2721,7 @@ def check_program(
                 "scratch": None if scratch is None else str(scratch),
                 "record": record,
                 "fault": dict(fault or {}),
+                "request_id": uuid.uuid4().hex,
             },
             timeout_s=ceiling,
         ),
