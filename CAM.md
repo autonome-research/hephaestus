@@ -1150,20 +1150,38 @@ worker startup and includes capture, immutable loading, resolution, generation,
 grids, scene construction, placement/collision, removal, serialization,
 projection and final return authority. The parent performs no CAM geometry or
 publication and supervises through `core.executor.bounded_pass`; a dedicated
-contained guardian adopts, kills and reaps the owned worker tree on a ceiling,
-so nested native work cannot survive, remain as a zombie or publish late. The
-application process never becomes a subreaper and unrelated children are never
-eligible for that guardian's waits. Cheap facts — coverage, round-trip, move
-count, per-op feed sources
-— are streamed **first**, so a ceiling kill still returns everything already
-measured. A timeout is the named refusal `cam_sim_timeout` carrying available
-progress and naming unfinished phases. If the whole-check worker dies before a
-terminal result, every streamed setup is historical numerical evidence only:
-its measured fields remain unchanged, but its state is `unresolvable` with
+contained guardian normally adopts, kills and reaps the owned worker tree. The
+surviving application parent is the finite fallback owner: under a refcounted
+Linux child-subreaper lease it retains independently registered worker identity,
+terminates and reaps only that worker group if the guardian dies, and restores
+the caller's prior subreaper policy after the last concurrent bounded request.
+No broad wait may steal an unrelated child. This is a Linux ownership guarantee,
+not macOS evidence. Cheap facts — coverage, round-trip, move count, per-op feed
+sources — are streamed **first**, so a ceiling kill still returns everything
+already measured.
+
+For a whole-program request, capture also streams a private ordered setup census
+before any per-setup execution: captured active order for a full request, caller
+order after validation for an explicit selection. Death or timeout returns one
+blocking row per censused setup, including typed rows for setups that had not yet
+streamed progress. If interruption prevents census capture, one blocking row
+carries `cam_setup_census_unavailable`; it never fabricates rows from unvalidated
+selection text or presents an empty list as complete. The existing `partial`
+boolean retains its selection meaning and is not repurposed as a completeness
+flag. A concurrent declaration after capture cannot relabel these historical
+facts: normal completion revalidates the active census, while interruption
+explicitly loses current return authority and performs no unbounded parent-side
+recensus.
+
+A timeout is the named refusal `cam_sim_timeout` carrying available progress and
+naming unfinished phases. If the whole-check worker dies before a terminal
+result, every streamed setup is historical numerical evidence only: its measured
+fields remain unchanged, but its state is `unresolvable` with
 `cam_sim_child_died`, and it has neither publication nor return authority. A
-death before any progress produces the same blocking refusal for `<all>`.
-Completion and timeout bookkeeping remain private transport facts and never
-appear in a public program row. Inside a `CHECKS` predicate, a CAM timeout makes
+death before census or progress produces the same blocking death refusal plus
+the explicit census-unavailable refusal. Completion, census and timeout
+bookkeeping remain private transport facts and never appear as public record
+markers. Inside a `CHECKS` predicate, a CAM timeout makes
 that check `unverifiable` — "not a pass and not a crash" (`COMPARE.md` §5).
 
 **The open risk, stated rather than hidden.** `COMPARE.md` §5 records the

@@ -52,6 +52,7 @@ import threading
 import time
 from contextlib import suppress
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -74,6 +75,13 @@ POLL_S: float = 0.05
 #: Maximum supervisor wait for the contained reaper. A guardian that cannot
 #: finish owned cleanup fails closed; cleanup never becomes an unbounded join.
 REAP_TIMEOUT_S: float = 5.0
+
+#: ``PR_SET_CHILD_SUBREAPER`` is process-wide. A refcount keeps concurrent
+#: bounded trees covered and restores the caller's exact prior policy only
+#: after the final owned tree has been cleaned up.
+_SUBREAPER_LOCK = threading.Lock()
+_subreaper_users = 0
+_subreaper_original: int | None = None
 
 
 @dataclass(frozen=True)
@@ -133,9 +141,10 @@ def run_bounded_pass(
     caller start the clock before process startup. ``kill_process_group`` is
     for workers that create descendants: the worker must establish its own
     process group before doing bounded work. A dedicated spawned guardian is
-    the contained child subreaper for that worker tree; it kills the group and
-    reaps the leader and every adopted descendant without changing the caller's
-    process-global state or waiting on unrelated children.
+    the normal contained child subreaper for that worker tree. The caller holds
+    a refcounted, restored subreaper lease and independently registered worker
+    identity as the finite fallback owner if the guardian dies; cleanup waits
+    only on the owned PID/group, never on unrelated children.
 
     A child that touches OCCT must quiet the kernel messenger as its first act
     (``J-cli-robustness-14``); that is done inside each child beside its own
@@ -150,37 +159,78 @@ def run_bounded_pass(
     parent, write_end = ctx.Pipe(duplex=False)
     cleanup_control: Any | None = None
     guardian_read: Any | None = None
-    if kill_process_group:
-        guardian_read, cleanup_control = ctx.Pipe(duplex=False)
-        proc = ctx.Process(
-            target=_reaping_guardian,
-            args=(guardian_read, child, write_end, args),
-        )
-    else:
-        proc = ctx.Process(target=child, args=(write_end, *args))
-    proc.start()
-    write_end.close()
-    if guardian_read is not None:
-        guardian_read.close()
-    if time.monotonic() >= absolute_deadline:
-        _kill_and_reap(
+    cleanup_ack: Any | None = None
+    guardian_ack: Any | None = None
+    worker_registration: Any | None = None
+    guardian_registration: Any | None = None
+    subreaper_acquired = False
+    try:
+        if kill_process_group:
+            _acquire_parent_subreaper()
+            subreaper_acquired = True
+            guardian_read, cleanup_control = ctx.Pipe(duplex=False)
+            cleanup_ack, guardian_ack = ctx.Pipe(duplex=False)
+            worker_registration, guardian_registration = ctx.Pipe(duplex=False)
+            proc = ctx.Process(
+                target=_reaping_guardian,
+                args=(
+                    guardian_read,
+                    guardian_ack,
+                    guardian_registration,
+                    child,
+                    write_end,
+                    args,
+                ),
+            )
+        else:
+            proc = ctx.Process(target=child, args=(write_end, *args))
+        proc.start()
+        write_end.close()
+        if guardian_read is not None:
+            guardian_read.close()
+        if guardian_ack is not None:
+            guardian_ack.close()
+        if guardian_registration is not None:
+            guardian_registration.close()
+        if time.monotonic() >= absolute_deadline:
+            _kill_and_reap(
+                proc,
+                parent,
+                kill_process_group=kill_process_group,
+                cleanup_control=cleanup_control,
+                cleanup_ack=cleanup_ack,
+                worker_registration=worker_registration,
+            )
+            return BoundedPassOutcome(terminal=None, died=False, exit_code=proc.exitcode)
+        return supervise(
             proc,
             parent,
+            timeout_s=timeout_s,
+            on_message=on_message,
+            poll_s=poll_s,
+            deadline=absolute_deadline,
             kill_process_group=kill_process_group,
+            threaded_receive=True,
             cleanup_control=cleanup_control,
+            cleanup_ack=cleanup_ack,
+            worker_registration=worker_registration,
         )
-        return BoundedPassOutcome(terminal=None, died=False, exit_code=proc.exitcode)
-    return supervise(
-        proc,
-        parent,
-        timeout_s=timeout_s,
-        on_message=on_message,
-        poll_s=poll_s,
-        deadline=absolute_deadline,
-        kill_process_group=kill_process_group,
-        threaded_receive=True,
-        cleanup_control=cleanup_control,
-    )
+    finally:
+        for connection in (
+            parent,
+            write_end,
+            guardian_read,
+            guardian_ack,
+            guardian_registration,
+            cleanup_control,
+            cleanup_ack,
+            worker_registration,
+        ):
+            if connection is not None:
+                with suppress(BaseException):
+                    connection.close()
+        if subreaper_acquired:
+            _release_parent_subreaper()
 
 
 def supervise(
@@ -194,6 +244,8 @@ def supervise(
     kill_process_group: bool = False,
     threaded_receive: bool = False,
     cleanup_control: Any | None = None,
+    cleanup_ack: Any | None = None,
+    worker_registration: Any | None = None,
 ) -> BoundedPassOutcome:
     """The supervision body: poll ``parent`` until a terminal message or the ceiling.
 
@@ -230,6 +282,8 @@ def supervise(
             deadline=deadline,
             kill_process_group=kill_process_group,
             cleanup_control=cleanup_control,
+            cleanup_ack=cleanup_ack,
+            worker_registration=worker_registration,
         )
 
     terminal: tuple[str, Any] | None = None
@@ -286,8 +340,56 @@ def supervise(
             parent,
             kill_process_group=kill_process_group,
             cleanup_control=cleanup_control,
+            cleanup_ack=cleanup_ack,
+            worker_registration=worker_registration,
         )
     return BoundedPassOutcome(terminal=terminal, died=died, exit_code=proc.exitcode)
+
+
+def _subreaper_state() -> int:
+    """Return this process's Linux child-subreaper policy."""
+    import ctypes
+
+    value = ctypes.c_int()
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(37, ctypes.byref(value), 0, 0, 0) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+    return int(value.value)
+
+
+def _set_child_subreaper(value: int) -> None:
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(36, value, 0, 0, 0) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+
+
+def _acquire_parent_subreaper() -> None:
+    """Make the surviving caller the finite fallback owner for guardian loss."""
+    global _subreaper_original, _subreaper_users
+    with _SUBREAPER_LOCK:
+        if _subreaper_users == 0:
+            _subreaper_original = _subreaper_state()
+            if _subreaper_original == 0:
+                _set_child_subreaper(1)
+        _subreaper_users += 1
+
+
+def _release_parent_subreaper() -> None:
+    """Release one ownership lease and restore the exact original policy."""
+    global _subreaper_original, _subreaper_users
+    with _SUBREAPER_LOCK:
+        if _subreaper_users <= 0:  # pragma: no cover - internal invariant
+            raise RuntimeError("bounded-pass subreaper ownership underflow")
+        _subreaper_users -= 1
+        if _subreaper_users == 0:
+            original = _subreaper_original
+            _subreaper_original = None
+            if original is not None and _subreaper_state() != original:
+                _set_child_subreaper(original)
 
 
 def _enable_child_subreaper() -> None:
@@ -337,25 +439,67 @@ def _exit_like_worker(exit_code: int | None) -> None:
     os._exit(exit_code)
 
 
-def _reaping_guardian(
-    control: Any,
+def _worker_start_identity(pid: int) -> str:
+    """Linux process start time, used with PID to reject recycled identities."""
+    stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    return stat.rsplit(")", 1)[1].split()[19]
+
+
+def _registered_worker(
+    registration: Any,
     child: Callable[..., None],
     write_end: Any,
     args: tuple[Any, ...],
 ) -> None:  # pragma: no cover - exercised through real subprocess tests
-    """Own, terminate and reap one worker tree without touching caller state.
+    """Register authoritative identity before caller code, ``setsid`` or work."""
+    registration.send((os.getpid(), _worker_start_identity(os.getpid())))
+    registration.close()
+    child(write_end, *args)
+
+
+def _guardian_cleanup_worker(worker: Any) -> int | None:
+    """Kill and reap the guardian's owned group; return the leader status."""
+    _signal_worker_group(worker)
+    worker.join(REAP_TIMEOUT_S)
+    if worker.is_alive():
+        raise RuntimeError("bounded worker did not stop inside guardian cleanup")
+    _signal_worker_group(worker)
+    if not _reap_adopted_children(time.monotonic() + REAP_TIMEOUT_S):
+        raise RuntimeError("bounded descendants were not reaped inside guardian cleanup")
+    return worker.exitcode
+
+
+def _reaping_guardian(
+    control: Any,
+    cleanup_ack: Any,
+    registration: Any,
+    child: Callable[..., None],
+    write_end: Any,
+    args: tuple[Any, ...],
+) -> None:  # pragma: no cover - exercised through real subprocess tests
+    """Normally own, terminate and reap one worker tree.
 
     The guardian is intentionally childless except for the bounded worker. Its
     Linux subreaper status therefore makes only that worker's orphaned
-    descendants eligible for ``waitpid``; unrelated application children can
-    neither be adopted nor stolen. The worker retains its own process group for
-    immediate SIGKILL termination, while the guardian remains alive to reap.
+    descendants eligible for its ``waitpid`` calls. The application parent is
+    also a temporary subreaper but waits only on the registered worker PID and
+    process group if this guardian fails; unrelated children are never waited.
     """
+    worker: Any | None = None
     try:
+        # Give the startup worker an owned group even before its caller target
+        # can establish the final worker session. If this guardian dies in the
+        # spawn bootstrap gap, the parent can identify that adopted group
+        # without a broad child wait.
+        os.setsid()
         _enable_child_subreaper()
         ctx = multiprocessing.get_context("spawn")
-        worker = ctx.Process(target=child, args=(write_end, *args))
+        worker = ctx.Process(
+            target=_registered_worker,
+            args=(registration, child, write_end, args),
+        )
         worker.start()
+        registration.close()
         write_end.close()
         while worker.is_alive():
             try:
@@ -365,28 +509,118 @@ def _reaping_guardian(
             except (EOFError, OSError):
                 break
             worker.join(POLL_S)
-
-        # A dead leader may still have running descendants. Always signal its
-        # group, not only on a parent-requested timeout/terminal cleanup.
-        _signal_worker_group(worker)
-        worker.join(REAP_TIMEOUT_S)
-        if worker.is_alive():
-            os._exit(70)
-        # Close the startup race: the first group signal may have preceded the
-        # worker's setsid(). Once the leader is reaped, signal that group again.
-        _signal_worker_group(worker)
-        deadline = time.monotonic() + REAP_TIMEOUT_S
-        if not _reap_adopted_children(deadline):
-            os._exit(70)
-        exit_code = worker.exitcode
+        exit_code = _guardian_cleanup_worker(worker)
+        cleanup_ack.send(("cleanup_complete", worker.pid))
+        cleanup_ack.close()
         control.close()
         _exit_like_worker(exit_code)
     except BaseException:
-        with suppress(BaseException):
-            write_end.close()
-        with suppress(BaseException):
-            control.close()
+        if worker is not None:
+            with suppress(BaseException):
+                _guardian_cleanup_worker(worker)
+                cleanup_ack.send(("cleanup_complete", worker.pid))
+        for connection in (write_end, registration, cleanup_ack, control):
+            with suppress(BaseException):
+                connection.close()
         os._exit(70)
+
+
+def _registered_identity(registration: Any, deadline: float) -> tuple[int, str] | None:
+    """Receive worker identity without allowing startup to extend cleanup."""
+    if registration is None:
+        return None
+    while time.monotonic() < deadline:
+        try:
+            if registration.poll(min(POLL_S, deadline - time.monotonic())):
+                pid, started = registration.recv()
+                return int(pid), str(started)
+        except (EOFError, OSError):
+            return None
+    return None
+
+
+def _pidfd_signal(pidfd: int | None, pid: int, signum: signal.Signals) -> None:
+    if pidfd is not None and hasattr(signal, "pidfd_send_signal"):
+        signal.pidfd_send_signal(pidfd, signum)
+    else:
+        os.kill(pid, signum)
+
+
+def _wait_owned_pid(pid: int, deadline: float) -> None:
+    while time.monotonic() < deadline:
+        try:
+            waited, _status = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if waited == pid:
+            return
+        time.sleep(0.01)
+    raise RuntimeError(f"bounded worker {pid} was not reaped inside the fixed wait")
+
+
+def _reap_owned_group(pgid: int, deadline: float) -> None:
+    """Reap adopted children in one owned group, never an unrelated child."""
+    while time.monotonic() < deadline:
+        try:
+            pid, _status = os.waitpid(-pgid, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if pid == 0:
+            time.sleep(0.01)
+    raise RuntimeError(f"bounded process group {pgid} was not reaped inside the fixed wait")
+
+
+def _parent_cleanup_unregistered_group(pgid: int, deadline: float) -> None:
+    """Close the guardian-to-worker spawn gap without signalling strangers."""
+    try:
+        _adopted, _status = os.waitpid(-pgid, os.WNOHANG)
+    except ChildProcessError:
+        return
+    # ``waitpid`` returning either zero (live child) or a PID (one zombie just
+    # reaped) proves that this caller owns a member of the isolated startup
+    # group. Signal the group in both cases; more members may remain.
+    with suppress(ProcessLookupError):
+        os.killpg(pgid, signal.SIGKILL)
+    _reap_owned_group(pgid, deadline)
+
+
+def _parent_cleanup_registered_worker(identity: tuple[int, str], deadline: float) -> None:
+    """Final-owner fallback after guardian loss, safe across PID recycling."""
+    pid, started = identity
+    pidfd: int | None = None
+    same_identity = False
+    try:
+        same_identity = _worker_start_identity(pid) == started
+        if same_identity and hasattr(os, "pidfd_open"):
+            pidfd = os.pidfd_open(pid)
+            same_identity = _worker_start_identity(pid) == started
+    except (FileNotFoundError, ProcessLookupError):
+        same_identity = False
+
+    try:
+        if same_identity:
+            with suppress(ProcessLookupError):
+                _pidfd_signal(pidfd, pid, signal.SIGSTOP)
+            try:
+                pgid = os.getpgid(pid)
+            except ProcessLookupError:
+                pgid = pid
+            if pgid == pid:
+                with suppress(ProcessLookupError):
+                    os.killpg(pid, signal.SIGKILL)
+            with suppress(ProcessLookupError):
+                _pidfd_signal(pidfd, pid, signal.SIGKILL)
+        else:
+            # A group id cannot be recycled while old members remain. This catches
+            # descendants after leader death without signalling a recycled leader.
+            with suppress(ProcessLookupError):
+                os.killpg(pid, signal.SIGKILL)
+
+        _wait_owned_pid(pid, deadline)
+        _reap_owned_group(pid, deadline)
+    finally:
+        if pidfd is not None:
+            os.close(pidfd)
 
 
 def _kill_and_reap(
@@ -395,21 +629,43 @@ def _kill_and_reap(
     *,
     kill_process_group: bool,
     cleanup_control: Any | None = None,
+    cleanup_ack: Any | None = None,
+    worker_registration: Any | None = None,
 ) -> None:
-    """Terminate and reap the owned process tree within a fixed cleanup wait."""
+    """Terminate and reap the owned process tree within one fixed cleanup wait."""
+    deadline = time.monotonic() + REAP_TIMEOUT_S
     try:
         if kill_process_group and cleanup_control is not None:
-            try:
+            with suppress(BrokenPipeError, EOFError, OSError):
                 cleanup_control.send("cleanup")
-            except (BrokenPipeError, EOFError, OSError):
-                pass
-            finally:
-                cleanup_control.close()
-            proc.join(REAP_TIMEOUT_S)
+            cleanup_control.close()
+            # Registration precedes caller code. Capture it promptly rather
+            # than spending the whole cleanup budget waiting on a failed
+            # guardian and leaving no time for final-owner fallback.
+            registration_deadline = min(deadline, time.monotonic() + POLL_S * 4)
+            identity = _registered_identity(worker_registration, registration_deadline)
+            guardian_grace = min(1.0, max(0.0, deadline - time.monotonic()))
+            proc.join(guardian_grace)
             if proc.is_alive():
                 proc.kill()
-                proc.join(REAP_TIMEOUT_S)
-                raise RuntimeError("bounded-pass guardian could not reap its owned descendants")
+                proc.join(max(0.0, deadline - time.monotonic()))
+            acknowledged = False
+            if cleanup_ack is not None:
+                try:
+                    if cleanup_ack.poll(0):
+                        kind, _pid = cleanup_ack.recv()
+                        acknowledged = kind == "cleanup_complete"
+                except (EOFError, OSError, ValueError):
+                    pass
+            if not acknowledged:
+                if identity is None:
+                    identity = _registered_identity(worker_registration, deadline)
+                if identity is not None:
+                    _parent_cleanup_registered_worker(identity, deadline)
+                else:
+                    _parent_cleanup_unregistered_group(proc.pid, deadline)
+            if proc.is_alive():
+                raise RuntimeError("bounded-pass guardian cleanup exceeded its fixed wait")
         else:
             if kill_process_group:
                 try:
@@ -419,13 +675,17 @@ def _kill_and_reap(
                         proc.kill()
             elif proc.is_alive():
                 proc.kill()
-            proc.join(REAP_TIMEOUT_S)
+            proc.join(max(0.0, deadline - time.monotonic()))
             if proc.is_alive():
                 proc.kill()
-                proc.join(REAP_TIMEOUT_S)
+                proc.join(max(0.0, deadline - time.monotonic()))
                 raise RuntimeError("bounded-pass process cleanup exceeded its fixed wait")
     finally:
         parent.close()
+        for connection in (cleanup_ack, worker_registration):
+            if connection is not None:
+                with suppress(BaseException):
+                    connection.close()
 
 
 def _supervise_with_killable_receive(
@@ -438,6 +698,8 @@ def _supervise_with_killable_receive(
     deadline: float | None,
     kill_process_group: bool,
     cleanup_control: Any | None,
+    cleanup_ack: Any | None,
+    worker_registration: Any | None,
 ) -> BoundedPassOutcome:
     """Receive on a daemon thread so a partial frame cannot trap supervision.
 
@@ -460,7 +722,8 @@ def _supervise_with_killable_receive(
         except BaseException as exc:
             inbox.put(("closed", exc))
 
-    threading.Thread(target=reader, name="bounded-pass-recv", daemon=True).start()
+    reader_thread = threading.Thread(target=reader, name="bounded-pass-recv", daemon=True)
+    reader_thread.start()
 
     def consume(item: tuple[str, Any]) -> bool:
         nonlocal reader_closed, terminal
@@ -523,5 +786,10 @@ def _supervise_with_killable_receive(
             parent,
             kill_process_group=kill_process_group,
             cleanup_control=cleanup_control,
+            cleanup_ack=cleanup_ack,
+            worker_registration=worker_registration,
         )
+        reader_thread.join(poll_s * 4)
+        if reader_thread.is_alive():
+            raise RuntimeError("bounded-pass receiver thread did not stop after cleanup")
     return BoundedPassOutcome(terminal=terminal, died=died, exit_code=proc.exitcode)

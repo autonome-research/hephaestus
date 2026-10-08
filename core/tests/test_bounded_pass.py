@@ -36,9 +36,11 @@ from __future__ import annotations
 import ast
 import os
 import re
+import signal
 import struct
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -122,6 +124,25 @@ def _dead_group_leader_child(conn: Any, descendant_pid_file: str) -> None:
     os._exit(19)
 
 
+def _guardian_crash_child(
+    conn: Any,
+    started_file: str,
+    session_file: str,
+    descendant_file: str,
+    hold_before_setsid: bool,
+) -> None:
+    """Expose positive pre/post-setsid edges while doing no external work."""
+    Path(started_file).write_text(str(os.getpid()), encoding="utf-8")
+    if hold_before_setsid:
+        time.sleep(120.0)
+    os.setsid()
+    descendant = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    Path(descendant_file).write_text(str(descendant.pid), encoding="utf-8")
+    Path(session_file).write_text(str(os.getpid()), encoding="utf-8")
+    time.sleep(120.0)
+    conn.close()
+
+
 def _terminal_on(*terminal_kinds: str) -> Any:
     """An ``on_message`` that treats any of ``terminal_kinds`` as terminal."""
 
@@ -145,6 +166,13 @@ def _child_subreaper_state() -> int:
     libc = ctypes.CDLL(None, use_errno=True)
     assert libc.prctl(37, ctypes.byref(value), 0, 0, 0) == 0
     return value.value
+
+
+def _set_child_subreaper_state(value: int) -> None:
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    assert libc.prctl(36, value, 0, 0, 0) == 0
 
 
 def test_a_terminal_message_is_returned_and_the_child_is_reaped() -> None:
@@ -291,6 +319,152 @@ def test_a_silent_child_is_killed_at_the_ceiling_and_reaped(tmp_path: Path) -> N
     # deadline fired, so this is the timeout case, not the death case.
     assert outcome.died is False
     _assert_child_dead(pid_file)
+
+
+@pytest.mark.parametrize("hold_before_setsid", [True, False], ids=["before-setsid", "after-setsid"])
+def test_guardian_sigkill_cannot_leave_registered_owned_work(
+    tmp_path: Path, hold_before_setsid: bool
+) -> None:
+    """The application parent is the finite owner when its guardian dies."""
+    started_file = tmp_path / "started.pid"
+    session_file = tmp_path / "session.pid"
+    descendant_file = tmp_path / "descendant.pid"
+    positive_edge = started_file if hold_before_setsid else session_file
+    observed: dict[str, int] = {}
+    errors: list[BaseException] = []
+    before_subreaper = _child_subreaper_state()
+    unrelated = subprocess.Popen([sys.executable, "-c", "raise SystemExit(23)"])
+
+    def kill_guardian() -> None:
+        try:
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                if positive_edge.exists():
+                    worker = int(positive_edge.read_text(encoding="utf-8"))
+                    guardian = int(Path(f"/proc/{worker}/stat").read_text().split()[3])
+                    observed.update(worker=worker, guardian=guardian)
+                    os.kill(guardian, signal.SIGKILL)
+                    return
+                time.sleep(0.005)
+            raise AssertionError("bounded worker did not reach its positive startup edge")
+        except BaseException as exc:
+            errors.append(exc)
+
+    killer = threading.Thread(target=kill_guardian, name="kill-bounded-guardian")
+    killer.start()
+    started = time.monotonic()
+    outcome = run_bounded_pass(
+        _guardian_crash_child,
+        (
+            str(started_file),
+            str(session_file),
+            str(descendant_file),
+            hold_before_setsid,
+        ),
+        timeout_s=1.0,
+        on_message=_terminal_on("done"),
+        kill_process_group=True,
+    )
+    killer.join(2.0)
+
+    assert not killer.is_alive()
+    assert not errors
+    assert outcome.terminal is None
+    assert time.monotonic() - started < 4.0
+    _assert_child_dead(started_file)
+    if not hold_before_setsid:
+        _assert_child_dead(descendant_file)
+    assert unrelated.wait(timeout=5.0) == 23, "cleanup must not reap an unrelated child"
+    assert _child_subreaper_state() == before_subreaper == 0
+    assert not any(thread.name == "bounded-pass-recv" for thread in threading.enumerate())
+
+
+def test_preexisting_caller_subreaper_policy_is_preserved(tmp_path: Path) -> None:
+    before = _child_subreaper_state()
+    _set_child_subreaper_state(1)
+    try:
+        pid_file = tmp_path / "worker.pid"
+        outcome = run_bounded_pass(
+            _guardian_crash_child,
+            (str(pid_file), str(tmp_path / "session.pid"), str(tmp_path / "child.pid"), True),
+            timeout_s=0.5,
+            on_message=_terminal_on("done"),
+            kill_process_group=True,
+        )
+        assert outcome.terminal is None
+        _assert_child_dead(pid_file)
+        assert _child_subreaper_state() == 1
+    finally:
+        _set_child_subreaper_state(before)
+    assert _child_subreaper_state() == before
+
+
+def test_owned_group_cleanup_leaks_no_parent_pipe_or_receiver_thread(tmp_path: Path) -> None:
+    def run(index: int) -> None:
+        outcome = run_bounded_pass(
+            _guardian_crash_child,
+            (
+                str(tmp_path / f"started-{index}.pid"),
+                str(tmp_path / f"session-{index}.pid"),
+                str(tmp_path / f"child-{index}.pid"),
+                True,
+            ),
+            timeout_s=0.5,
+            on_message=_terminal_on("done"),
+            kill_process_group=True,
+        )
+        assert outcome.terminal is None
+
+    run(1)  # warm multiprocessing's one process-global resource tracker
+    before = len(tuple(Path("/proc/self/fd").iterdir()))
+    run(2)
+    after = len(tuple(Path("/proc/self/fd").iterdir()))
+    assert after == before
+    assert not any(thread.name == "bounded-pass-recv" for thread in threading.enumerate())
+
+
+def test_concurrent_owned_trees_share_and_restore_parent_fallback_ownership(
+    tmp_path: Path,
+) -> None:
+    before = _child_subreaper_state()
+    barrier = threading.Barrier(3)
+    outcomes: list[BoundedPassOutcome] = []
+    errors: list[BaseException] = []
+    files: list[tuple[Path, Path, Path]] = []
+
+    def invoke(index: int) -> None:
+        started = tmp_path / f"started-{index}.pid"
+        session = tmp_path / f"session-{index}.pid"
+        descendant = tmp_path / f"descendant-{index}.pid"
+        files.append((started, session, descendant))
+        try:
+            barrier.wait(timeout=5.0)
+            outcomes.append(
+                run_bounded_pass(
+                    _guardian_crash_child,
+                    (str(started), str(session), str(descendant), False),
+                    timeout_s=1.0,
+                    on_message=_terminal_on("done"),
+                    kill_process_group=True,
+                )
+            )
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=invoke, args=(index,)) for index in range(2)]
+    for thread in threads:
+        thread.start()
+    barrier.wait(timeout=5.0)
+    for thread in threads:
+        thread.join(4.0)
+    assert not any(thread.is_alive() for thread in threads)
+    assert not errors
+    assert len(outcomes) == 2 and all(outcome.terminal is None for outcome in outcomes)
+    for started, _session, descendant in files:
+        _assert_child_dead(started)
+        _assert_child_dead(descendant)
+    assert _child_subreaper_state() == before == 0
+    assert not any(thread.name == "bounded-pass-recv" for thread in threading.enumerate())
 
 
 # ==========================================================================

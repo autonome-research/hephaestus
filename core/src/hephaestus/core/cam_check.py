@@ -1957,6 +1957,7 @@ def _check_program_local(
     record: bool = True,
     fault: Mapping[str, JSONValue] | None = None,
     progress: Callable[[ProgramStatus], None] | None = None,
+    census: Callable[[tuple[str, ...], bool], None] | None = None,
 ) -> tuple[tuple[ProgramStatus, ...], bool]:
     """``check_program(setup_ids?)``: every active setup's §5.9 record.
 
@@ -1988,6 +1989,14 @@ def _check_program_local(
             )
         targets = list(setup_ids)
 
+    # The ordered request census is authoritative only after capture and
+    # selection validation, and is published before any per-setup work. It is
+    # private supervision transport, never a public ProgramStatus field.
+    target_census = tuple(targets)
+    if census is not None:
+        census(target_census, partial)
+    _phase_gate(fault or {}, "census")
+
     statuses = tuple(
         _check_captured_setup(
             layout,
@@ -2001,7 +2010,7 @@ def _check_program_local(
             fault=fault,
             progress=progress,
         )
-        for setup_id in targets
+        for setup_id in target_census
     )
     # Even a resolution refusal names the captured epoch. Do not stamp the
     # current refs here: they may already belong to a different request.
@@ -2108,6 +2117,14 @@ class _CamProgress:
     simulation_ops: tuple[Mapping[str, JSONValue], ...] = ()
 
 
+@dataclass(frozen=True)
+class _CamCensus:
+    """Captured ordered request scope; private to whole-request supervision."""
+
+    setup_ids: tuple[str, ...]
+    partial: bool
+
+
 def _cam_check_child(conn: Any, request: Mapping[str, Any]) -> None:  # pragma: no cover
     """Run capture through publication/return authority in one process group."""
     os.setsid()
@@ -2130,6 +2147,9 @@ def _cam_check_child(conn: Any, request: Mapping[str, Any]) -> None:  # pragma: 
         pid_file = fault.get("check_pid_file")
         if isinstance(pid_file, str) and pid_file:
             Path(pid_file).write_text(str(os.getpid()), encoding="utf-8")
+
+        def report_census(setup_ids: tuple[str, ...], partial: bool) -> None:
+            conn.send(("census", _CamCensus(setup_ids=setup_ids, partial=partial)))
 
         def report(status: ProgramStatus) -> None:
             # Completion and simulation-progress fields are transport facts,
@@ -2229,6 +2249,7 @@ def _cam_check_child(conn: Any, request: Mapping[str, Any]) -> None:  # pragma: 
                     record=bool(request.get("record", True)),
                     fault=fault,
                     progress=report,
+                    census=report_census,
                 )
         conn.send(("result", result))
     except CamCheckError as exc:
@@ -2304,10 +2325,13 @@ def _timeout_status(
         )
     return replace(
         status,
+        state="unresolvable",
         records=cast("Mapping[str, JSONValue]", clean_records),
         collision=status.collision,
         simulation=status.simulation,
         refusals=(*status.refusals, refusal),
+        reason="cam_sim_timeout",
+        detail=str(refusal["message"]),
     )
 
 
@@ -2319,10 +2343,14 @@ def _run_cam_request(request: dict[str, Any], *, timeout_s: float) -> Any:
     progress: dict[str, ProgramStatus] = {}
     progress_complete: dict[str, bool] = {}
     progress_ops: dict[str, tuple[Mapping[str, JSONValue], ...]] = {}
+    census: _CamCensus | None = None
     terminal: tuple[str, Any] | None = None
 
     def receive(kind: str, payload: Any) -> bool:
-        nonlocal terminal
+        nonlocal census, terminal
+        if kind == "census":
+            census = cast("_CamCensus", payload)
+            return False
         if kind == "progress":
             streamed = cast("_CamProgress", payload)
             status = streamed.status
@@ -2364,6 +2392,18 @@ def _run_cam_request(request: dict[str, Any], *, timeout_s: float) -> Any:
         return payload
 
     requested = str(request.get("setup_id", "<all>"))
+
+    def census_unavailable(status: ProgramStatus) -> ProgramStatus:
+        refusal: Mapping[str, JSONValue] = {
+            "reason": "cam_setup_census_unavailable",
+            "message": "CAM setup census was not captured before the request was interrupted",
+            "data": {
+                "requested_selection": request.get("setup_ids"),
+                "complete_active_census": False,
+            },
+        }
+        return replace(status, refusals=(*status.refusals, refusal))
+
     if outcome.died:
 
         def died_status(status: ProgramStatus | None, setup_id: str) -> ProgramStatus:
@@ -2385,6 +2425,7 @@ def _run_cam_request(request: dict[str, Any], *, timeout_s: float) -> Any:
                     "cheap": cheap,
                     "lost": ["terminal_result", "publication", "return_authority"],
                     "progress_is_historical": True,
+                    "setup_census": "captured" if census is not None else "unavailable",
                 },
             }
             if status is None:
@@ -2408,10 +2449,14 @@ def _run_cam_request(request: dict[str, Any], *, timeout_s: float) -> Any:
 
         if request["kind"] == "setup":
             return died_status(progress.get(requested), requested)
-        rows = tuple(died_status(status, setup_id) for setup_id, status in progress.items())
+        if census is None:
+            return (census_unavailable(died_status(None, requested)),), (
+                request.get("setup_ids") is not None
+            )
+        rows = tuple(died_status(progress.get(setup_id), setup_id) for setup_id in census.setup_ids)
         if not rows:
             rows = (died_status(None, requested),)
-        return rows, request.get("setup_ids") is not None
+        return rows, census.partial
 
     timed = _timeout_status(
         progress.get(requested),
@@ -2435,22 +2480,21 @@ def _run_cam_request(request: dict[str, Any], *, timeout_s: float) -> Any:
         )
     if request["kind"] == "setup":
         return timed
-    rows = tuple(progress.values())
-    if rows:
-        last = rows[-1]
-        rows = (
-            *rows[:-1],
-            _timeout_status(
-                last,
-                last.setup_id,
-                timeout_s,
-                check_complete=progress_complete.get(last.setup_id, False),
-                sim_ops=progress_ops.get(last.setup_id, ()),
-            ),
+    if census is None:
+        return (census_unavailable(timed),), request.get("setup_ids") is not None
+    rows = tuple(
+        _timeout_status(
+            progress.get(setup_id),
+            setup_id,
+            timeout_s,
+            check_complete=progress_complete.get(setup_id, False),
+            sim_ops=progress_ops.get(setup_id, ()),
         )
-    else:
+        for setup_id in census.setup_ids
+    )
+    if not rows:
         rows = (timed,)
-    return rows, request.get("setup_ids") is not None
+    return rows, census.partial
 
 
 def check_setup(
