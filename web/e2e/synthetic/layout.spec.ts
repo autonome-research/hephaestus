@@ -82,7 +82,12 @@ for (const width of [843, 1000, 1024, 1279, 1440]) {
       const before = getComputedStyle(el, "::before");
       return { width: before.width, background: before.backgroundColor, outline: getComputedStyle(el).outlineStyle };
     });
-    expect(seamFocus.width, "the focused seam does not thicken").toBe("2px");
+    // Chromium lays the 2px hairline out at sub-pixel widths (1.70–1.95px at
+    // some viewport widths), so an exact "2px" string was flaky. What matters is
+    // that the focused seam is drawn and does not thicken past 2px.
+    const seamWidth = Number.parseFloat(seamFocus.width);
+    expect(seamWidth, "the focused seam is drawn").toBeGreaterThan(1);
+    expect(seamWidth, "the focused seam does not thicken").toBeLessThanOrEqual(2);
     expect(seamFocus.background, "the focused seam is not painted").not.toBe("rgba(0, 0, 0, 0)");
     expect(seamFocus.background).not.toBe("transparent");
     const seam = (await separator.boundingBox())!;
