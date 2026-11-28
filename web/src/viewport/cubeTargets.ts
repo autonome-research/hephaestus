@@ -109,8 +109,16 @@ const SCALE = 20;
  */
 const INSET = 0.7;
 
-/** Facing-the-eye test. Above float noise, below any real cell (§5.5). */
-const FACING = 1e-6;
+/**
+ * Facing-the-eye test. Above float noise, below any real cell (§5.5).
+ *
+ * 1e-3, not 1e-6 (2026-11-28): the Z-up turntable camera stands
+ * `2·POLE_CLEARANCE` (2e-4 rad) off the pole for `+Z`/`-Z` (`scene.ts::
+ * turntableEye`), which gives the four vertical edges a depth of ~1.4e-4 —
+ * a zero-width sliver that was drawn but could never be hit. A cell at 1e-3
+ * depth is still under a tenth of a pixel wide.
+ */
+const FACING = 1e-3;
 
 export type CubeKind = "face" | "edge" | "corner";
 
