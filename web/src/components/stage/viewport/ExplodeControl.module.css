@@ -1,0 +1,33 @@
+/*
+ * Copyright 2026 The Hephaestus Authors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* The rail button is styled by the rail; this only anchors the panel to it. */
+.root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Opens to the LEFT of the rail, into the well, level with its button. */
+.panel {
+  position: absolute;
+  top: 0;
+  right: calc(100% + var(--space-2));
+  z-index: 3;
+  width: 16rem;
+  display: flex;
+  align-items: center;
+  gap: var(--gap-inline);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface-overlay);
+  box-shadow: var(--elev-popover);
+}
+
+.slider {
+  flex: 1 1 auto;
+  min-width: 0;
+}

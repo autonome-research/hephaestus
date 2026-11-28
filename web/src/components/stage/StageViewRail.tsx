@@ -26,6 +26,7 @@ import { effectiveInspectorTab, type StageTab } from "../../state/workspace";
 import { plateOwnsWell } from "../../viewport/section";
 import { Button, type IconId } from "../../system";
 import { AppearanceControls } from "./viewport/AppearanceControls";
+import { ExplodeControl } from "./viewport/ExplodeControl";
 import styles from "./StageViewRail.module.css";
 
 /** The views that live on the stage's edge, in the order they are drawn. */
@@ -101,6 +102,7 @@ export function StageViewRail(): React.JSX.Element {
       {tab !== "viewport" || plateOwnsWell(overlay, sectionPlane) ? null : (
         <div className={styles["slot"]} data-appearance-slot="">
           <AppearanceControls />
+          <ExplodeControl />
         </div>
       )}
 

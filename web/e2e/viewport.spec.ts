@@ -416,6 +416,8 @@ test("explode(1.0) increases every pairwise centroid distance (G4.6)", async ({
   const collapsed = await solids(page);
   expect(collapsed.length).toBeGreaterThanOrEqual(3); // §14's ≥3 solids, or vacuous
 
+  // Explode is a rail control since 2026-11-28: open its panel first.
+  await page.locator("[data-explode-toggle]").click();
   await page.locator('[data-testid="explode-slider"]').fill("1");
   await expect(page.locator("[data-explode-t]")).toHaveAttribute("data-explode-t", "1");
   await expect
@@ -644,9 +646,9 @@ test("viewport overlays are pairwise non-intersecting at 1280x800 and at the yie
     )
     .toBe(true);
 
-  // The fixed order's first step: the explode slider collapsed to its
-  // disclosure (the fixture has ≥3 solids, so this is the C18 yield, not #60).
-  await expect(page.locator("[data-explode-collapsed]")).toHaveCount(1);
+  // Explode left the band for the stage rail (2026-11-28), so it no longer
+  // takes part in C18's yield order; the band must simply stay disjoint.
+  await expect(page.locator("[data-viewport-band] [data-explode-t]")).toHaveCount(0);
   assertPairwiseDisjoint(await overlayBoxes(page));
 });
 
@@ -787,6 +789,7 @@ async function assertNoOverflow(readout: ReturnType<typeof readoutFor>, label: s
 test("the explode readout never clips its value, at min/mid/max (J-web-viewport-4)", async ({ page }) => {
   await open(page, route(PART, { tab: "viewport" }));
   await awaitViewport(page);
+  await page.locator("[data-explode-toggle]").click();
   const range = page.locator('[data-testid="explode-slider"]');
   const readout = readoutFor(page, "explode-slider");
   for (const value of ["0", "0.5", "1"]) {
