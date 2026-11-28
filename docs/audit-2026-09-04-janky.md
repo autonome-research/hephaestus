@@ -89,7 +89,7 @@ languages, with a comment in each naming the others as its mirror.
 | J-web-stream-6 | "Add a provider" re-reads an unchanged file and prints a raw reason code | medium | M | `web/src/components/ProvidersPanel.tsx` |
 | J-web-stream-8 | Checks and DFM render `measured` through `JSON.stringify` | medium | M | `web/src/system/format.ts` |
 | J-web-viewport-2 | Section plate header overlapped; C19's e2e never mounts a plate | medium | M | `web/src/components/stage/viewport/Viewport.tsx` |
-| J-web-viewport-3 | The explode control's Collapse button paints outside its own card | medium | M | `web/src/components/stage/viewport/ExplodeSlider.module.css` |
+| J-web-viewport-3 | The explode control's Collapse button paints outside its own card | medium | M | ExplodeSlider.module.css (removed 2026-11-28; explode is now the rail ExplodeControl) |
 | J-web-viewport-4 | A 7ch readout cannot hold `0.00` plus Chrome's spin buttons | low | S | `web/src/system/Input.module.css` |
 | J-web-viewport-5 | The held-artifact part lives in a tooltip and is lost on reload | medium | M | `web/src/state/workspace.ts` |
 | J-web-viewport-7 | The workspace opens on the one fixture part that has never been built | low | S | `web/src/App.tsx` |

@@ -111,7 +111,9 @@ export const ICON_IDS = [
   "grid",
   "wireframe",
   "ortho",
-  "material",
+  // `explode` REPLACED `material` (2026-11-28) when the Material toggle left
+  // the rail: one out, one in. Four arrows leaving the centre.
+  "explode",
 ] as const;
 
 export type IconId = (typeof ICON_IDS)[number];
@@ -196,7 +198,9 @@ const PATHS: Readonly<Record<IconId, string>> = {
   // A box whose parallel edges stay parallel: orthographic, not perspective.
   ortho: "M2.4 5.6 L10.4 5.6 L10.4 13.6 L2.4 13.6 Z M5.6 2.4 L13.6 2.4 L13.6 10.4 L10.4 10.4 M2.4 5.6 L5.6 2.4 M10.4 5.6 L13.6 2.4",
   // A sphere, lit from one side — the override this toggles is a material.
-  material: "M14.2 8 A6.2 6.2 0 1 1 1.8 8 A6.2 6.2 0 1 1 14.2 8 M8 1.9 L8 14.1 M8.9 4.4 L11.9 4.4 M8.9 8 L14.1 8 M8.9 11.6 L11.9 11.6",
+  explode:
+    "M8 6 L8 1.8 M6.4 3.4 L8 1.8 L9.6 3.4 M8 10 L8 14.2 M6.4 12.6 L8 14.2 L9.6 12.6 " +
+    "M6 8 L1.8 8 M3.4 6.4 L1.8 8 L3.4 9.6 M10 8 L14.2 8 M12.6 6.4 L14.2 8 L12.6 9.6",
   menu: "M2.6 4.2 L13.4 4.2 M2.6 8 L13.4 8 M2.6 11.8 L13.4 11.8",
   // A SPEECH BUBBLE WITH SPARKS (2026-09-20). This was a pencil, which said
   // "write something" — true of any text field in the workspace. The control

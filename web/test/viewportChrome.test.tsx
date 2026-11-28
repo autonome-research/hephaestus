@@ -34,7 +34,8 @@ import {
   emptyPinAbsence,
 } from "../src/components/stage/viewport/Viewport";
 import { copy } from "../src/copy";
-import { ExplodeSlider } from "../src/components/stage/viewport/ExplodeSlider";
+import { ExplodeControl } from "../src/components/stage/viewport/ExplodeControl";
+import { viewportGeometryStore } from "../src/state/viewportGeometry";
 import { SectionControl } from "../src/components/stage/viewport/SectionControl";
 import { readoutGlyphs } from "../src/system/Input";
 
@@ -234,18 +235,6 @@ describe("the bottom band yields in C18's fixed order (§5.5)", () => {
     workspaceStore.reset(DEFAULT_STATE);
   });
 
-  it("explode collapses to its disclosure when yielded, and not otherwise", () => {
-    const host = document.createElement("div");
-    host.innerHTML = renderToStaticMarkup(<ExplodeSlider yielded />);
-    expect(host.querySelector("[data-explode-collapsed]")).not.toBeNull();
-    expect(host.querySelector("[data-testid='explode-slider']")).toBeNull();
-
-    const wide = document.createElement("div");
-    wide.innerHTML = renderToStaticMarkup(<ExplodeSlider yielded={false} />);
-    expect(wide.querySelector("[data-explode-collapsed]")).toBeNull();
-    expect(wide.querySelector("[data-testid='explode-slider']")).not.toBeNull();
-  });
-
   it("the section control folds to a disclosure when yielded, keeping the cut on the attribute", () => {
     // `renderToStaticMarkup` reads the SERVER snapshot (DEFAULT_STATE), so a
     // non-default plane needs a client mount.
@@ -282,29 +271,57 @@ describe("the bottom band yields in C18's fixed order (§5.5)", () => {
   });
 });
 
-describe("ExplodeSlider — a 1-solid part shows explode as unavailable, with the reason", () => {
+describe("ExplodeControl — explode lives in the stage rail (2026-11-28)", () => {
   afterEach(() => {
     workspaceStore.reset(DEFAULT_STATE);
+    viewportGeometryStore.setMeshCount(null);
   });
 
-  it("shows a disabled Explode control that says why, and no slider", () => {
+  function mount(): { host: HTMLElement; root: Root } {
     const host = document.createElement("div");
-    host.innerHTML = renderToStaticMarkup(<ExplodeSlider noop />);
+    document.body.append(host);
+    const root = createRoot(host);
+    act(() => {
+      root.render(<ExplodeControl />);
+    });
+    return { host, root };
+  }
+
+  it("on a single solid is a disabled rail icon that says why, with no slider", () => {
+    viewportGeometryStore.setMeshCount(1);
+    const { host, root } = mount();
     const control = host.querySelector("[data-explode-unavailable]");
     expect(control).not.toBeNull();
-    const button = control?.querySelector("button");
-    expect(button?.getAttribute("aria-disabled")).toBe("true");
+    expect(control?.querySelector("button")?.getAttribute("aria-disabled")).toBe("true");
     expect(host.textContent).toContain(copy.viewport.explode.noop);
-    expect(host.querySelector("[data-explode-collapsed]")).toBeNull();
     expect(host.querySelector("[data-testid='explode-slider']")).toBeNull();
-    expect(host.querySelector("[data-explode-disclose]")).toBeNull();
+    act(() => root.unmount());
+    host.remove();
   });
 
-  it("shows the slider when explode can separate solids", () => {
-    const host = document.createElement("div");
-    host.innerHTML = renderToStaticMarkup(<ExplodeSlider />);
-    expect(host.querySelector("[data-explode-collapsed]")).toBeNull();
-    expect(host.querySelector("[data-testid='explode-slider']")).not.toBeNull();
+  it("on a multi-solid part opens a slider panel from the rail icon, and closes on Escape", () => {
+    viewportGeometryStore.setMeshCount(3);
+    const { host, root } = mount();
+    const toggle = host.querySelector<HTMLButtonElement>("[data-explode-toggle]");
+    expect(toggle).not.toBeNull();
+    expect(host.querySelector("[data-explode-panel]")).toBeNull();
+    act(() => toggle?.click());
+    expect(host.querySelector("[data-explode-panel] [data-testid='explode-slider']")).not.toBeNull();
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(host.querySelector("[data-explode-panel]")).toBeNull();
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  it("stays pressed while the model is exploded, so the state is visible with the panel closed", () => {
+    viewportGeometryStore.setMeshCount(3);
+    workspaceStore.update({ explode_t: 0.5 });
+    const { host, root } = mount();
+    expect(host.querySelector("[data-explode-toggle]")?.getAttribute("aria-pressed")).toBe("true");
+    act(() => root.unmount());
+    host.remove();
   });
 });
 

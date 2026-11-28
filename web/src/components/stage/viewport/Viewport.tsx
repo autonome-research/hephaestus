@@ -49,6 +49,7 @@ import { WorkspaceError } from "../../../api/client";
 import { copy } from "../../../copy";
 import { useBuild } from "../../../api/queries";
 import { useWorkspace, workspaceStore } from "../../../state/react";
+import { viewportGeometryStore } from "../../../state/viewportGeometry";
 import { NoWebglError, ViewportEngine } from "../../../viewport/engine";
 import { plateOwnsWell as plateOwnsWellFor, parseSectionPlane } from "../../../viewport/section";
 import { installViewportHandle } from "../../../viewport/testHook";
@@ -60,7 +61,6 @@ import { labelsForPart, visibilityStore } from "../../../state/visibility";
 import { Badge, Button, Chip, EmptyState, type IconId } from "../../../system";
 import type { SolidIndex } from "../../../viewport/scene";
 import { appearanceStore } from "../../../state/appearance";
-import { ExplodeSlider } from "./ExplodeSlider";
 import { ViewCube } from "./ViewCube";
 import { SectionControl, type SceneBounds } from "./SectionControl";
 import { SectionPlate } from "./SectionPlate";
@@ -501,6 +501,18 @@ export function Viewport(): React.JSX.Element {
     engineRef.current?.setExplode(explodeT);
   }, [explodeT, engineReady]);
 
+  // The stage rail's Explode control needs the solid count; publish it.
+  const meshCount = glb.data?.geometry.mesh_count ?? null;
+  useEffect(() => {
+    viewportGeometryStore.setMeshCount(meshCount);
+  }, [meshCount]);
+  useEffect(
+    () => () => {
+      viewportGeometryStore.setMeshCount(null);
+    },
+    [],
+  );
+
   // -- camera: framed once per (view, explode engaged) and held (§5.2) ------
   useEffect(() => {
     if (!engineReady || framedRef.current === framingKey) return;
@@ -719,19 +731,8 @@ export function Viewport(): React.JSX.Element {
               control, the legend last — and no bottom overlay is ever
               absolutely positioned over another. */}
           <div className={styles["band"]} data-viewport-band="" ref={bandRef}>
-            {/* Under a plate the explode card mounts only while engaged: an
-                explode of 0 authors nothing and the plate is not showing it,
-                but an engaged `t` must stay returnable to 0 (§5.2). */}
-            {plateOwnsWell && explodeT === 0 ? null : (
-              <ExplodeSlider
-                noop={glb.data !== undefined && glb.data.geometry.mesh_count <= 1}
-                // The measured term ORs with the constant and can only yield
-                // EARLIER, so C18's specified behaviour below 560px is
-                // unchanged: "nothing yields above 560px" becomes "nothing
-                // yields above 560px while the band fits".
-                yielded={bandWidth < BAND_YIELD_WIDTH || pressure.level >= 1}
-              />
-            )}
+            {/* Explode moved to the stage rail (2026-11-28): it no longer takes
+                a row of the band. */}
             {/* The bounds belong to the *loaded* GLB: while none is loaded the
                 control seats its offset on its own fallback range rather than on
                 the previous artifact's, which would name a plane in the wrong
