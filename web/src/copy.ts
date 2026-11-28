@@ -338,7 +338,6 @@ export const copy = {
      * mutation (`POST /git/tag`) and is not part of the read-only half.
      */
     tagRelease: "Tag release…",
-    geometryCount: "geometries",
     notBuilt: "not built",
     buildFailed: "build failed",
     /**
@@ -675,7 +674,6 @@ export const copy = {
   /** §6.1 and §5.4: the build result's geometry list, and what may be hidden. */
   results: {
     heading: "Geometry",
-    count: "geometries",
     /** §4.7's EmptyState: an absence is a composed state with a heading. */
     notBuiltTitle: "Not built",
     failedTitle: "Build failed",

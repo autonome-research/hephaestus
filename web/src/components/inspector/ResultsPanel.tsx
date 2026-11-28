@@ -46,7 +46,7 @@ import {
   metricUnit,
   metricDimension,
 } from "../../system";
-import { formatSolids } from "../../system/format";
+import { formatGeometries, formatSolids } from "../../system/format";
 import { Fact } from "../Fact";
 import { MeasuredText, readMeasured } from "./MeasuredValue";
 import { useWorkspace } from "../../state/react";
@@ -146,7 +146,7 @@ export function ResultsView({
             <>
               <Chip data-results-count="">
                 <Fact source="build.geometry_count" value={build.geometry_count}>
-                  {`${String(build.geometry_count)} ${copy.results.count}`}
+                  {formatGeometries(build.geometry_count)}
                 </Fact>
               </Chip>
               {hiddenCount === 0 ? null : (
@@ -210,7 +210,7 @@ export function ResultsView({
                     <Button
                       variant="toggle"
                       pressed={isHidden}
-                      icon={isHidden ? "dash" : "dot"}
+                      icon={isHidden ? "view-off" : "view"}
                       iconLabel={
                         isHidden
                           ? copy.results.showSolid(geometry.label)

@@ -43,9 +43,9 @@ import { useWorkspace, workspaceStore } from "../../state/react";
 import {
   Chip,
   EmptyState,
+  formatGeometries,
   Panel,
   PanelBody,
-  PanelHeader,
   Tree,
   TreeGroup,
   TreeRow,
@@ -95,7 +95,6 @@ export function ProjectTree(): React.JSX.Element {
 
   return (
     <Panel className={styles["panel"]} label={copy.rail.partsHeading}>
-      <PanelHeader title={copy.rail.partsHeading} level={2} />
       <PanelBody className={styles["body"]}>
         {parts.error !== null ? (
           <RefusalBanner
@@ -275,7 +274,7 @@ function PartNode({ part, dirty, selected, changed }: PartNodeProps): React.JSX.
             ) : (
               <Chip data-part-state="built">
                 <Fact source="build.geometry_count" value={built.geometry_count}>
-                  {`${String(built.geometry_count)} ${copy.rail.geometryCount}`}
+                  {formatGeometries(built.geometry_count)}
                 </Fact>
               </Chip>
             )

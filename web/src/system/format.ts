@@ -89,6 +89,11 @@ export function formatSolids(count: number): string {
   return count === 1 ? "1 solid" : `${String(count)} solids`;
 }
 
+/** "1 geometry" / "3 geometries" — the count the tree and Results header show. */
+export function formatGeometries(count: number): string {
+  return count === 1 ? "1 geometry" : `${String(count)} geometries`;
+}
+
 /**
  * Significant digits for display. Six is enough to distinguish any measurement
  * this workspace reports and short enough to scan in a column.
@@ -105,10 +110,17 @@ const SIGNIFICANT = 6;
  */
 export function formatNumber(value: number): string {
   if (!Number.isFinite(value)) return String(value);
-  if (Number.isInteger(value)) return String(value);
-  const rounded = Number(value.toPrecision(SIGNIFICANT));
-  if (Number.isInteger(rounded)) return String(rounded);
-  return String(rounded);
+  const shown = Number.isInteger(value) ? value : Number(value.toPrecision(SIGNIFICANT));
+  return grouped(shown);
+}
+
+/**
+ * Thousands separators from five digits up (`410,803`), where an ungrouped run
+ * is hard to read at a glance; four-digit values stay as written (`1024`).
+ */
+function grouped(value: number): string {
+  if (Math.abs(value) < 10_000) return String(value);
+  return value.toLocaleString("en-US", { maximumFractionDigits: 20 });
 }
 
 /**
