@@ -79,7 +79,7 @@ def main() -> int:
         return 2
     scratch = Path(tempfile.mkdtemp(prefix="heph-g4-record-"))
     try:
-        record(scratch / "workspace", built[0])
+        record(scratch / "workspace", built)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     print("done.")

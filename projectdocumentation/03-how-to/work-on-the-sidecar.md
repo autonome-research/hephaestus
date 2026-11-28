@@ -117,7 +117,6 @@ agent/src/
                          model-selection, profiles, retry, extension
   tools/                 proxy, invocation, preflight, clarify, registry,
                          schema.gen.ts (GENERATED)
-  workflows/             cad_workflow, runner, jobstore
 ```
 
 ### Two files you must not hand-edit

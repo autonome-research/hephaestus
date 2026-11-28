@@ -43,7 +43,6 @@ print(json.dumps({
     "source": r.source,
     "root": str(r.root),
     "main": str(r.main),
-    "runner": str(r.runner),
     "purelib": sysconfig.get_paths()["purelib"],
     "version": r.manifest.version,
     "files": len(r.manifest.entries),
@@ -74,16 +73,11 @@ def test_the_installed_wheel_resolves_its_packaged_sidecar(
     purelib = Path(str(resolution["purelib"])).resolve()
     root = Path(str(resolution["root"])).resolve()
     main = Path(str(resolution["main"])).resolve()
-    runner = Path(str(resolution["runner"])).resolve()
 
     assert root.is_relative_to(purelib), f"{root} is not inside site-packages {purelib}"
     assert main.is_relative_to(purelib)
-    assert runner.is_relative_to(purelib)
     assert root == purelib / "hephaestus" / "agent_bridge" / "_sidecar"
-    # Both entry points come from ONE resolution — the two hard-coded literals
-    # that used to answer this question separately were free to drift.
     assert main.parent == root
-    assert runner.parent == root / "workflows"
 
 
 def test_the_packaged_sidecar_is_not_the_repos_development_tree(
@@ -115,7 +109,6 @@ print(json.dumps({
     "missing": missing,
     "digest_len": sorted({len(v) for v in r.manifest.entries.values()}),
     "has_main": "main.js" in r.manifest.entries,
-    "has_runner": "workflows/runner.js" in r.manifest.entries,
     "has_limits": "schemas/bridge_limits.json" in r.manifest.entries,
 }))
 """,
@@ -124,7 +117,7 @@ print(json.dumps({
     assert payload["missing"] == []
     assert int(payload["count"]) > 20, "a bundled sidecar is dozens of chunks, not a stub"
     assert payload["digest_len"] == [64], "entries must be full SHA-256 hex digests"
-    assert payload["has_main"] and payload["has_runner"]
+    assert payload["has_main"]
     # The bridge's own bounds ship inside the manifest, so they cannot be
     # widened by editing a file in site-packages.
     assert payload["has_limits"]
@@ -404,7 +397,7 @@ else:
 def test_the_packaged_sidecar_actually_starts(
     installed_venv: Path, resolution: dict[str, object]
 ) -> None:
-    """Spawn the installed wheel's sidecar entries and require both to run.
+    """Spawn the installed wheel's sidecar entry and require it to run.
 
     Locating a verified file proves packaging; only spawning it proves the
     bundle *works*. Both failures found while building this artifact — a data
@@ -413,7 +406,7 @@ def test_the_packaged_sidecar_actually_starts(
     """
     node = shutil.which("node")
     assert node is not None
-    for entry in ("main", "runner"):
+    for entry in ("main",):
         proc = subprocess.run(
             [node, str(resolution[entry])],
             stdin=subprocess.DEVNULL,

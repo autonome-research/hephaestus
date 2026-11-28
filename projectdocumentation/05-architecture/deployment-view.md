@@ -141,7 +141,7 @@ is no `pull_request_target`, so it never runs untrusted PR code.
 | --- | --- |
 | `wheelhouse` | builds the wheels, uploads them as one artifact |
 | (a) python-only, per OS | `pipx install` → `heph --version` → import/lint/schema smoke, **no script execution and no Node** |
-| (b) secure linux x86_64 | core build and check through the secure executor → packaged-sidecar integrity and native-addon audit → Python-backed JobStore init → `heph agent` against a fake model → MCP smoke → the secure-executor escape suite |
+| (b) secure linux x86_64 | core build and check through the secure executor → packaged-sidecar integrity and native-addon audit → Python-backed bridge store init → `heph agent` against a fake model → MCP smoke → the secure-executor escape suite |
 | (d) fail-closed | explicit agent/server script execution on lanes **without** a passing secure backend; on macOS the product refuses script execution by design in v0.1 |
 | `prior gates` | the prior gates are green on the release SHA |
 | `G7H gate` | the aggregate |

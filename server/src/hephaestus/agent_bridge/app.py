@@ -66,6 +66,9 @@ from .delegation import (
     DelegationPhase,
     DelegationRow,
     DelegationService,
+    PartPrompter,
+    PartPromptOutcome,
+    PromptRegistry,
 )
 from .dispatch import DispatchError, Invocation, Principal, ToolDispatcher
 from .events import (
@@ -102,7 +105,6 @@ from .sessions import RunInFlightError
 from .sidecar import SidecarResolution, node_executable, resolve_sidecar
 from .supervisor import ProcessLossEvent, Supervisor, SupervisorConfig, SupervisorError
 from .wiring import build_dispatcher
-from .workflows import PartPrompter, PartPromptOutcome, PromptRegistry
 
 __all__ = [
     "AgentUnavailableError",
@@ -579,7 +581,7 @@ class _BridgeDelegationRunner:
     """Executes an admitted child delegation on the live sidecar (J-agent-wiring-6).
 
     Satisfies :class:`~.dispatch.DelegationRunner`. Structurally the same shape
-    as :class:`~.workflows.SessionDelegationRunner` — CAS ``ADMITTED →
+    as :class:`~.delegation.SessionDelegationRunner` — CAS ``ADMITTED →
     DISPATCHED``, prompt the child, write exactly one terminal — with one
     difference that only exists on this runtime: **the child's terminal is
     already durable by the time the prompt returns.** The child ran as an

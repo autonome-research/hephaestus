@@ -28,11 +28,9 @@ from hephaestus.agent_bridge.sidecar import (
 
 
 def _sidecar_tree(root: Path) -> Path:
-    """A minimal, valid sidecar tree with both entry points."""
+    """A minimal, valid sidecar tree with its entry point."""
     root.mkdir(parents=True, exist_ok=True)
     (root / "main.js").write_text("console.log('main');\n", encoding="utf-8")
-    (root / "workflows").mkdir()
-    (root / "workflows" / "runner.js").write_text("console.log('runner');\n", encoding="utf-8")
     (root / "chunk-AAAA.js").write_text("export const x = 1;\n", encoding="utf-8")
     write_manifest(root, version="9.9.9")
     return root
@@ -42,9 +40,9 @@ def test_a_freshly_manifested_tree_verifies(tmp_path: Path) -> None:
     root = _sidecar_tree(tmp_path / "sc")
     manifest = verify_sidecar(root)
     assert manifest.version == "9.9.9"
-    assert manifest.entrypoints == {"main": "main.js", "runner": "workflows/runner.js"}
+    assert manifest.entrypoints == {"main": "main.js"}
     # The manifest covers every shipped file, not just the entry points.
-    assert set(manifest.entries) == {"main.js", "workflows/runner.js", "chunk-AAAA.js"}
+    assert set(manifest.entries) == {"main.js", "chunk-AAAA.js"}
 
 
 def test_a_mutated_byte_fails_closed(tmp_path: Path) -> None:
@@ -98,9 +96,9 @@ def test_a_manifest_missing_an_entrypoint_is_refused(tmp_path: Path) -> None:
     root = _sidecar_tree(tmp_path / "sc")
     manifest_path = root / MANIFEST_NAME
     doc = json.loads(manifest_path.read_text(encoding="utf-8"))
-    del doc["entrypoints"]["runner"]
+    del doc["entrypoints"]["main"]
     manifest_path.write_text(json.dumps(doc), encoding="utf-8")
-    with pytest.raises(SidecarIntegrityError, match="no runner entrypoint"):
+    with pytest.raises(SidecarIntegrityError, match="no main entrypoint"):
         verify_sidecar(root)
 
 
@@ -113,7 +111,6 @@ def test_the_override_branch_wins_and_is_verified(
     assert resolution.source == "override"
     assert resolution.root == root.resolve()
     assert resolution.main == root.resolve() / "main.js"
-    assert resolution.runner == root.resolve() / "workflows" / "runner.js"
 
 
 def test_an_override_naming_nothing_refuses_rather_than_falling_back(
@@ -149,7 +146,6 @@ def test_the_repo_resolves_a_verified_sidecar() -> None:
     resolution = resolve_sidecar()
     assert resolution.source in {"packaged", "development"}
     assert resolution.main.is_file()
-    assert resolution.runner.is_file()
     verify_sidecar(resolution.root)
 
 

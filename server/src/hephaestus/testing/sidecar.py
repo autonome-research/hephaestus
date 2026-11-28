@@ -41,9 +41,8 @@ Three properties this module owes its callers, each one an audit finding:
   skip path compares it.
 
 In an installed wheel there is no ``agent/`` tree and no pnpm. The build
-functions report that honestly (``None``); :func:`sidecar_main` and
-:func:`workflow_runner_main` keep working, because they ask the resolver, which
-finds the packaged sidecar.
+functions report that honestly (``None``); :func:`sidecar_main` keeps working,
+because it asks the resolver, which finds the packaged sidecar.
 """
 
 from __future__ import annotations
@@ -79,7 +78,6 @@ __all__ = [
     "sidecar_main",
     "sidecar_root",
     "sidecar_source_digest",
-    "workflow_runner_main",
 ]
 
 #: Set by every CI job that installs Node. When it is ``"1"`` an unavailable
@@ -149,17 +147,12 @@ def sidecar_main() -> Path:
     return resolve_sidecar().main
 
 
-def workflow_runner_main() -> Path:
-    """The built workflow runner entry the workflow supervisor spawns."""
-    return resolve_sidecar().runner
-
-
 #: The pnpm resolution's own memo. A NEGATIVE result is deliberately not cached
 #: here: :data:`_DIST_CACHE` used to store ``None``, so once any call in a
 #: process found no toolchain every later call skipped even after the situation
 #: changed — which is how a fixture that stages a sidecar mid-session was
 #: invisible to the rest of the run (J-mirrors-and-dx-17).
-_DIST_CACHE: dict[str, tuple[Path, Path]] = {}
+_DIST_CACHE: dict[str, Path] = {}
 
 
 def pnpm_command() -> list[str] | None:
@@ -367,8 +360,8 @@ def _check_staged_is_fresh() -> None:
     )
 
 
-def build_agent_dist() -> tuple[Path, Path] | None:
-    """Build+stage the sidecar once and return ``(main.js, workflows/runner.js)``.
+def build_agent_dist() -> Path | None:
+    """Build+stage the sidecar once and return its ``main.js``.
 
     Returns ``None`` when the toolchain or the source tree is unavailable — the
     caller decides whether that is a skip, unless :data:`REQUIRE_SIDECAR_ENV`
@@ -392,7 +385,7 @@ def _run(argv: list[str], *, what: str, cwd: Path | None = None) -> None:
         raise AssertionError(f"{what} failed:\n{proc.stdout}\n{proc.stderr}")
 
 
-def _build_agent_dist() -> tuple[Path, Path] | None:
+def _build_agent_dist() -> Path | None:
     if node_executable() is None:
         _unavailable("no Node >= 22.19 on this machine")
         return None
@@ -418,7 +411,7 @@ def _build_agent_dist() -> tuple[Path, Path] | None:
         resolution = resolve_sidecar()
     except SidecarError as exc:  # pragma: no cover - a broken build must be loud
         raise AssertionError(f"sidecar unusable after build: {exc}") from exc
-    return resolution.main, resolution.runner
+    return resolution.main
 
 
 if __name__ == "__main__":  # pragma: no cover - the CI staging step's companion

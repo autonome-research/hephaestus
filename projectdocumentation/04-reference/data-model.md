@@ -72,7 +72,6 @@ by its owning module:
 | `tp_exports` | `agent_bridge/cad_ops/export_history.py` | the export WAL; written by exactly one module |
 | `tp_delegations` | `agent_bridge/delegation.py` | delegated child runs |
 | `tp_session_edges` | `agent_bridge/session_edges.py` | session parentage |
-| `tp_jobstore`, `tp_jobstore_checkpoints` | `agent_bridge/jobstore.py` | the sidecar's key/value and checkpoint store |
 | `http_dfm_last` | `http/runtime.py` | the last DFM result per part |
 | `rest_idempotency` | `http/idempotency.py` | the REST recorded-outcome ledger |
 | `mcp_idempotency` | `mcp/idempotency.py` | the MCP equivalent |

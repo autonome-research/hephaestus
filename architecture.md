@@ -46,7 +46,7 @@ about a higher one.
 │ core/ executor · kernel     │  ┌───────────────────────┐
 │ render · checks · CAD store │◄─┤ agent/  TypeScript    │
 └──────────────┬──────────────┘  │ Pi sessions + tools    │
-               ▼                 │ thread-phase workflows │
+               ▼                 │ part-agent delegation  │
 ┌─────────────────────────────┐  └───────────────────────┘
 │ opstore/ WAL · leases · CAS │
 │ admission · retention / GC  │
@@ -316,8 +316,7 @@ reserved; that parent does not consume an active run slot. Child and resumed-
 parent admissions have FIFO priority over new external prompts, and the parent
 must reacquire a slot before processing the child result. This prevents 16
 waiting orchestrators from starving all 16 children. Follow-up parents are not
-waiting and retain their ordinary slot; thread-phase fanout derives its bound
-from currently available child admissions rather than an independent constant. Child terminal ingestion and delegation-row terminal
+waiting and retain their ordinary slot. Child terminal ingestion and delegation-row terminal
 projection occur in one Python `state.db` transaction. Cancellation, deadline,
 and recovery each start that same coordinator transaction by checking the
 child terminal table; an existing child terminal wins. Otherwise they CAS the
@@ -528,40 +527,12 @@ agent" with strictly more context than Smith demonstrates.
 
 ### 4.5 Thread-phase orchestration
 
-`@autonome-research/thread-phase` is the deterministic orchestration substrate
-above individual Pi sessions, not the interactive agent loop. It owns bounded,
-auditable project workflows such as request decomposition → part delegation →
-cross-part checks → capped repair → final verification, as well as benchmark
-fanout across tasks and seeds. A `JobRunner` persists orchestration events and
-supports replay and cooperative cancellation. Hephaestus supplies an
-application-owned `JobStore` backed by Python SQLite over the bridge, avoiding
-a required native Node SQLite addon in the packaged sidecar. Session ownership
-remains with Hephaestus: phases call its Pi session service directly and use
-thread-phase's free-runner patterns (for example `boundedFanout`) rather than
-depending on the separately versioned/internal `AgentAdapter` or Pi-adapter
-surface. The pinned thread-phase distribution MUST expose phases, patterns,
-and `JobRunner` without a required native Node addon; Stage S rejects older
-package layouts that eagerly require `better-sqlite3` even when a custom store
-is supplied. Its transitive `openai` package is not an approved Hephaestus
-provider path: Stage S records an SBOM/import graph and either excludes it from
-the compiled sidecar or explicitly allowlists it as inert, proving it is never
-loaded, receives no credentials, and cannot initiate runtime requests.
-
-Jobs carry owner leases, heartbeats, and resumable phase checkpoints. On
-startup, the supervisor classifies orphaned `RUNNING` jobs as interrupted,
-records a terminal failure with `failureClass="interrupted"` in thread-phase's
-existing status model, and projects that class as `interrupted` to Hephaestus
-clients. Resume creates/continues execution from a verified checkpoint or
-re-runs an idempotent phase; it never leaves an unowned job appearing live or
-marks it successful from partial output. Checkpoints live in the Python-backed
-JobStore and include the workflow definition/version and input/output hashes.
-
-Direct single-part chat, multimodal `query_snapshot`, quick edits, and ordinary
-build/measure/render tool calls bypass thread-phase and use Pi/core directly.
-This is deliberate: thread-phase is for deterministic multi-phase control and
-does not own multimodal context. State ownership is non-overlapping: Pi JSONL
-stores conversation history, thread-phase `JobStore` stores workflow history,
-git stores authored design state, and `.heph/` stores generated CAD artifacts.
+The thread-phase workflow runner (`JobRunner`, the Python-backed `JobStore`, and
+the `py.jobstore_*` bridge methods) was removed on 2026-11-27 (unused in
+production). Multi-part work runs through orchestrator → part-agent delegation
+(§4.2 and `agent_bridge/delegation.py`). State ownership is non-overlapping: Pi
+JSONL stores conversation history, git stores authored design state, and
+`.heph/` stores generated CAD artifacts.
 
 ## 5. server/
 
@@ -625,8 +596,8 @@ git stores authored design state, and `.heph/` stores generated CAD artifacts.
   ADMITTED, before sidecar execution/queueing, and retains it through terminal
   acknowledgment unless it durably enters `SUSPENDED_WAIT`. Queued, running,
   and completed-but-unacknowledged active runs together can never exceed 16.
-  The dedicated backpressured terminal channel has the same 16 slots and accepts exactly one terminal record per run. The Python event/
-  JobStore durably records a terminal before its slot is acknowledged/reused; a
+  The dedicated backpressured terminal channel has the same 16 slots and accepts exactly one terminal record per run. The Python event
+  store durably records a terminal before its slot is acknowledged/reused; a
   seventeenth run returns `busy`. Request/queue overflow returns `busy`.
   Explicitly droppable progress deltas are first coalesced to the latest event
   per `(run_id, event_kind, tool_call_id)`; audit events, tool calls/results,
@@ -694,8 +665,7 @@ the integrity of published bench results.
    kernel/OS sandbox escapes and OCP/OCCT native crashes are possible; workers
    are least-privileged, restartable, and per-build, but this is not a
    multi-tenant security claim.
-2. *Agent runtime and registry content*. The shipped Pi extension and
-   thread-phase workflows are trusted application code and run with the Node
+2. *Agent runtime and registry content*. The shipped Pi extension is trusted application code and runs with the Node
    process's permissions, so only pinned, reviewed packages are loaded. Pi's
    generic coding tools and ambient global/project extensions are disabled.
    Community registry content is never loaded as a Pi extension or privileged

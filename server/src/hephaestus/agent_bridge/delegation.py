@@ -39,6 +39,8 @@ from __future__ import annotations
 
 import enum
 import hashlib
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final, Protocol, cast, runtime_checkable
 
@@ -63,7 +65,11 @@ __all__ = [
     "DelegationService",
     "DelegationValidationError",
     "Delivery",
+    "PartPromptOutcome",
+    "PartPrompter",
+    "PromptRegistry",
     "RejectionReason",
+    "SessionDelegationRunner",
 ]
 
 _D: Final[dict[str, Any]] = LIMITS["timeouts"]["delegation"]
@@ -653,3 +659,96 @@ def _to_row(raw: Any) -> DelegationRow:
         error=None if raw["error"] is None else str(raw["error"]),
         created_at=float(raw["created_at"]),
     )
+
+
+# ---------------------------------------------------------------------------
+# delegation execution
+
+
+@dataclass(frozen=True, slots=True)
+class PartPromptOutcome:
+    """What running one child part agent produced."""
+
+    state: TerminalState
+    result_artifact_ref: str | None = None
+    error: str | None = None
+
+
+#: ``(part, prompt, child_run_id) -> PartPromptOutcome``. Injected by the caller
+#: (``heph agent`` / tests) so the delegation layer never owns a Pi session.
+PartPrompter = Callable[[str, str, str], PartPromptOutcome]
+
+
+class PromptRegistry:
+    """Invocation key → prompt text, shared with :class:`SessionDelegationRunner`.
+
+    :class:`~hephaestus.agent_bridge.dispatch.DelegationRunner` receives only the
+    durable :class:`~hephaestus.agent_bridge.delegation.DelegationRow`, which
+    stores the prompt *hash* (payload bytes are never duplicated into the WAL) —
+    so the runner cannot know what to prompt. The bridge records the prompt
+    against the row's ``invocation_key`` (the trusted invocation's ``op_id``,
+    which the bridge computes before delegating and the row carries verbatim),
+    and the runner reads it back. Thread-safe: the supervisor's reader thread
+    registers while a runner thread may be reading.
+    """
+
+    def __init__(self) -> None:
+        self._prompts: dict[str, str] = {}
+        self._lock = threading.Lock()
+
+    def remember(self, invocation_key: str, prompt: str) -> None:
+        with self._lock:
+            self._prompts[invocation_key] = prompt
+
+    def get(self, invocation_key: str) -> str | None:
+        with self._lock:
+            return self._prompts.get(invocation_key)
+
+    def forget(self, invocation_key: str) -> None:
+        with self._lock:
+            self._prompts.pop(invocation_key, None)
+
+
+class SessionDelegationRunner:
+    """Executes an admitted child delegation to its single durable terminal.
+
+    Satisfies :class:`~hephaestus.agent_bridge.dispatch.DelegationRunner`. The
+    child is CAS'd ``ADMITTED → DISPATCHED``, its part session is prompted, and
+    exactly one terminal is written — a prompter fault becomes a ``failed``
+    terminal rather than a lost run.
+    """
+
+    def __init__(self, prompter: PartPrompter, prompts: PromptRegistry) -> None:
+        self._prompter = prompter
+        self._prompts = prompts
+
+    def run(self, service: DelegationService, row: DelegationRow) -> None:
+        service.dispatch(row.delegation_ref)
+        prompt = self._prompts.get(row.invocation_key)
+        if prompt is None:
+            service.ingest_terminal(
+                row.delegation_ref,
+                TerminalState.INTERRUPTED,
+                error="delegation prompt was not registered",
+            )
+            return
+        try:
+            outcome = self._prompter(row.part, prompt, row.child_run_id)
+        except Exception as exc:  # a prompter fault is a child failure, not a hang
+            service.ingest_terminal(
+                row.delegation_ref,
+                TerminalState.FAILED,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            return
+        finally:
+            self._prompts.forget(row.invocation_key)
+        current = service.get(row.delegation_ref)
+        if current.phase is DelegationPhase.TERMINAL:
+            return  # a terminal already won (cancellation / deadline)
+        service.ingest_terminal(
+            row.delegation_ref,
+            outcome.state,
+            result_artifact_ref=outcome.result_artifact_ref,
+            error=outcome.error,
+        )

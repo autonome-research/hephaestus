@@ -47,7 +47,6 @@ if TYPE_CHECKING:  # pragma: no cover - typing only; the runtime path is lazy
         record_staged_source_digest,
         sidecar_main,
         sidecar_source_digest,
-        workflow_runner_main,
     )
     from .stream_assertions import (
         assert_stream_shape,
@@ -93,7 +92,6 @@ __all__ = [
     "start_fake_openai",
     "text",
     "tool_call",
-    "workflow_runner_main",
 ]
 
 # Which submodule owns each re-exported name. The re-exports are LAZY (PEP 562)
@@ -125,7 +123,6 @@ _EXPORTS: dict[str, str] = {
     "record_staged_source_digest": "sidecar",
     "sidecar_main": "sidecar",
     "sidecar_source_digest": "sidecar",
-    "workflow_runner_main": "sidecar",
     "assert_stream_shape": "stream_assertions",
     "events_of": "stream_assertions",
     "kinds_of": "stream_assertions",

@@ -80,7 +80,7 @@ There is no `pull_request_target`, so it never runs untrusted PR code.
 | --- | --- |
 | `wheelhouse` | builds the wheels and uploads them as one artifact |
 | lane (a), per OS | `pipx install` → `heph --version` → import/lint/schema smoke, **no script execution and no Node** |
-| lane (b), secure linux x86_64 | build and check through the secure executor → packaged-sidecar integrity and native-addon audit → Python-backed JobStore init → `heph agent` against a fake model → MCP smoke → the secure-executor escape suite |
+| lane (b), secure linux x86_64 | build and check through the secure executor → packaged-sidecar integrity and native-addon audit → Python-backed bridge store init → `heph agent` against a fake model → MCP smoke → the secure-executor escape suite |
 | lane (d), fail-closed | agent/server script execution on lanes **without** a passing secure backend; macOS refuses script execution by design in v0.1 |
 | `prior gates` | the prior gates are green on the release SHA |
 | `G7H gate` | the aggregate |

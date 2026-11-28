@@ -121,7 +121,7 @@ languages, with a comment in each naming the others as its mirror.
 | J-mirrors-and-dx-6 | Fourteen closed workspace vocabularies duplicated Python↔web | high | L | `server/src/hephaestus/http/context.py` |
 | J-mirrors-and-dx-3 | Ten limit error-code strings written twice | medium | M | `server/src/hephaestus/agent_bridge/limits.py` |
 | J-mirrors-and-dx-4 | `EventCoalescer` is dead and already divergent in three ways | medium | S | `agent/src/events.ts` |
-| J-mirrors-and-dx-5 | Jobstore key padding: a named constant on one side, `:012d` on the other | medium | S | `agent/src/workflows/jobstore.ts` |
+| J-mirrors-and-dx-5 | Jobstore key padding: a named constant on one side, `:012d` on the other | medium | S | `workflows/jobstore.ts` (removed 2026-11-27) |
 | J-mirrors-and-dx-7 | `event_identity.py` hand-ported into the browser client | medium | S | `web/src/api/events.ts` |
 | J-mirrors-and-dx-8 | Six per-profile budget literals duplicated across the bridge | medium | S | `agent/src/session/profiles.ts` |
 | J-mirrors-and-dx-9 | `SESSION_PROFILES` names three sets; the web copy cites a missing symbol | medium | M | `web/src/api/sessions.ts` |
@@ -323,11 +323,11 @@ extends that guarantee to the consumer packages.
 
 **The repair-cap "nondeterminism" is FIXED, and it was never a workflow defect
 (2026-09-09).** This register recorded that
-`tests/stage2/test_workflow_gate.py::test_workflow_repair_cap_stops_without_claiming_verification`
+`test_workflow_gate.py::test_workflow_repair_cap_stops_without_claiming_verification` (removed 2026-11-27)
 "occasionally repairs BOTH parts instead of the shelf alone". It reproduces
 about one run in ten under CPU load (six busy cores beside it) and the cause is
 one layer down: a part's DELEGATION fails, and `repairTargets`
-(`agent/src/workflows/cad_workflow.ts`) then targets that part by its own
+(`workflows/cad_workflow.ts` (removed 2026-11-27)) then targets that part by its own
 documented rule — a part whose delegation did not complete is retried. Both
 parts being repaired is the correct response to the failure, not a bug in the
 cap. Two distinct delegation failures were captured, and both are races on the

@@ -30,7 +30,7 @@ harness stops overriding.
 | B-1 | `measure` and every parent-side measurement resolve only the literal `"part"` selector | critical | L | `core/src/hephaestus/core/executor/artifact_geometry.py`, `core/src/hephaestus/core/assembly.py`, `server/src/hephaestus/agent_bridge/cad_ops/_base.py` |
 | B-1b | §7 rule 4 has no binding-to-solid mapping, so binding names are unaddressable on any published artifact | medium | M | `core/src/hephaestus/core/executor/worker.py`, `core/src/hephaestus/core/executor/source_map.py`, `core/src/hephaestus/core/executor/published_geometry.py` |
 | B-2 | Nine model-visible tools are unwired in all three shipped runtimes | critical | L | `server/src/hephaestus/agent_bridge/dispatch.py`, `server/src/hephaestus/agent_bridge/app.py`, `server/src/hephaestus/http/runtime.py`, `server/src/hephaestus/mcp/app.py` |
-| B-3 | `delegate_part_agent` fails its own result schema in both shipped runtimes | high | S | `server/src/hephaestus/agent_bridge/app.py`, `server/src/hephaestus/agent_bridge/workflows.py` |
+| B-3 | `delegate_part_agent` fails its own result schema in both shipped runtimes | high | S | `server/src/hephaestus/agent_bridge/app.py`, `agent_bridge/workflows.py` (removed 2026-11-27) |
 | B-4 | Every `heph part create` template is unbuildable: the table opens with a forbidden import | critical | M | `core/src/hephaestus/core/part_templates.py`, `docs/cli.md` |
 | B-5 | `GET /parts/{part}/build` reports a superseded build as current; the chip says "up to date" | high | L | `server/src/hephaestus/http/projections.py`, `core/src/hephaestus/core/project_store/publication.py`, `web/src/components/BuildStateChip.tsx` |
 | B-6 | 404, 405 and every unmapped exception leave the API without an error envelope | high | M | `server/src/hephaestus/http/app.py`, `server/src/hephaestus/http/errors.py` |
@@ -63,7 +63,7 @@ they are the only real sequencing constraints in the set.
 | --- | --- | --- |
 | A — CLI surface | B-4, B-10 | `core/src/hephaestus/core/part_templates.py`, `core/src/hephaestus/core/cli.py`, `core/src/hephaestus/core/cli_cam.py`, `core/src/hephaestus/core/cli_render.py`, `core/src/hephaestus/core/cli_init.py`, `core/src/hephaestus/core/render/goldens.py`, `core/tests/test_cli_authoring.py`, `core/tests/test_cli_cam.py`, `core/tests/test_cli_init.py`, `core/tests/test_render_inspect_cli.py`, `docs/cli.md` |
 | B — Engine addressing | B-1 | `core/src/hephaestus/core/executor/artifact_geometry.py`, `core/src/hephaestus/core/assembly.py`, `core/src/hephaestus/core/render/inspect.py`, `core/src/hephaestus/core/checks/report.py`, `core/src/hephaestus/core/placement.py`, `core/src/hephaestus/core/project_store/publication.py`, `core/src/hephaestus/core/project_store/projections.py`, `server/src/hephaestus/agent_bridge/cad_ops/_base.py`, `server/src/hephaestus/agent_bridge/cad_ops/_measure.py`, `server/src/hephaestus/agent_bridge/cad_ops/_checks.py`, `core/tests/test_artifact_geometry.py` |
-| C — Agent wiring | B-2, B-3 | `server/src/hephaestus/agent_bridge/dispatch.py`, `server/src/hephaestus/agent_bridge/app.py`, `server/src/hephaestus/agent_bridge/workflows.py`, `server/src/hephaestus/agent_bridge/delegation.py`, `server/src/hephaestus/http/runtime.py`, `server/src/hephaestus/mcp/app.py`, `server/src/hephaestus/testing/tools_fixture.py`, `tests/stage2/_g2.py`, `server/tests/test_workflows.py` |
+| C — Agent wiring | B-2, B-3 | `server/src/hephaestus/agent_bridge/dispatch.py`, `server/src/hephaestus/agent_bridge/app.py`, `agent_bridge/workflows.py` (removed 2026-11-27), `server/src/hephaestus/agent_bridge/delegation.py`, `server/src/hephaestus/http/runtime.py`, `server/src/hephaestus/mcp/app.py`, `server/src/hephaestus/testing/tools_fixture.py`, `tests/stage2/_g2.py`, `test_workflows.py` (removed 2026-11-27) |
 | D — HTTP envelope and session refusals | B-6, B-11 | `server/src/hephaestus/http/app.py`, `server/src/hephaestus/http/errors.py`, `server/src/hephaestus/http/sessions.py`, `server/src/hephaestus/testing/fake_agent.py`, `agent/src/session/manager.ts`, `agent/src/session/history.ts`, `agent/src/main.ts`, `server/tests/test_http_errors.py`, `server/tests/test_http_sessions.py` |
 | E — Sidecar context | B-12 | `agent/src/session/context.ts`, `agent/test/session/context.test.ts`, `tests/stage2/test_g2_context.py` |
 | F — Build-state honesty | B-5 | `server/src/hephaestus/http/projections.py`, `server/src/hephaestus/http/context.py`, `server/src/hephaestus/agent_bridge/cad_ops/_build.py`, `core/src/hephaestus/core/types.py`, `core/src/hephaestus/core/cli_authoring.py`, `web/src/api/types.ts`, `web/src/components/BuildStateChip.tsx`, `server/tests/test_http_reads.py` |
@@ -535,7 +535,7 @@ optional keyword injections defaulting to `None`, and each family fails closed
 when its injection is absent. No shipped code path supplies any of them. The
 injections are exercised only by `tests/stage2/_g2.py:418`, a `BridgeRuntime`
 **subclass** that supplies all four, and by
-`server/src/hephaestus/testing/workflow_harness.py:125`.
+`testing/workflow_harness.py:125` (removed 2026-11-27).
 
 The registry root resolver production would need already ships and is already
 used: `RegistrySet.open` at `core/src/hephaestus/core/registry/_set.py:83` reads
@@ -731,7 +731,7 @@ that a rejection before admission has no child run or ref.
 Two shipped sites emit `part_session_id: None` on the rejected variant:
 `server/src/hephaestus/agent_bridge/app.py:1260`, where `_on_py_request` answers
 `py.delegate` with a hardcoded rejection, and
-`server/src/hephaestus/agent_bridge/workflows.py:483`, where the busy path emits
+`agent_bridge/workflows.py:483` (removed 2026-11-27), where the busy path emits
 the identical dict. The model-visible tool routes to `py.delegate` and **not**
 `py.tool_dispatch` — `agent/src/tools/proxy.ts:330` special-cases it — so the
 shipped `heph agent` and `heph serve --web` never reach the dispatcher's real
@@ -749,7 +749,7 @@ next day — built `DelegationService`, `SessionDelegationRunner` and the whole
 thread-phase layer, and never came back to replace it. It survived because
 `tests/stage2/_g2.py` overrides `_on_py_request` with the production code that is
 missing, so no gate test ever sees the stub; and because
-`server/tests/test_workflows.py:213` asserts the invalid payload as a raw Python
+`test_workflows.py:213` (removed 2026-11-27) asserts the invalid payload as a raw Python
 dict, **pinning** it, with no cross-validation against the committed schema.
 
 Spec. **The code is wrong on both counts** — an illegal `null` and a reason that
@@ -763,15 +763,15 @@ and leaves the model reading a permanent, false `rejected: no_run_slot` for a
 capability that is merely unwired. It also leaves the real hole: no test anywhere
 validates a **shipped** tool reply against its committed schema, so the next
 hand-built result payload drifts the same way — and it leaves
-`server/tests/test_workflows.py:213` still pinning a wrong shape.
+`test_workflows.py:213` (removed 2026-11-27) still pinning a wrong shape.
 
 ### Fix
 
 Three changes, smallest first, so a partial landing is still an improvement.
 
-1. `server/src/hephaestus/agent_bridge/workflows.py:483` — drop the null key.
+1. `agent_bridge/workflows.py:483` (removed 2026-11-27) — drop the null key.
    The reason is genuinely `no_run_slot` there; only the key is wrong.
-2. `server/tests/test_workflows.py:213` — update the assertion to the corrected
+2. `test_workflows.py:213` (removed 2026-11-27) — update the assertion to the corrected
    shape **and** add `jsonschema.validate` against
    `schemas/tools/delegate_part_agent.schema.json`, so the pin is against the
    committed contract rather than a hand-typed dict.

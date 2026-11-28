@@ -38,7 +38,7 @@ matches", which would make every pre-existing artifact unreadable, and not as
 unverified blob may do; :mod:`hephaestus.http.artifacts` states its own answer.
 
 The table is a ``tp_``-prefixed table on the shared opstore ``state.db``
-connection, created idempotently on first write — the same shape ``tp_jobstore``,
+connection, created idempotently on first write — the same shape
 ``tp_delegations``, ``tp_session_edges`` and ``tp_exports`` already use, because
 the artifact *kind* vocabulary is Hephaestus's and not opstore's, and opstore's
 migration list is not the place to teach a generic blob store about builds.

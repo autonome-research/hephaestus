@@ -1,8 +1,8 @@
 # `@hephaestus/agent`
 
 The private TypeScript sidecar used by `heph agent` and agent-enabled serving.
-It owns Pi sessions, generated CAD-tool proxies, bridge framing, bounded
-thread-phase workflows, and event normalization. It does not implement geometry
+It owns Pi sessions, generated CAD-tool proxies, bridge framing, part-agent
+delegation, and event normalization. It does not implement geometry
 or access project files directly; those operations cross the Python bridge.
 
 ## Development

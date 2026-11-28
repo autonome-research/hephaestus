@@ -77,9 +77,9 @@ Resolution policy (ordered, fail-closed at every step — never a global
 
 ## The `openai` clause
 
-`repo_conventions.md` requires thread-phase 6.0.0's transitive `openai` to be
-absent or proven inert. The build's module graph shows **thread-phase
-contributes zero import edges into `openai`**, so the clause holds strictly. The
+`repo_conventions.md` required thread-phase 6.0.0's transitive `openai` to be
+absent or proven inert; thread-phase is no longer a dependency (the thread-phase workflow runner was removed on 2026-11-27 (unused in production)), and the
+audit still records its edge count as zero. The
 SDK that *is* in the bundle arrives via `@earendil-works/pi-ai`'s provider
 adapters — pi's own OpenAI-compatible transport, which the fake-model lane
 exercises deliberately, and which loads through lazy dynamic imports.

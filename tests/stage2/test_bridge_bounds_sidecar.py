@@ -119,7 +119,7 @@ def sidecar_main() -> tuple[Path, str]:
     node = node_executable()
     if built is None or node is None:
         pytest.skip("node/pnpm are required to drive the packaged sidecar")
-    return built[0], node
+    return built, node
 
 
 @pytest.fixture
