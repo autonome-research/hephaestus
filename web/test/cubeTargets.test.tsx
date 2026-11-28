@@ -23,6 +23,7 @@ import {
   type CubeTarget,
 } from "../src/viewport/cubeTargets";
 import { STANDARD_VIEWS } from "../src/state/workspace";
+import { POLE_CLEARANCE } from "../src/viewport/scene";
 import { ISO_ELEVATION_DEG, anglesFromDirection, eyeDirection, viewAngles } from "../src/viewport/cameras";
 
 /** Angle between two unit vectors, in degrees. */
@@ -147,6 +148,21 @@ describe("projectTargets — visibility and depth (B-7 fix step 1)", () => {
       for (const winner of winners) {
         expect(angleBetween(winner.direction, eye), `${view}: ${JSON.stringify(winner.direction)}`).toBeLessThan(1);
       }
+    }
+  });
+
+  it("draws the same cells for the Z-up camera's tilted +Z/-Z eye as at the pole", () => {
+    // The live camera stands 2·POLE_CLEARANCE off each pole so a Z-up lookAt
+    // is not degenerate; the cube is driven by that live pose. The vertical
+    // edges then face the eye by ~1e-4 — they must not be drawn as unhittable
+    // zero-width slivers.
+    const tilt = (2 * POLE_CLEARANCE * 180) / Math.PI;
+    for (const sign of [1, -1]) for (const azimuth of [0, 37, 90, 270]) {
+      const names = (elevation: number) => projectTargets(azimuth, elevation)
+        .filter((target) => target.visible).map((target) => target.key).sort();
+      const pole = names(sign * 90);
+      expect(pole, `${sign} ${azimuth}`).toHaveLength(9); // the face and its bevel ring
+      expect(names(sign * (90 - tilt)), `${sign} ${azimuth}`).toEqual(pole);
     }
   });
 
