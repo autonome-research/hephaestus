@@ -50,7 +50,17 @@ export function ExplodeSlider({
   // #113 leftover: a one-solid sheet has nothing to separate. Hide the
   // control entirely while explode is a no-op and t is still 0. An engaged
   // t (URL / prior drag) stays mounted so the operator can collapse it.
-  if (noop && t === 0 && !open) return null;
+  // A single solid has nothing to separate. Say so instead of vanishing: a
+  // control that disappears reads as a removed feature (2026-11-28).
+  if (noop && t === 0 && !open) {
+    return (
+      <div className={styles["control"]} data-explode-t={t} data-explode-unavailable="">
+        <Button variant="quiet" disabled reason={copy.viewport.explode.noop}>
+          {copy.viewport.explode.label}
+        </Button>
+      </div>
+    );
+  }
   const collapsed = yielded && !open;
 
   if (collapsed) {

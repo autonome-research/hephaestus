@@ -33,6 +33,7 @@ import {
   canRetryGlb,
   emptyPinAbsence,
 } from "../src/components/stage/viewport/Viewport";
+import { copy } from "../src/copy";
 import { ExplodeSlider } from "../src/components/stage/viewport/ExplodeSlider";
 import { SectionControl } from "../src/components/stage/viewport/SectionControl";
 import { readoutGlyphs } from "../src/system/Input";
@@ -281,15 +282,19 @@ describe("the bottom band yields in C18's fixed order (§5.5)", () => {
   });
 });
 
-describe("ExplodeSlider — a 1-solid sheet hides explode (issue 60, issue 113 leftover)", () => {
+describe("ExplodeSlider — a 1-solid part shows explode as unavailable, with the reason", () => {
   afterEach(() => {
     workspaceStore.reset(DEFAULT_STATE);
   });
 
-  it("unmounts explode when it cannot separate anything", () => {
+  it("shows a disabled Explode control that says why, and no slider", () => {
     const host = document.createElement("div");
     host.innerHTML = renderToStaticMarkup(<ExplodeSlider noop />);
-    expect(host.querySelector("[data-explode-t]")).toBeNull();
+    const control = host.querySelector("[data-explode-unavailable]");
+    expect(control).not.toBeNull();
+    const button = control?.querySelector("button");
+    expect(button?.getAttribute("aria-disabled")).toBe("true");
+    expect(host.textContent).toContain(copy.viewport.explode.noop);
     expect(host.querySelector("[data-explode-collapsed]")).toBeNull();
     expect(host.querySelector("[data-testid='explode-slider']")).toBeNull();
     expect(host.querySelector("[data-explode-disclose]")).toBeNull();
