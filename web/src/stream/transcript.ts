@@ -974,7 +974,19 @@ export type PanelRow =
       readonly outcome: TurnOutcome;
     }
   /** C21: the run-start boundary — a rule line carrying the run id, derived. */
-  | { readonly row: "run-start"; readonly key: string; readonly runId: string };
+  | { readonly row: "run-start"; readonly key: string; readonly runId: string }
+  /**
+   * Two or more consecutive tool calls, folded into one line by
+   * `groupToolRuns`. Layout over its chips only: every chip keeps its own key,
+   * event id and tool-call id. The run's key is its first chip's.
+   */
+  | ToolRunRow;
+
+export interface ToolRunRow {
+  readonly row: "tool-run";
+  readonly key: string;
+  readonly chips: readonly ChipRow[];
+}
 
 /**
  * One turn's slice of the historical prefix: the record of what was asked, and
@@ -1373,6 +1385,48 @@ export function presentationRows(rows: readonly PanelRow[]): readonly PanelRow[]
       status: chipStatus(member.result),
     }));
   });
+}
+
+/**
+ * Fold each maximal run of two or more consecutive `chip` rows into one
+ * `tool-run` row. Apply after `presentationRows`. A lone chip is unchanged,
+ * and any other row (text, ask, image, …) ends a run.
+ */
+export function groupToolRuns(rows: readonly PanelRow[]): readonly PanelRow[] {
+  const out: PanelRow[] = [];
+  let run: ChipRow[] = [];
+  const flush = (): void => {
+    const first = run[0];
+    if (first !== undefined) out.push(run.length === 1 ? first : { row: "tool-run", key: first.key, chips: run });
+    run = [];
+  };
+  for (const row of rows) {
+    if (row.row === "chip") {
+      run.push(row);
+      continue;
+    }
+    flush();
+    out.push(row);
+  }
+  flush();
+  return out;
+}
+
+export interface ToolRunSummary {
+  readonly count: number;
+  /** Distinct tool names in first-call order. */
+  readonly names: readonly string[];
+  readonly errors: number;
+}
+
+export function toolRunSummary(chips: readonly ChipRow[]): ToolRunSummary {
+  const names = [...new Set(chips.map((chip) => chip.toolName))];
+  const errors = chips.filter((chip) => chip.status === "error").length;
+  return {
+    count: chips.length,
+    names,
+    errors,
+  };
 }
 
 export function runsWithTerminal(rows: readonly PanelRow[]): ReadonlySet<string> {

@@ -314,6 +314,61 @@ details[open] > .toolSummary::before {
   color: var(--status-fail-ink);
 }
 
+/* ---- a run of consecutive tool calls, folded to one line ---------- */
+
+.toolRun {
+  min-width: 0;
+  color: var(--ink-muted);
+}
+
+.toolRunSummary {
+  composes: label from "../../system/type.module.css";
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: var(--target-min);
+  cursor: pointer;
+  list-style: none;
+  color: var(--ink-muted);
+}
+
+.toolRunSummary::-webkit-details-marker {
+  display: none;
+}
+
+.toolRunSummary::before {
+  content: "▸";
+  flex: none;
+}
+
+details[open] > .toolRunSummary::before {
+  content: "▾";
+}
+
+.toolRunLabel {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.toolRunSummary > :not(.toolRunLabel) {
+  flex: none;
+}
+
+/* Chips inside a run sit flush: the run is one block, not N rows. */
+.toolRunChips {
+  margin: 0;
+  padding: 0 0 0 var(--space-3);
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+
 .provenance {
   composes: label from "../../system/type.module.css";
   color: var(--ink-muted);

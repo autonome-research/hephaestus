@@ -93,8 +93,10 @@ describe("individual compact tool disclosures", () => {
 
   it("does not claim missing or unknown tool outcomes are running or successful", () => {
     const doc = render([call(0), call(1), result(1, "distance: 12.5 mm", null)]);
-    const summaries = [...doc.querySelectorAll("summary")].map((node) => node.textContent);
+    const summaries = [...doc.querySelectorAll("[data-tool-name] summary")].map((node) => node.textContent);
     expect(summaries).toEqual(["read_partNo result", "read_partUnknown"]);
+    expect(doc.querySelector("[data-tool-run] > summary")?.textContent)
+      .toBe(copy.stream.toolRun.summary(2, ["read_part"]));
     expect(doc.body.textContent).toContain(copy.stream.chip.runningWhy);
     expect(doc.body.textContent).toContain(copy.stream.chip.unknownWhy);
     expect(doc.body.textContent).toContain("distance: 12.5 mm");
@@ -130,24 +132,52 @@ describe("streaming disclosure identity and native accessibility", () => {
 
   it("retains focus and independent expansion when results create and break repeat groups", () => {
     mount([call(0), call(1)]);
-    const details = [...host.querySelectorAll<HTMLDetailsElement>("details")];
+    // Two consecutive calls fold into one run: open it, then the second call.
+    const run = host.querySelector<HTMLDetailsElement>("[data-tool-run]")!;
+    toggle(run, true);
+    const details = [...host.querySelectorAll<HTMLDetailsElement>("[data-chip-detail]")];
     const first = details[0]!;
     const second = details[1]!;
     const summary = second.querySelector("summary")!;
     summary.focus();
     toggle(second, true);
     update([call(0), result(0), call(1), result(1)]);
-    expect(host.querySelectorAll("details")[1]).toBe(second);
+    expect(host.querySelector("[data-tool-run]")).toBe(run);
+    expect(run.open).toBe(true);
+    expect(host.querySelectorAll("[data-chip-detail]")[1]).toBe(second);
     expect(document.activeElement).toBe(summary);
     expect(second.open).toBe(true);
     expect(first.open).toBe(false);
     expect(summary.getAttribute("aria-expanded")).toBe("true");
     expect(second.querySelectorAll("[data-field]")).toHaveLength(Object.keys(DOC).length);
     update([call(0), result(0), call(1), result(1, "failed", true)]);
-    expect(host.querySelectorAll("details")[1]).toBe(second);
+    expect(host.querySelectorAll("[data-chip-detail]")[1]).toBe(second);
     expect(second.open).toBe(true);
     toggle(second, false);
     expect(summary.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("folds consecutive calls into one closed line that opens itself on a failure", () => {
+    mount([call(0), result(0), call(1), result(1)]);
+    const run = host.querySelector<HTMLDetailsElement>("[data-tool-run]")!;
+    expect(run.open).toBe(false);
+    expect(run.querySelector(":scope > summary")?.textContent).toBe(copy.stream.toolRun.summary(2, ["read_part"]));
+    expect(run.querySelectorAll("[data-tool-name]")).toHaveLength(2);
+    expect(run.hasAttribute("data-tool-errors")).toBe(false);
+    update([call(0), result(0), call(1), result(1, "failed", true)]);
+    expect(host.querySelector("[data-tool-run]")).toBe(run);
+    expect(run.open).toBe(true);
+    expect(run.getAttribute("data-tool-errors")).toBe("1");
+    expect(run.querySelector(":scope > summary")?.textContent).toContain(copy.stream.toolRun.errors(1));
+    // The reader's choice wins over the automatic one, across re-renders.
+    toggle(run, false);
+    update([call(0), result(0), call(1), result(1, "failed", true), call(2)]);
+    expect(host.querySelector("[data-tool-run]")).toBe(run);
+    expect(run.open).toBe(false);
+  });
+
+  it("truncates a long list of distinct tool names", () => {
+    expect(copy.stream.toolRun.summary(5, ["a", "b", "c", "d", "e"])).toBe("Ran 5 tools · a, b, c +2");
   });
 
   it("retains expansion as the third narration creates a cycle group", () => {

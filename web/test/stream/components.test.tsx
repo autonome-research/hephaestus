@@ -499,9 +499,23 @@ describe("the presentation rows' DOM contract (§7.3 C2/C21, amended 2026-09-02)
     expect(echo?.textContent).not.toMatch(/operator|unrecorded/);
   });
 
-  it("keeps the execution identity behind a closed disclosure", () => {
+  it("keeps a completed run's boundary in the DOM but shows no execution details", () => {
     const document_ = renderRows(liveRowsOf(withEcho));
     const boundary = document_.querySelector('[data-row="run-start"]');
+    expect(boundary).not.toBeNull();
+    expect(boundary?.getAttribute("data-run-id")).toBe(fixture.run_id);
+    expect(boundary?.hasAttribute("hidden")).toBe(true);
+    expect(boundary?.textContent).toBe("");
+  });
+
+  it("keeps a failed run's execution identity behind a closed disclosure", () => {
+    const failed: LiveEntry[] = withEcho.map((entry) =>
+      entry.entry === "event" && entry.item.kind === "terminal"
+        ? { ...entry, item: { ...entry.item, payload: { ...(entry.item.payload as object), state: "failed" } } }
+        : entry);
+    const document_ = renderRows(liveRowsOf(failed));
+    const boundary = document_.querySelector('[data-row="run-start"]');
+    expect(boundary?.hasAttribute("hidden")).toBe(false);
     expect(boundary).not.toBeNull();
     expect(boundary?.getAttribute("data-run-id")).toBe(fixture.run_id);
     expect(boundary?.textContent ?? "").toContain(fixture.run_id);

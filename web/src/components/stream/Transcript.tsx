@@ -9,8 +9,9 @@ import { copy } from "../../copy";
 import { Markdown } from "../../stream/markdown";
 import type { CurrentTurn } from "../../stream/conversation";
 import type { RuntimeFault } from "../../stream/runtimeFault";
-import type { PanelRow, TranscriptItem } from "../../stream/transcript";
-import { presentationRows, runsWithTerminal } from "../../stream/transcript";
+import type { ChipRow, PanelRow, ToolRunRow, TranscriptItem } from "../../stream/transcript";
+import { groupToolRuns, presentationRows, runsWithTerminal, toolRunSummary } from "../../stream/transcript";
+import { StatusBadge } from "../../system";
 import { AskUserWidget } from "./AskUserWidget";
 import { askContent } from "../../stream/ask";
 import { TextBlock, ThoughtSection } from "./ThoughtSection";
@@ -30,12 +31,17 @@ export function Transcript({
   readonly runtimeFault?: RuntimeFault | null;
 }): React.JSX.Element {
   const terminals = runsWithTerminal(rows);
+  const settled = settledRuns(rows);
+  const owner = (key: string): string | null => sessionId === null ? null : JSON.stringify([sessionId, key]);
   return (
     <ol className={styles["transcript"]} data-testid="transcript">
-      {presentationRows(rows).map((row) => (
+      {groupToolRuns(presentationRows(rows)).map((row) => (
         <li
           key={row.key}
           className={styles["row"]}
+          // A turn that simply finished needs no diagnostics. Its row stays in
+          // the DOM (identity, boundary) but takes no space and says nothing.
+          hidden={quiet(row, settled, runtimeFault)}
           data-row={row.row}
           data-row-key={row.key}
           {...(row.row === "local-prompt"
@@ -53,9 +59,11 @@ export function Transcript({
             : {})}
           {...(row.row === "run-start" ? { "data-run-id": row.runId } : {})}
         >
-          <DisclosureOwner.Provider value={sessionId === null ? null : JSON.stringify([sessionId, row.key])}>
-            <Row row={row} runtimeFault={runtimeFault} terminals={terminals} currentTurn={currentTurn} />
-          </DisclosureOwner.Provider>
+          {quiet(row, settled, runtimeFault) ? null : row.row === "tool-run"
+            ? <ToolRun run={row} owner={owner} />
+            : <DisclosureOwner.Provider value={owner(row.key)}>
+              <Row row={row} runtimeFault={runtimeFault} terminals={terminals} currentTurn={currentTurn} />
+            </DisclosureOwner.Provider>}
         </li>
       ))}
     </ol>
@@ -74,8 +82,10 @@ function Row({ row, runtimeFault, terminals, currentTurn }: {
     case "thought":
       return <ThoughtSection items={row.items} />;
     case "chip":
-      return <ToolChip toolName={row.toolName} call={row.call} result={row.result}
-        images={row.images} status={row.status} />;
+      return <Chip chip={row} />;
+    case "tool-run":
+      // Rendered by `ToolRun`, which gives each chip its own disclosure owner.
+      return null;
     case "cycle":
       // Unfolded before reconciliation by presentationRows.
       return null;
@@ -176,12 +186,8 @@ function Row({ row, runtimeFault, terminals, currentTurn }: {
         <span>{outcomeLabel(row.outcome.state)}</span>
         {row.outcome.message ? <span className={styles["turnOutcomeMessage"]}>{readableReason(row.outcome.message)}</span> : null}
       </>;
-      return row.outcome.state === "completed" ? (
-        <PersistentDetails className={styles["provenance"]}>
-          <summary>{copy.stream.turnDetails}</summary>
-          <p className={styles["note"]}>{content}</p>
-        </PersistentDetails>
-      ) : <div className={styles["turnOutcome"]}>{content}
+      // A completed turn's label is `quiet` and never reaches here.
+      return <div className={styles["turnOutcome"]}>{content}
         {row.outcome.state === "error" || row.outcome.state === "interrupted" ? <p>{copy.composer.recoveryNext}</p> : null}
         <PersistentDetails className={styles["provenance"]}><summary>{copy.stream.ask.details}</summary>
           <pre className={styles["raw"]}>{sanitizeDiagnostic(row.outcome)}</pre>
@@ -210,6 +216,79 @@ function Row({ row, runtimeFault, terminals, currentTurn }: {
         </div>
       );
   }
+}
+
+/** Terminal state per run id, from this transcript's terminal rows. */
+function settledRuns(rows: readonly PanelRow[]): ReadonlyMap<string, string | null> {
+  const states = new Map<string, string | null>();
+  for (const row of rows) {
+    if (row.row === "terminal") states.set(row.item.runId, readTerminal(row.item.payload)?.state ?? null);
+  }
+  return states;
+}
+
+/**
+ * The run-start boundary and the turn label are diagnostics. They show only
+ * when a turn did not complete: a failed, cancelled or interrupted run, or one
+ * that died with the sidecar. While a run is in flight there is nothing to say.
+ */
+function quiet(row: PanelRow, settled: ReadonlyMap<string, string | null>, fault: RuntimeFault | null): boolean {
+  if (row.row === "turn-outcome") return row.outcome.state === "completed";
+  if (row.row !== "run-start") return false;
+  const state = settled.get(row.runId);
+  return state === undefined ? fault === null : state === "completed";
+}
+
+function Chip({ chip }: { readonly chip: ChipRow }): React.JSX.Element {
+  return <ToolChip toolName={chip.toolName} call={chip.call} result={chip.result}
+    images={chip.images} status={chip.status} />;
+}
+
+/**
+ * Consecutive tool calls read as one line: how many ran, which tools, how many
+ * failed. Each chip inside keeps its own disclosure owner and identity. The run
+ * opens itself when a call failed, until the reader toggles it. It does not open
+ * for a call still in flight: live runs would open and shut with every call.
+ */
+function ToolRun({ run, owner }: {
+  readonly run: ToolRunRow;
+  readonly owner: (key: string) => string | null;
+}): React.JSX.Element {
+  return (
+    <DisclosureOwner.Provider value={owner(run.key)}>
+      <ToolRunDisclosure run={run} owner={owner} />
+    </DisclosureOwner.Provider>
+  );
+}
+
+function ToolRunDisclosure({ run, owner }: {
+  readonly run: ToolRunRow;
+  readonly owner: (key: string) => string | null;
+}): React.JSX.Element {
+  const summary = toolRunSummary(run.chips);
+  const [open, setOpen] = useDisclosure("tool-run", summary.errors > 0);
+  const label = copy.stream.toolRun.summary(summary.count, summary.names);
+  return (
+    <details className={styles["toolRun"]} data-tool-run="" data-tool-count={summary.count}
+      {...(summary.errors > 0 ? { "data-tool-errors": summary.errors } : {})}
+      open={open} onToggle={(event) => { setOpen(event.currentTarget.open); }}>
+      <summary className={styles["toolRunSummary"]} aria-expanded={open} title={label}>
+        <span className={styles["toolRunLabel"]}>{label}</span>
+        {summary.errors > 0
+          ? <StatusBadge status="error">{copy.stream.toolRun.errors(summary.errors)}</StatusBadge>
+          : null}
+      </summary>
+      <ol className={styles["toolRunChips"]}>
+        {run.chips.map((chip) => (
+          <li key={chip.key} data-row-key={chip.key}>
+            <DisclosureOwner.Provider value={owner(chip.key)}>
+              <Chip chip={chip} />
+            </DisclosureOwner.Provider>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
 }
 
 function PromptEnvelope({ envelope }: { readonly envelope: string }): React.JSX.Element {

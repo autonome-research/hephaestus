@@ -11,12 +11,14 @@ import type { HistoryUserPrompt } from "../../src/api/sessions";
 import {
   chipStatus,
   groupRows,
+  groupToolRuns,
   historicalItem,
   historicalRows,
   liveItem,
   liveRows,
   panelRows,
   runsWithTerminal,
+  toolRunSummary,
   type PanelRow,
   type TranscriptItem,
 } from "../../src/stream/transcript";
@@ -1158,5 +1160,54 @@ describe("(i) a progress frame between two text deltas does not split the text r
     // `progress` still mints no row of its own — the fix is that it no longer
     // interrupts the run around it either.
     expect(rows.some((row) => row.row === "unknown")).toBe(false);
+  });
+});
+
+describe("groupToolRuns folds consecutive tool calls into one run", () => {
+  function frame(seq: number, kind: string, extra: object): TranscriptItem {
+    return liveItem({ run_id: "run-g", session_id: "session-g", seq, kind, ...extra } as Parameters<typeof liveItem>[0]);
+  }
+  const call = (seq: number, name: string): TranscriptItem =>
+    frame(seq, "tool_call", { tool_call_id: `c${String(seq)}`, payload: { name, arguments: { seq } } });
+  const result = (seq: number, of: number, isError = false): TranscriptItem =>
+    frame(seq, "tool_result", { tool_call_id: `c${String(of)}`, payload: { toolName: "x", text: "{}", isError } });
+  const text = (seq: number): TranscriptItem => frame(seq, "text_delta", { payload: { text: `Narration ${String(seq)}.` } });
+  const names = (rows: readonly PanelRow[]): string[] => rows.map((row) => row.row);
+
+  it("folds a maximal run of two or more chips, keyed by its first chip, keeping every chip", () => {
+    const rows = groupRows([call(0, "build_part"), result(1, 0), call(2, "run_checks"), result(3, 2),
+      call(4, "render_part"), result(5, 4)]);
+    const grouped = groupToolRuns(rows);
+    expect(names(grouped)).toEqual(["tool-run"]);
+    const run = grouped[0];
+    if (run?.row !== "tool-run") throw new Error("expected a tool run");
+    expect(run.key).toBe(rows[0]?.key);
+    expect(run.chips).toEqual(rows);
+  });
+
+  it("leaves a single chip unchanged", () => {
+    const rows = groupRows([text(0), call(1, "build_part"), result(2, 1), text(3)]);
+    expect(names(rows)).toEqual(["text", "chip", "text"]);
+    expect(groupToolRuns(rows)).toEqual(rows);
+  });
+
+  it("splits runs at interleaved narration and keeps order", () => {
+    const rows = groupRows([call(0, "a"), result(1, 0), call(2, "b"), result(3, 2), text(4),
+      call(5, "c"), result(6, 5), text(7), call(8, "d"), result(9, 8), call(10, "e"), result(11, 10)]);
+    const grouped = groupToolRuns(rows);
+    expect(names(grouped)).toEqual(["tool-run", "text", "chip", "text", "tool-run"]);
+    const chips = grouped.flatMap((row) => row.row === "tool-run" ? row.chips : row.row === "chip" ? [row] : []);
+    expect(chips.map((chip) => chip.toolName)).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("summarises distinct names in order and counts failures", () => {
+    const rows = groupRows([call(0, "build_part"), result(1, 0, true), call(2, "run_checks"), result(3, 2),
+      call(4, "build_part"), result(5, 4, true)]);
+    const run = groupToolRuns(rows)[0];
+    if (run?.row !== "tool-run") throw new Error("expected a tool run");
+    expect(toolRunSummary(run.chips)).toEqual({ count: 3, names: ["build_part", "run_checks"], errors: 2 });
+    const ok = groupToolRuns(groupRows([call(0, "a"), result(1, 0), call(2, "b"), result(3, 2)]))[0];
+    if (ok?.row !== "tool-run") throw new Error("expected a tool run");
+    expect(toolRunSummary(ok.chips).errors).toBe(0);
   });
 });
