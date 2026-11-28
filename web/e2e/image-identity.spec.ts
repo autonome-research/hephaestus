@@ -65,8 +65,8 @@ for (const sol of [false, true]) test(`packaged ${sol ? "pinned Sol Codex" : "ge
           await expect(image).toHaveAttribute("data-image-identity", "recorded");
           await expect(image).toContainText(`tread · ${view} / rgb`);
           await expect(image).toContainText("Requested part: tread");
+          await expect(image).toHaveAttribute("data-render-ref", /^artifact:render:sha256:[a-f0-9]{64}$/);
           const ref = await image.getAttribute("data-render-ref");
-          expect(ref).toMatch(/^artifact:render:sha256:[a-f0-9]{64}$/);
           refs.push(ref!);
           const bytes = Buffer.from(await (await request(`/artifacts/${encodeURIComponent(ref!)}/bytes`)).arrayBuffer());
           expect(`artifact:render:sha256:${createHash("sha256").update(bytes).digest("hex")}`).toBe(ref);
@@ -78,7 +78,7 @@ for (const sol of [false, true]) test(`packaged ${sol ? "pinned Sol Codex" : "ge
         expect(new Set(refs).size).toBe(2);
         for (const width of [1440, 843]) {
           await page.setViewportSize({ width, height: 900 });
-          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+          await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
           expect(page.url()).not.toContain(world.token);
           await images.last().scrollIntoViewIfNeeded();
           await expect(images.last().locator("figcaption")).toBeVisible();

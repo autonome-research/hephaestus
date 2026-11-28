@@ -83,7 +83,7 @@ test("actual picker preserves the session/draft and changes the next provider HT
     await page.setViewportSize({ width, height: 1000 });
     await expect(page.locator('[data-composer-input]')).toBeVisible(); // the column is a peer at every width (C25)
     expect(page.url()).not.toContain(world().token);
-    expect(await page.locator("body").innerText()).not.toContain(world().token);
+    await expect(page.locator("body")).not.toContainText(world().token, { useInnerText: true });
     await expect(picker).toBeEnabled();
     await page.screenshot({ path: `${shots}/picker-${width}-closed.png` });
     await picker.click();

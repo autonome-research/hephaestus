@@ -77,7 +77,7 @@ test('active question, attempt, next draft and historical disclosure survive ful
   // Both separators remain keyboard-operable in the supported narrow layout.
   const seam = page.locator('[data-stream-resize]');
   await seam.press('Home'); const min = await seam.getAttribute('aria-valuenow');
-  await seam.press('ArrowLeft'); expect(Number(await seam.getAttribute('aria-valuenow'))).toBe(Number(min) + 10);
+  await seam.press('ArrowLeft'); await expect.poll(async () => Number(await seam.getAttribute('aria-valuenow'))).toBe(Number(min) + 10);
   const drawer = page.getByRole('separator', { name: /inspector/i });
   const drawerY = (await drawer.boundingBox())!.y;
   await drawer.press('ArrowUp');
@@ -95,7 +95,7 @@ test('Parts contains keyboard focus, dismisses with return, and never replaces c
     const rail = page.locator('#parts-navigation'); const close = page.locator('[data-rail-close]');
     await expect(close).toBeFocused();
     await page.keyboard.press('Shift+Tab');
-    expect(await rail.evaluate(el => el.contains(document.activeElement))).toBe(true);
+    await expect.poll(() => rail.evaluate(el => el.contains(document.activeElement))).toBe(true);
     await page.keyboard.press('Tab'); await expect(close).toBeFocused();
     await resize(page, 843); await expect(page.locator('[data-rail-scrim]')).toBeVisible();
     if (dismissal === 'Escape') await page.keyboard.press('Escape');

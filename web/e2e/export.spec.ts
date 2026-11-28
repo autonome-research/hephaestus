@@ -327,7 +327,7 @@ test("the panel's download is the bytes the route recorded, and carries no token
     `[data-panel='export'] [data-export-download="${recordedBlob}"]`,
   );
   await expect(row).toBeVisible({ timeout: 120_000 });
-  expect(await row.getAttribute("data-export-download")).toBe(recordedBlob);
+  await expect(row).toHaveAttribute("data-export-download", recordedBlob);
 
   const requests: string[] = [];
   page.on("request", (request) => {

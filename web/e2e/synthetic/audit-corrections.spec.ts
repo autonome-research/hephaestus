@@ -35,7 +35,7 @@ for (const width of [1440, 1280, 1024, 843]) test(`refinement: a grown composer 
     }
     expect((await input(page).boundingBox())!.height).toBeGreaterThan(65);
     expect((await page.locator("[data-transcript-scroll]").boundingBox())!.height).toBeGreaterThan(120);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     // The hint is present and reachable, and its sentence is on Send too.
     await expect(page.locator("[data-composer-hint]")).toHaveCount(1);
     expect(await page.locator("[data-composer-hint]").evaluate((el) => el.clientWidth)).toBeLessThan(4);
@@ -137,7 +137,8 @@ for (const width of [1440, 1024, 843]) test(`audit: complete scope choices and f
  * member list is read from `[data-composer]`, which is where
  * `data-context-keys` is minted now that the line that carried it is gone.
  */
-const keysOf = (page: Page) => page.locator("[data-composer]").getAttribute("data-context-keys");
+const composer = (page: Page) => page.locator("[data-composer]");
+const keysOf = (page: Page) => composer(page).getAttribute("data-context-keys");
 const viewToggle = (page: Page) => page.locator("[data-context-add-view]");
 
 for (const width of [1440, 843]) test(`audit: a session-owned exclusion survives a keyboard reveal and one explicit send at ${width}`, async ({ page }) => {
@@ -150,8 +151,8 @@ for (const width of [1440, 843]) test(`audit: a session-owned exclusion survives
   await expect(viewToggle(page)).toHaveAttribute("aria-pressed", "true");
   await viewToggle(page).click();
   await expect(viewToggle(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(composer(page)).not.toHaveAttribute("data-context-keys", /view/);
   const keys = (await keysOf(page))!;
-  expect(keys).not.toContain("view");
   // C25 (2026-09-20): the "open" arm revealed a collapsed column and is struck
   // with it. Skip remains, and is now the only way focus is moved into the
   // composer without a route edit — which is the half this loop was for.
@@ -172,12 +173,12 @@ for (const width of [1440, 843]) test(`audit: a session-owned exclusion survives
   await switchTo(page, OTHER);
   // The exclusion belongs to session A, not to the tab.
   await expect(viewToggle(page)).toHaveAttribute("aria-pressed", "true");
-  expect(await keysOf(page)).toContain("view");
+  await expect(composer(page)).toHaveAttribute("data-context-keys", /view/);
   await input(page).fill("Independent session B draft");
   await viewToggle(page).click();
   await expect(viewToggle(page)).toHaveAttribute("aria-pressed", "false");
   await switchTo(page, SID);
-  expect(await keysOf(page)).toBe(keys);
+  await expect(composer(page)).toHaveAttribute("data-context-keys", keys);
   await expect(input(page)).toHaveValue("Retain session A draft");
   expect(c.mutations).toEqual([]);
 
@@ -233,7 +234,7 @@ test("audit: an explicitly added view survives the first-send creation without l
   await viewToggle(page).click();
   await expect(viewToggle(page)).toHaveAttribute("aria-pressed", "true");
   const keys = "part stage_tab inspector_tab view";
-  expect(await keysOf(page)).toBe(keys);
+  await expect(composer(page)).toHaveAttribute("data-context-keys", keys);
   // C25 (2026-09-20) — COVERAGE LOST, recorded rather than quietly dropped.
   //
   // This step used to hide and reveal the Stream, which unmounted `StreamPanel`
@@ -253,7 +254,7 @@ test("audit: an explicitly added view survives the first-send creation without l
   await send(page).click();
   await expect.poll(() => c.pending !== null).toBe(true);
   await expect(page.locator("[data-composer]")).toHaveAttribute("data-session-id", "synthetic-created");
-  expect(await keysOf(page)).toBe(keys);
+  await expect(composer(page)).toHaveAttribute("data-context-keys", keys);
   expect(c.mutations.map(r => r.path)).toEqual(["/sessions", "/sessions/synthetic-created/prompt"]);
   expect(c.pending!.request().postDataJSON()).toEqual({ text: "Explicit view-only first request",
     context: { part: "bracket", stage_tab: "viewport", inspector_tab: "results", view: "iso" },
@@ -263,6 +264,6 @@ test("audit: an explicitly added view survives the first-send creation without l
   await switchTo(page, SID);
   // The other session never saw the toggle: its envelope is the implied one.
   await expect(viewToggle(page)).toHaveAttribute("aria-pressed", "true");
-  expect(await keysOf(page)).toBe("part stage_tab inspector_tab view");
+  await expect(composer(page)).toHaveAttribute("data-context-keys", "part stage_tab inspector_tab view");
   expect(c.faults).toEqual([]);
 });

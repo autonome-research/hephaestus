@@ -14,6 +14,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 import { archive } from "./harness/archive";
+import { literal } from "./helpers/settle";
 import { api, open, route, uuid7, world } from "./harness/world";
 
 const PART = "tread";
@@ -134,11 +135,11 @@ test("the visibility column prints its verb once and its toggles stay compact (�
     const box = await toggle.boundingBox();
     expect(box).not.toBeNull();
     expect(box?.width ?? Infinity).toBeLessThanOrEqual(48);
-    expect((await toggle.textContent())?.trim()).toBe("");
-    const name = (await toggle.getAttribute("aria-label")) ?? "";
+    await expect(toggle).toHaveText("");
+    await expect(toggle).toHaveAttribute("data-visibility-toggle", /./);
     const label = (await toggle.getAttribute("data-visibility-toggle")) ?? "";
-    expect(label).not.toBe("");
-    expect(name).toContain(label);
+    // The name is what assistive technology computes, wherever it comes from.
+    await expect(toggle).toHaveAccessibleName(literal(label));
   }
 });
 
@@ -354,7 +355,7 @@ test("running DFM surfaces the pack's findings as topology descriptors (G4.X)", 
   // "findings report descriptors rather than bare mask IDs" (§6.4): every
   // finding that names topology renders a descriptor carrying its kind.
   const descriptors = page.locator("[data-inspector-panel='dfm'] [data-dfm-descriptor]");
-  expect(await descriptors.count()).toBeGreaterThan(0);
+  await expect.poll(() => descriptors.count()).toBeGreaterThan(0);
   await expect(descriptors.first()).toHaveAttribute("data-descriptor-kind", /face|edge|solid/);
 
   // Which artifact the findings are about is visible, not inferred (§6.4's
@@ -372,7 +373,7 @@ test("running DFM surfaces the pack's findings as topology descriptors (G4.X)", 
   // pairs now, in the rule's own order — and no visible text in the panel opens
   // a JSON object.
   const facts = page.locator("[data-inspector-panel='dfm'] [data-measured-fact]");
-  expect(await facts.count(), "no finding rendered a fact pair").toBeGreaterThan(0);
+  await expect.poll(() => facts.count(), { message: "no finding rendered a fact pair" }).toBeGreaterThan(0);
   const dfmVisible = (await page.locator("[data-inspector-panel='dfm']").innerText()).replace(
     /\s+/g,
     " ",

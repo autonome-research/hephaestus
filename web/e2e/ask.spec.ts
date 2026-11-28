@@ -151,7 +151,7 @@ test("a browser answers a suspended ask_user; a second client sees who won (§7A
     for (const page of [answering, observing]) {
       const answer = page.locator('[data-testid="transcript"] [data-ask-answer]').last();
       await expect(answer).toContainText(labels[1] ?? "");
-      expect(await answer.textContent()).not.toContain("consequence");
+      await expect(answer).not.toContainText("consequence");
     }
 
     // The run resumes with that selection and reaches its own terminal state.

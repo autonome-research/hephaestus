@@ -157,8 +157,10 @@ test("the sourcing panel stays on screen and its value column is readable, at 12
     const panelBox = await assertContained(page, panel, `Sourcing @ ${String(width)}px`);
 
     const cells = valueCells(panel);
+    await expect
+      .poll(() => cells.count(), { message: `${String(width)}px: no value cells rendered at all` })
+      .toBeGreaterThan(0);
     const count = await cells.count();
-    expect(count, `${String(width)}px: no value cells rendered at all`).toBeGreaterThan(0);
     for (let i = 0; i < count; i += 1) {
       const cellBox = await requireBox(cells.nth(i));
       expect(cellBox.width, `${String(width)}px: value cell ${String(i)} is zero-width`).toBeGreaterThan(0);
