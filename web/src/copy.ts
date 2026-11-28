@@ -1166,6 +1166,9 @@ export const copy = {
         const more = names.length > shown ? ` +${String(names.length - shown)}` : "";
         return `Ran ${String(count)} tools · ${listed}${more}`;
       },
+      /** A call in the run is still in flight: "Running build_part… · 3 tools" */
+      running: (name: string, count: number): string =>
+        `Running ${name || "tool call"}… · ${String(count)} tools`,
       errors: (count: number): string => (count === 1 ? "1 failed" : `${String(count)} failed`),
     },
     seam: "Earlier messages came from history and subsequent messages arrived on this page; their event identities remain separate.",

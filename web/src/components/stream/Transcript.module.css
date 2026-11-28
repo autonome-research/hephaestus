@@ -354,6 +354,10 @@ details[open] > .toolRunSummary::before {
   text-overflow: ellipsis;
 }
 
+.toolRun[data-tool-running] > .toolRunSummary {
+  color: var(--ink-strong);
+}
+
 .toolRunSummary > :not(.toolRunLabel) {
   flex: none;
 }

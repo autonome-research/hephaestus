@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { identitySurface } from "../../src/api/events";
 import type { HistoryEventFrame } from "../../src/api/events";
 import type { HistoryUserPrompt } from "../../src/api/sessions";
+import { copy } from "../../src/copy";
 import {
   chipStatus,
   groupRows,
@@ -1205,9 +1206,27 @@ describe("groupToolRuns folds consecutive tool calls into one run", () => {
       call(4, "build_part"), result(5, 4, true)]);
     const run = groupToolRuns(rows)[0];
     if (run?.row !== "tool-run") throw new Error("expected a tool run");
-    expect(toolRunSummary(run.chips)).toEqual({ count: 3, names: ["build_part", "run_checks"], errors: 2 });
+    expect(toolRunSummary(run.chips))
+      .toEqual({ count: 3, names: ["build_part", "run_checks"], errors: 2, running: null });
     const ok = groupToolRuns(groupRows([call(0, "a"), result(1, 0), call(2, "b"), result(3, 2)]))[0];
     if (ok?.row !== "tool-run") throw new Error("expected a tool run");
     expect(toolRunSummary(ok.chips).errors).toBe(0);
+  });
+
+  it("names the latest in-flight call, and only while its live run is unsettled", () => {
+    const rows = groupRows([call(0, "build_part"), result(1, 0), call(2, "run_checks"), call(4, "render_part")]);
+    const run = groupToolRuns(rows)[0];
+    if (run?.row !== "tool-run") throw new Error("expected a tool run");
+    expect(toolRunSummary(run.chips).running).toBe("render_part");
+    expect(copy.stream.toolRun.running("render_part", 3)).toBe("Running render_part… · 3 tools");
+    // The run ended (terminal, or the sidecar died): a missing result is not running.
+    expect(toolRunSummary(run.chips, (runId) => runId === "run-g").running).toBeNull();
+    // A historical call without a result is never running.
+    const historical = run.chips.map((chip) => ({ ...chip, call: { ...chip.call, surface: "historical" as const } }));
+    expect(toolRunSummary(historical).running).toBeNull();
+    // All results in: back to "Ran".
+    const done = groupToolRuns(groupRows([call(0, "a"), result(1, 0), call(2, "b"), result(3, 2)]))[0];
+    if (done?.row !== "tool-run") throw new Error("expected a tool run");
+    expect(toolRunSummary(done.chips).running).toBeNull();
   });
 });

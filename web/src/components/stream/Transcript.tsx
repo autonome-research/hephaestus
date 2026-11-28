@@ -60,7 +60,8 @@ export function Transcript({
           {...(row.row === "run-start" ? { "data-run-id": row.runId } : {})}
         >
           {quiet(row, settled, runtimeFault) ? null : row.row === "tool-run"
-            ? <ToolRun run={row} owner={owner} />
+            ? <ToolRun run={row} owner={owner} settled={(runId) => runtimeFault !== null
+              || terminals.has(runId) || currentTurn?.terminalRunId === runId} />
             : <DisclosureOwner.Provider value={owner(row.key)}>
               <Row row={row} runtimeFault={runtimeFault} terminals={terminals} currentTurn={currentTurn} />
             </DisclosureOwner.Provider>}
@@ -250,30 +251,37 @@ function Chip({ chip }: { readonly chip: ChipRow }): React.JSX.Element {
  * opens itself when a call failed, until the reader toggles it. It does not open
  * for a call still in flight: live runs would open and shut with every call.
  */
-function ToolRun({ run, owner }: {
+function ToolRun({ run, owner, settled }: {
   readonly run: ToolRunRow;
   readonly owner: (key: string) => string | null;
+  readonly settled: (runId: string) => boolean;
 }): React.JSX.Element {
   return (
     <DisclosureOwner.Provider value={owner(run.key)}>
-      <ToolRunDisclosure run={run} owner={owner} />
+      <ToolRunDisclosure run={run} owner={owner} settled={settled} />
     </DisclosureOwner.Provider>
   );
 }
 
-function ToolRunDisclosure({ run, owner }: {
+function ToolRunDisclosure({ run, owner, settled }: {
   readonly run: ToolRunRow;
   readonly owner: (key: string) => string | null;
+  readonly settled: (runId: string) => boolean;
 }): React.JSX.Element {
-  const summary = toolRunSummary(run.chips);
+  const summary = toolRunSummary(run.chips, settled);
   const [open, setOpen] = useDisclosure("tool-run", summary.errors > 0);
-  const label = copy.stream.toolRun.summary(summary.count, summary.names);
+  // A closed run still says when a call is in flight, by that call's name.
+  const label = summary.running === null
+    ? copy.stream.toolRun.summary(summary.count, summary.names)
+    : copy.stream.toolRun.running(summary.running, summary.count);
   return (
     <details className={styles["toolRun"]} data-tool-run="" data-tool-count={summary.count}
       {...(summary.errors > 0 ? { "data-tool-errors": summary.errors } : {})}
+      {...(summary.running === null ? {} : { "data-tool-running": summary.running })}
       open={open} onToggle={(event) => { setOpen(event.currentTarget.open); }}>
       <summary className={styles["toolRunSummary"]} aria-expanded={open} title={label}>
-        <span className={styles["toolRunLabel"]}>{label}</span>
+        {/* Polite: the switch to "Running …" and back to "Ran …" is announced. */}
+        <span className={styles["toolRunLabel"]} aria-live="polite">{label}</span>
         {summary.errors > 0
           ? <StatusBadge status="error">{copy.stream.toolRun.errors(summary.errors)}</StatusBadge>
           : null}

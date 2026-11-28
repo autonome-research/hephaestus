@@ -1417,15 +1417,27 @@ export interface ToolRunSummary {
   /** Distinct tool names in first-call order. */
   readonly names: readonly string[];
   readonly errors: number;
+  /**
+   * The latest call still in flight, by name: a live call with no result yet
+   * whose run has not settled. A historical call without a result, or one in a
+   * run that has ended, is "No result", never running.
+   */
+  readonly running: string | null;
 }
 
-export function toolRunSummary(chips: readonly ChipRow[]): ToolRunSummary {
+export function toolRunSummary(
+  chips: readonly ChipRow[],
+  settled: (runId: string) => boolean = () => false,
+): ToolRunSummary {
   const names = [...new Set(chips.map((chip) => chip.toolName))];
   const errors = chips.filter((chip) => chip.status === "error").length;
+  const inFlight = chips.filter((chip) => chip.status === "running" && chip.call.surface === "live"
+    && !settled(chip.call.runId));
   return {
     count: chips.length,
     names,
     errors,
+    running: inFlight.at(-1)?.toolName ?? null,
   };
 }
 

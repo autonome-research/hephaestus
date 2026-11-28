@@ -95,8 +95,16 @@ describe("individual compact tool disclosures", () => {
     const doc = render([call(0), call(1), result(1, "distance: 12.5 mm", null)]);
     const summaries = [...doc.querySelectorAll("[data-tool-name] summary")].map((node) => node.textContent);
     expect(summaries).toEqual(["read_partNo result", "read_partUnknown"]);
+    // While the live run is unsettled the missing result is in flight; once the
+    // run has ended, the closed run line no longer claims anything is running.
     expect(doc.querySelector("[data-tool-run] > summary")?.textContent)
+      .toBe(copy.stream.toolRun.running("read_part", 2));
+    const ended = render([call(0), call(1), result(1, "distance: 12.5 mm", null),
+      liveItem({ run_id: "run-tools", session_id: "session-tools", seq: 99, kind: "terminal",
+        payload: { state: "interrupted", terminal_id: "terminal:run-tools" } })]);
+    expect(ended.querySelector("[data-tool-run] > summary")?.textContent)
       .toBe(copy.stream.toolRun.summary(2, ["read_part"]));
+    expect(ended.querySelector("[data-tool-run]")?.hasAttribute("data-tool-running")).toBe(false);
     expect(doc.body.textContent).toContain(copy.stream.chip.runningWhy);
     expect(doc.body.textContent).toContain(copy.stream.chip.unknownWhy);
     expect(doc.body.textContent).toContain("distance: 12.5 mm");
@@ -173,6 +181,21 @@ describe("streaming disclosure identity and native accessibility", () => {
     toggle(run, false);
     update([call(0), result(0), call(1), result(1, "failed", true), call(2)]);
     expect(host.querySelector("[data-tool-run]")).toBe(run);
+    expect(run.open).toBe(false);
+  });
+
+  it("says, closed, that a call is in flight and announces it politely", () => {
+    mount([call(0), result(0), call(1)]);
+    const run = host.querySelector<HTMLDetailsElement>("[data-tool-run]")!;
+    const label = run.querySelector(":scope > summary [aria-live]")!;
+    expect(run.open).toBe(false);
+    expect(label.getAttribute("aria-live")).toBe("polite");
+    expect(label.textContent).toBe(copy.stream.toolRun.running("read_part", 2));
+    expect(run.getAttribute("data-tool-running")).toBe("read_part");
+    update([call(0), result(0), call(1), result(1)]);
+    expect(host.querySelector("[data-tool-run] > summary [aria-live]")).toBe(label);
+    expect(label.textContent).toBe(copy.stream.toolRun.summary(2, ["read_part"]));
+    expect(run.hasAttribute("data-tool-running")).toBe(false);
     expect(run.open).toBe(false);
   });
 
