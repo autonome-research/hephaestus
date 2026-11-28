@@ -368,7 +368,8 @@ _ACTIVATION_HINT_RE: Final[re.Pattern[str]] = re.compile(
 #: defect, so the entry cannot outlive it — fixing the document turns this red
 #: and forces the entry out.
 _FLAG_FORM_PENDING: dict[str, str] = {
-    # A root specification. The audit calls `repo_conventions.md:167` the
+    # A root specification. The audit calls `repo_conventions.md` ("Versioning
+    # and git discipline") the
     # primary edit (a conventions line prescribing the broken form) and the
     # exact replacement text is drafted in the L9 handoff for the single
     # specification pass that owns this file (J-mirrors-and-dx-29).
@@ -394,7 +395,7 @@ def test_no_governed_document_teaches_the_bare_pnpm_dir_flag_form() -> None:
     files is written as `cd agent && pnpm …` / `(cd web && pnpm …)`. Four other
     governed documents were never updated to match, because nothing checked
     them (J-mirrors-and-dx-33): `agent/README.md`, `web/README.md`,
-    `web/e2e/README.md`, and `repo_conventions.md:167` — the most
+    `web/e2e/README.md`, and `repo_conventions.md` ("Versioning and git discipline") — the most
     authoritative of the four, a *conventions* line prescribing the broken
     form.
 

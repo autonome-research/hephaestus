@@ -265,7 +265,7 @@ def test_a_revolute_on_a_cylindrical_interface_resolves(hinged: Project) -> None
 def test_the_same_joint_on_a_planar_interface_is_refused_for_shape_class(
     hinged: Project,
 ) -> None:
-    """Refused, never silently framed (``KINEMATICS.md:80-85``).
+    """Refused, never silently framed (``KINEMATICS.md`` §1).
 
     A planar face names a direction, not an axis. Guessing one would be the
     ``mating_features`` failure wearing a kinematics hat: a frame nobody

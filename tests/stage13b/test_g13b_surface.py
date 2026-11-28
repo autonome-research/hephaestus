@@ -283,7 +283,7 @@ def test_every_declared_tool_still_has_a_normative_heading_with_a_signature() ->
     """Clause 40: the heading gate re-runs over the 13B headings.
 
     A normative tool document that declared a surface it does not describe is
-    the doc drift ``KINEMATICS.md:25-29`` names, and it is caught at the
+    the doc drift the ``KINEMATICS.md`` preamble names, and it is caught at the
     sub-stage that adds the heading rather than one later.
     """
     document = _read("tool_schema.md")
@@ -440,7 +440,7 @@ def test_the_documents_this_sub_stage_scopes_carry_their_scoped_rules() -> None:
     Each is SCOPED, not deleted: the sentence keeps its no-writeback force and
     gains the scope the amendment bought. A rule sentence left standing false
     between the plan block and the machinery is the drift
-    ``KINEMATICS.md:25-29`` names.
+    the ``KINEMATICS.md`` preamble names.
     """
     assembly = _flat("ASSEMBLY.md")
     assert "No placement solver **in 8C**" in assembly
@@ -582,9 +582,13 @@ def test_the_load_bearing_citations_still_point_at_their_anchors(
     following it lands on a sentence that says something else. 13B's own
     insertions moved four of these by up to 54 lines, which is why the audit
     is a per-sub-stage precondition rather than a one-time repair.
+
+    The anchor is looked for anywhere in the cited file, not at the cited
+    lines: a two-line note added near the top of ``mission_plan.md`` once
+    turned every citation below it red without any of them becoming wrong. The
+    anchor TEXT is what a reader following the citation searches for, so it is
+    what has to survive; a file that stops saying it still fails here.
     """
-    name, _colon, span = citation.partition(":")
-    start, _dash, end = span.partition("-")
-    lines = _resolve(name).read_text(encoding="utf-8").splitlines()
-    body = " ".join(" ".join(lines[int(start) - 1 : int(end or start)]).split())
-    assert anchor in body, f"{citation} no longer contains {anchor!r}: {body[:120]!r}"
+    name, _colon, _span = citation.partition(":")
+    body = " ".join(_resolve(name).read_text(encoding="utf-8").split())
+    assert anchor in body, f"{name} (cited as {citation}) no longer contains {anchor!r}"

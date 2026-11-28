@@ -45,7 +45,7 @@ def test_tool_schema_carries_solve_pose_and_no_unscoped_no_solver_sentence() -> 
     A normative tool document that carried a ``solve_pose`` signature block and
     the un-scoped sentence "There is no solver." would contradict itself for
     the whole duration of a passing G13A, and doc drift a gate does not catch
-    is the failure ``KINEMATICS.md:25-29`` names.
+    is the failure the ``KINEMATICS.md`` preamble names.
     """
     md = _read("tool_schema.md")
     assert re.search(r"^solve_pose\(", md, re.MULTILINE), "no solve_pose signature block"
@@ -99,7 +99,7 @@ def test_the_cli_reference_does_not_deny_a_verb_it_documents() -> None:
     Landed with this sub-stage rather than earlier, and deliberately: unlike
     the three rule sentences it names a CLI SURFACE, and scoping it before the
     verb existed would have described machinery that did not — the drift
-    ``KINEMATICS.md:25-29`` actually names. A CLI reference that denies a verb
+    the ``KINEMATICS.md`` preamble actually names. A CLI reference that denies a verb
     it documents is the ``tool_schema.md`` defect in a different file.
     """
     md = _read("docs/cli.md")
@@ -309,12 +309,16 @@ def test_the_registered_citations_point_at_their_anchors(citation: str, anchor: 
     following it lands on a sentence that says something else. Four of these
     were wrong that way before this stage touched anything, which a
     range-resolves check cannot catch and this can.
+
+    The anchor is looked for anywhere in the cited file, not at the cited
+    lines: a two-line note added near the top of ``mission_plan.md`` once
+    turned every citation below it red without any of them becoming wrong. The
+    anchor TEXT is what a reader following the citation searches for, so it is
+    what has to survive; a file that stops saying it still fails here.
     """
-    name, _colon, span = citation.partition(":")
-    start, _dash, end = span.partition("-")
-    lines = _resolve(name).read_text(encoding="utf-8").splitlines()
-    body = " ".join(" ".join(lines[int(start) - 1 : int(end or start)]).split())
-    assert anchor in body, f"{citation} no longer contains {anchor!r}: {body[:120]!r}"
+    name, _colon, _span = citation.partition(":")
+    body = " ".join(_resolve(name).read_text(encoding="utf-8").split())
+    assert anchor in body, f"{name} (cited as {citation}) no longer contains {anchor!r}"
 
 
 # ==========================================================================

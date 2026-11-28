@@ -106,7 +106,7 @@ def test_the_fifth_artifact_is_reached_by_this_gates_own_command() -> None:
     stage-11 gate's command. So the clause asserted "the five regenerate
     identically" while its own command could only see three of them. The drift
     contract is re-asserted here, in this gate, over the artifact this stage
-    edited (the Amendment manifest's `tool_schema.md:1101-1114` row).
+    edited (the Amendment manifest's `tool_schema.md` declare_constraint/check_assembly row).
     """
     md = _tool_schema_md()
     declared = set(tools_decl.tool_names())

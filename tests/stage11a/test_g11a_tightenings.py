@@ -6,7 +6,7 @@ is a clause rather than a footnote:
 * clause 8 (``param_schema_drift``) makes the index read ``generator.py`` for
   the first time — a record could previously advertise a parameter the
   generator lacks and publish cleanly;
-* clause 9 (``unlicensed_registry``) makes ``PUBLISHING.md:28``'s "publishing
+* clause 9 (``unlicensed_registry``) makes ``registries/PUBLISHING.md``'s "publishing
   checks it is present" true, where ``opt_str`` had silently turned an absent
   license into ``""``;
 * clause 18 (``duplicate_registry_kind``) converts ``_set.py``'s

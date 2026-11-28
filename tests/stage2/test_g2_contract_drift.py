@@ -411,7 +411,7 @@ def test_orchestrator_only_families_are_declared_orchestrator_only() -> None:
         # SOLVER.md §11 (Stage 13B): `propose_placement` reasons ACROSS parts
         # and spends a project-scoped budget, the same rationale that makes
         # project-scoped `set_params` and `run_checks` orchestrator-only
-        # (tool_schema.md:126-132). A part agent that could propose placements
+        # (tool_schema.md, orchestrator-only tools). A part agent that could propose placements
         # for parts it does not own would be interpreting a system it cannot see.
         "propose_placement",
     }
@@ -463,7 +463,7 @@ def test_orchestrator_only_families_are_declared_orchestrator_only() -> None:
         "update_coupling",
         "read_couplings",
         # SOLVER.md §11 (Stage 13A): `solve_pose` sits on the same pair for the
-        # same 8C-quartet reason (ASSEMBLY.md:105-112) — cheap, reversible, and
+        # same 8C-quartet reason (ASSEMBLY.md §2) — cheap, reversible, and
         # measured against geometry the model did not choose. Reversible is an
         # understatement here: it writes nothing at all.
         "solve_pose",

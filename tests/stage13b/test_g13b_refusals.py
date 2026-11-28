@@ -251,7 +251,7 @@ def test_weighting_changes_the_solution_and_every_weight_is_echoed(
     closed only by turning the lug over, at which point both class predicates
     are as wrong as they can be. So the answer is a trade, and which side it
     lands on is decided by the declared weights — which is exactly why §3.4
-    refuses to pick one and ``COMPARE.md:34-36`` calls alignment "a declared
+    refuses to pick one and ``COMPARE.md`` §1 calls alignment "a declared
     choice, NEVER a silent normalization".
 
     Both declared runs are asserted different from each other, and the
@@ -355,7 +355,7 @@ def test_a_tolerance_tighter_than_the_determinism_floor_is_refused(
     """The floor is a DETERMINISM floor, and the name says so.
 
     1e-9 is what two processes in the pinned image are gated to agree to
-    (``ASSEMBLY.md:152-153``). Nothing in this repo has measured the kernel's
+    (``ASSEMBLY.md`` §4). Nothing in this repo has measured the kernel's
     accuracy against ground truth, so a tighter tolerance would be a claim
     nobody computed — and the earlier spelling
     ``tolerance_below_measurement_floor`` claimed exactly that.
@@ -412,7 +412,7 @@ def test_the_verification_subprocess_is_dead_after_its_ceiling(
 ) -> None:
     """Clause 38: the killable verification pass, and no survivor.
 
-    ``COMPARE.md:152-176`` is the pattern and its measurement is the warning: a
+    ``COMPARE.md`` §5 is the pattern and its measurement is the warning: a
     single boolean ground for ~19 h on a pathological B-rep, and five of six
     live-run infrastructure deaths ended on an unanswered ``compare_solids``.
     So the pass that touches the kernel runs in a process this one can kill,

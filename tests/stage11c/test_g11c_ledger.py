@@ -123,7 +123,7 @@ def test_the_same_threshold_is_unsourced_without_the_citation(tmp_path: Path) ->
 def test_a_page_past_the_end_is_invalid_requirement_with_nothing_written(
     tmp_path: Path,
 ) -> None:
-    """``VALIDATION.md:126-129``, re-asserted on the path §7.4 routes through.
+    """``VALIDATION.md`` (corpus families: ``solve-*``), re-asserted on §7.4's path.
 
     "Nothing written" is the half worth testing: a refusal that still advanced a
     generation would leave the ledger carrying a fabricated citation, and the

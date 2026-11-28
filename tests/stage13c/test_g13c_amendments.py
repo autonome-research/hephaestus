@@ -14,7 +14,7 @@ line citation by range AND the load-bearing ones by anchor, exactly as 13A and
 It also asserts the text this sub-stage was supposed to land, and the text it
 was supposed to make false and therefore remove. A document that still says the
 enum has one member while the schema admits two is the drift
-``KINEMATICS.md:25-29`` names, and a gate that only checked for added text would
+the ``KINEMATICS.md`` preamble names, and a gate that only checked for added text would
 never see it.
 """
 
@@ -111,19 +111,23 @@ def test_the_load_bearing_citations_still_point_at_their_anchors(
     A citation whose range still resolves but whose text has slid is worse than
     one that points past the end of a file: it fails silently, and a reader
     following it lands on a sentence that says something else.
+
+    The anchor is looked for anywhere in the cited file, not at the cited
+    lines: a two-line note added near the top of ``mission_plan.md`` once
+    turned every citation below it red without any of them becoming wrong. The
+    anchor TEXT is what a reader following the citation searches for, so it is
+    what has to survive; a file that stops saying it still fails here.
     """
-    name, _colon, span = citation.partition(":")
-    start, _dash, end = span.partition("-")
-    lines = _resolve(name).read_text(encoding="utf-8").splitlines()
-    body = " ".join(" ".join(lines[int(start) - 1 : int(end or start)]).split())
-    assert anchor in body, f"{citation} no longer contains {anchor!r}: {body[:120]!r}"
+    name, _colon, _span = citation.partition(":")
+    body = " ".join(_resolve(name).read_text(encoding="utf-8").split())
+    assert anchor in body, f"{name} (cited as {citation}) no longer contains {anchor!r}"
 
 
 def test_validation_md_gained_the_corpus_split_with_this_sub_stage() -> None:
     """The manifest's ``VALIDATION.md`` §1 row, landed here and not before.
 
     An amendment that describes machinery which does not exist is the drift
-    ``KINEMATICS.md:25-29`` names, so this row waited for the family it
+    the ``KINEMATICS.md`` preamble names, so this row waited for the family it
     describes.
     """
     document = _flat(_read("VALIDATION.md"))

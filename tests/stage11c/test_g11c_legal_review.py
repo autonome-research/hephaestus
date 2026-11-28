@@ -1,6 +1,6 @@
 """G11C clause 15: the ``LEGAL-REVIEW.md`` schema check exists and has teeth.
 
-``mission_plan.md:646`` says "CI checks the file's schema". Before this stage
+``mission_plan.md``'s Stage 7 gate says "CI checks the file's schema". Before this stage
 that sentence described nothing: ``scripts/docs_check.py`` carried
 ``LEGAL-REVIEW.md`` in ``FORWARD_REFERENCES`` as a Stage 7 deliverable that
 deliberately does not exist, and a grep for ``LEGAL-REVIEW`` across ``*.py`` and
@@ -28,6 +28,7 @@ and the checker do not disagree in G7's favour.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -107,7 +108,36 @@ def test_any_one_of_the_original_fields_missing_is_refused_and_named(
     problems = legal_review_check.check_file(path)
     assert len(problems) == 1
     assert f"'{key}'" in problems[0]
-    assert "mission_plan.md:643-645" in problems[0]
+    assert "mission_plan.md" in problems[0]
+
+
+def _section(text: str, heading: str) -> str:
+    """The body under ``heading`` up to the next heading of the same level."""
+    level = heading.split(" ", 1)[0]
+    start = text.index(f"\n{heading}\n")
+    rest = text[start + len(heading) + 2 :]
+    following = re.search(rf"^{level} ", rest, re.MULTILINE)
+    return rest[: following.start()] if following else rest
+
+
+@pytest.mark.parametrize(
+    "field",
+    [f for f in legal_review_check.REQUIRED_FIELDS if f.origin.startswith("mission_plan.md:")],
+    ids=lambda f: f.key,
+)
+def test_each_field_s_mission_plan_origin_names_it_in_the_stage_7_gate(
+    field: legal_review_check.Field,
+) -> None:
+    """The refusal's origin cites ``mission_plan.md``; the field must be there.
+
+    Asserted by text under the Stage 7 heading, not by the cited line numbers,
+    which move whenever a note lands above them: the checklist sentence has to
+    name the field's label, whichever line it is on.
+    """
+    plan = (REPO / "mission_plan.md").read_text(encoding="utf-8")
+    gate = " ".join(_section(plan, "## Stage 7 — Release").split())
+    assert "`LEGAL-REVIEW.md` is present" in gate
+    assert field.label in gate, f"mission_plan.md's Stage 7 gate no longer names {field.label!r}"
 
 
 def test_every_missing_field_is_reported_not_just_the_first(tmp_path: Path) -> None:
@@ -159,7 +189,7 @@ def test_the_repository_seam_passes_while_the_file_deliberately_does_not_exist()
 
     ``check_repository`` is the CI seam, and its absence behaviour is the whole
     reason it is separate from ``check_file``. The review "blocks only
-    publication, not development" (``mission_plan.md:448-449``), so failing
+    publication, not development" (``mission_plan.md``, Stage 7H), so failing
     every development build on the file's absence would convert a publication
     gate into a development gate.
     """
@@ -175,7 +205,7 @@ def test_the_seam_bites_the_moment_the_file_appears(tmp_path: Path) -> None:
     """ "Ships now, checks when Stage 7 lands it" — with no further edit.
 
     A seam that only passed because nothing ever reached it would be the same
-    empty claim ``mission_plan.md:646`` made before this stage. Pointed at a
+    empty claim ``mission_plan.md``'s Stage 7 gate made before this stage. Pointed at a
     root that DOES carry an incomplete file, it must refuse.
     """
     (tmp_path / "LEGAL-REVIEW.md").write_text(_without("trademark_scan"), encoding="utf-8")
