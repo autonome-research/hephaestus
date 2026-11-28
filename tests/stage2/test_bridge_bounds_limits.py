@@ -395,12 +395,18 @@ def test_bridge_bounds_buffered_event_boundary_coalesces_progress_only() -> None
     def durable(seq: int) -> HephaestusEvent:
         return HephaestusEvent(run_id="r", seq=seq, kind="audit", payload={"i": seq})
 
-    for seq in range(BUFFERED_EVENTS_MAX):
+    # One slot is reserved for the run's authoritative terminal, so at most
+    # bound - 1 non-terminal events are retained and storage never exceeds
+    # the bound.
+    for seq in range(BUFFERED_EVENTS_MAX - 1):
         assert queue.push(durable(seq)) is True
     assert queue.overflowed is False
-    # One past the bound is the backpressure-cancel signal.
-    assert queue.push(durable(BUFFERED_EVENTS_MAX)) is False
+    # The first durable event that cannot fit is the backpressure-cancel signal.
+    assert queue.push(durable(BUFFERED_EVENTS_MAX - 1)) is False
     assert queue.overflowed is True
+    # The terminal still fits in the reserved slot; the queue is then exactly full.
+    assert queue.push(HephaestusEvent(run_id="r", seq=2**62, kind="terminal")) is True
+    assert queue.size == BUFFERED_EVENTS_MAX
 
     # Progress deltas never count against the bound: they coalesce per key.
     fresh = PerClientQueue()
