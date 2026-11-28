@@ -24,15 +24,12 @@ from hephaestus.core.executor.sandbox.bwrap import (
     base_os_argv,
     build_bwrap_argv,
     describe_argv,
-    find_bwrap,
     interpreter_ro_binds,
     prune_binds,
 )
+from hephaestus.testing.bwrap import needs_bwrap
 
-pytestmark = pytest.mark.skipif(
-    sys.platform != "linux" or find_bwrap() is None,
-    reason="bwrap sandbox requires Linux with bubblewrap installed",
-)
+pytestmark = needs_bwrap("bwrap sandbox requires Linux with bubblewrap installed")
 
 GIB = 1 << 30
 

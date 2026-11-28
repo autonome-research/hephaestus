@@ -30,7 +30,6 @@ import json
 import math
 import re
 import shutil
-import sys
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -65,7 +64,7 @@ from hephaestus.bench.scoring import (
     task_family,
     wilson_lower_bound,
 )
-from hephaestus.core.executor.sandbox.bwrap import find_bwrap
+from hephaestus.testing.bwrap import bwrap_available, bwrap_unavailable, needs_bwrap
 from pypdf import PdfReader
 
 #: The public corpus v0, difficulty-ordered with the budgets fixed by
@@ -214,9 +213,8 @@ CORPUS: tuple[tuple[str, int], ...] = (
 #: grading them needs one — exactly like ``server/tests/test_dfm_tool.py``.
 DFM_TASKS: frozenset[str] = frozenset({"dfm-repair", "print-bracket"})
 
-requires_bwrap = pytest.mark.skipif(
-    sys.platform != "linux" or find_bwrap() is None,
-    reason="DFM rule predicates execute only under a probed secure sandbox (bubblewrap)",
+requires_bwrap = needs_bwrap(
+    "DFM rule predicates execute only under a probed secure sandbox (bubblewrap)"
 )
 
 #: Independently authored *second* implementations of the tasks the 2026-07-26
@@ -500,8 +498,8 @@ def test_reference_solution_passes_its_own_checks(
     task_id: str, _budget: int, tasks: Mapping[str, BenchTask], tmp_path: Path
 ) -> None:
     task = tasks[task_id]
-    if task.dfm and (sys.platform != "linux" or find_bwrap() is None):
-        pytest.skip("DFM acceptance needs a probed secure sandbox (bubblewrap)")
+    if task.dfm and not bwrap_available():
+        bwrap_unavailable("DFM acceptance needs a probed secure sandbox (bubblewrap)")
     started = time.monotonic()
     report = grade_reference_solution(task, tmp_path / "project")
     elapsed = time.monotonic() - started

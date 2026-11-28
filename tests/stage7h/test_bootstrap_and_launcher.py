@@ -183,6 +183,22 @@ def test_every_job_that_installs_node_requires_the_sidecar() -> None:
     )
 
 
+def test_every_job_that_installs_bubblewrap_requires_it() -> None:
+    """The sidecar rule, for the sandbox: a skip where bwrap was installed is a regression."""
+    missing: list[str] = []
+    for job_id, job in _ci()["jobs"].items():
+        script = _script(job)
+        installs_bwrap = "apt-get install" in script and "bubblewrap" in script
+        if not (installs_bwrap and "pytest" in script):
+            continue
+        if job.get("env", {}).get("HEPHAESTUS_REQUIRE_BWRAP") != "1":
+            missing.append(str(job_id))
+    assert not missing, (
+        f"these jobs install bubblewrap and run pytest without HEPHAESTUS_REQUIRE_BWRAP=1, "
+        f"so a sandbox suite that lost bwrap would skip in silence: {missing}"
+    )
+
+
 def test_the_bootstrap_records_the_pnpm_route_the_guards_read() -> None:
     """The reconciliation is a FILE, not two implementations agreeing by luck."""
     from hephaestus.testing import sidecar as helper

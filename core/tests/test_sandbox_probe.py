@@ -8,14 +8,13 @@ from __future__ import annotations
 
 import json
 import stat
-import sys
 from pathlib import Path
 
 import pytest
 from hephaestus.core.errors import SandboxDeniedError, UnsafeRefusedError
 from hephaestus.core.executor.sandbox import probe as probe_mod
 from hephaestus.core.executor.sandbox.base import CapabilityReport, ExecBackend
-from hephaestus.core.executor.sandbox.bwrap import BwrapBackend, find_bwrap
+from hephaestus.core.executor.sandbox.bwrap import BwrapBackend
 from hephaestus.core.executor.sandbox.probe import (
     PROBE_CACHE_FILENAME,
     PRODUCTION_OCI_IMAGE,
@@ -25,11 +24,9 @@ from hephaestus.core.executor.sandbox.probe import (
     refuse_unsafe,
     secure_backend,
 )
+from hephaestus.testing.bwrap import needs_bwrap
 
-requires_bwrap = pytest.mark.skipif(
-    sys.platform != "linux" or find_bwrap() is None,
-    reason="bwrap sandbox requires Linux with bubblewrap installed",
-)
+requires_bwrap = needs_bwrap("bwrap sandbox requires Linux with bubblewrap installed")
 
 
 def strip_bwrap_from_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

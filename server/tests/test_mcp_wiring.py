@@ -38,6 +38,7 @@ from hephaestus.contract.tools_decl import TOOLS_BY_NAME
 from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
 from hephaestus.mcp import app as mcp_app
 from hephaestus.mcp.app import HephaestusMCP, build_app
+from hephaestus.testing.bwrap import bwrap_unavailable
 from hephaestus.testing.ledger import seed_minimal_ledger
 from hephaestus.testing.tools_fixture import scaffold
 
@@ -214,7 +215,7 @@ def test_the_asymmetry_holds_under_serve_mode(project_root: Path) -> None:
     try:
         _, rt = build_app(serve_mode=True)
     except Exception as exc:
-        pytest.skip(f"secure sandbox probe unavailable: {exc}")
+        bwrap_unavailable(f"secure sandbox probe unavailable: {exc}")
     try:
         dispatcher = _dispatcher(rt, project_root)
         assert _call(dispatcher, "list_skills", {}), "registries are served either way"

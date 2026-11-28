@@ -231,6 +231,11 @@ jobs:
     name: core engine
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    env:
+      # This job installs bubblewrap, so a sandbox suite that reports "bubblewrap
+      # unavailable" here is a regression: the variable turns that skip into a
+      # failure (hephaestus.testing.bwrap), as HEPHAESTUS_REQUIRE_SIDECAR does for Node.
+      HEPHAESTUS_REQUIRE_BWRAP: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -259,6 +264,10 @@ jobs:
       # not an environment fact. The variable turns that skip into a failure —
       # the same fail-rather-than-skip policy the renderer gate applies.
       HEPHAESTUS_REQUIRE_SIDECAR: "1"
+      # This job installs bubblewrap, so a sandbox suite that reports "bubblewrap
+      # unavailable" here is a regression: the variable turns that skip into a
+      # failure (hephaestus.testing.bwrap), as HEPHAESTUS_REQUIRE_SIDECAR does for Node.
+      HEPHAESTUS_REQUIRE_BWRAP: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -292,6 +301,10 @@ jobs:
       # not an environment fact. The variable turns that skip into a failure —
       # the same fail-rather-than-skip policy the renderer gate applies.
       HEPHAESTUS_REQUIRE_SIDECAR: "1"
+      # This job installs bubblewrap, so a sandbox suite that reports "bubblewrap
+      # unavailable" here is a regression: the variable turns that skip into a
+      # failure (hephaestus.testing.bwrap), as HEPHAESTUS_REQUIRE_SIDECAR does for Node.
+      HEPHAESTUS_REQUIRE_BWRAP: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -335,6 +348,10 @@ jobs:
       # not an environment fact. The variable turns that skip into a failure —
       # the same fail-rather-than-skip policy the renderer gate applies.
       HEPHAESTUS_REQUIRE_SIDECAR: "1"
+      # This job installs bubblewrap, so a sandbox suite that reports "bubblewrap
+      # unavailable" here is a regression: the variable turns that skip into a
+      # failure (hephaestus.testing.bwrap), as HEPHAESTUS_REQUIRE_SIDECAR does for Node.
+      HEPHAESTUS_REQUIRE_BWRAP: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -374,6 +391,10 @@ jobs:
       # not an environment fact. The variable turns that skip into a failure —
       # the same fail-rather-than-skip policy the renderer gate applies.
       HEPHAESTUS_REQUIRE_SIDECAR: "1"
+      # This job installs bubblewrap, so a sandbox suite that reports "bubblewrap
+      # unavailable" here is a regression: the variable turns that skip into a
+      # failure (hephaestus.testing.bwrap), as HEPHAESTUS_REQUIRE_SIDECAR does for Node.
+      HEPHAESTUS_REQUIRE_BWRAP: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -418,6 +439,11 @@ jobs:
     name: stage gates 11A-11C
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # This job installs bubblewrap, so a sandbox suite that reports "bubblewrap
+      # unavailable" here is a regression: the variable turns that skip into a
+      # failure (hephaestus.testing.bwrap), as HEPHAESTUS_REQUIRE_SIDECAR does for Node.
+      HEPHAESTUS_REQUIRE_BWRAP: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -492,6 +518,11 @@ jobs:
     name: stage gates 12A-12C
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # This job installs bubblewrap, so a sandbox suite that reports "bubblewrap
+      # unavailable" here is a regression: the variable turns that skip into a
+      # failure (hephaestus.testing.bwrap), as HEPHAESTUS_REQUIRE_SIDECAR does for Node.
+      HEPHAESTUS_REQUIRE_BWRAP: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -529,6 +560,11 @@ jobs:
     name: stage gates 13A-13C
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    env:
+      # This job installs bubblewrap, so a sandbox suite that reports "bubblewrap
+      # unavailable" here is a regression: the variable turns that skip into a
+      # failure (hephaestus.testing.bwrap), as HEPHAESTUS_REQUIRE_SIDECAR does for Node.
+      HEPHAESTUS_REQUIRE_BWRAP: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -653,6 +689,10 @@ jobs:
       # not an environment fact. The variable turns that skip into a failure —
       # the same fail-rather-than-skip policy the renderer gate applies.
       HEPHAESTUS_REQUIRE_SIDECAR: "1"
+      # This job installs bubblewrap, so a sandbox suite that reports "bubblewrap
+      # unavailable" here is a regression: the variable turns that skip into a
+      # failure (hephaestus.testing.bwrap), as HEPHAESTUS_REQUIRE_SIDECAR does for Node.
+      HEPHAESTUS_REQUIRE_BWRAP: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -844,6 +884,10 @@ jobs:
     timeout-minutes: 40
     env:
       HEPHAESTUS_REQUIRE_SIDECAR: "1"
+      # This job installs bubblewrap, so a sandbox suite that reports "bubblewrap
+      # unavailable" here is a regression: the variable turns that skip into a
+      # failure (hephaestus.testing.bwrap), as HEPHAESTUS_REQUIRE_SIDECAR does for Node.
+      HEPHAESTUS_REQUIRE_BWRAP: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
