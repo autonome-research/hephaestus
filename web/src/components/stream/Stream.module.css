@@ -173,7 +173,9 @@
   top: 100%;
   left: 0;
   width: max-content;
-  max-width: min(44ch, 80vw);
+  /* Never wider than the stream column it opens into: `max-content` follows the
+     font, and a wider fallback font pushed the menu ~13px past the viewport. */
+  max-width: min(44ch, 80vw, calc(var(--stream-width) - 2rem));
   max-height: 60vh;
   overflow: auto;
   display: flex;
