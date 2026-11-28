@@ -40,9 +40,11 @@ test("actual picker preserves the session/draft and changes the next provider HT
    * for changed: the picker preserves the session and the draft, and the NEXT
    * provider request carries the model that was picked.
    */
-  const identity = () => picker.getAttribute("aria-label");
-  expect(await identity()).toContain(text.model_id);
-  expect(await identity()).toContain("Text only");
+  // No `aria-label`: the accessible name is the button's content (visible name
+  // plus the screen-reader sentence). Retrying assertions, because a model
+  // switch is a server round trip.
+  await expect(picker).toContainText(text.model_id);
+  await expect(picker).toContainText("Text only");
   await expect(page.locator('[data-testid="stream-panel"]')).toHaveAttribute("data-stream", "live");
 
   const beforeText = requests().length;
@@ -63,8 +65,8 @@ test("actual picker preserves the session/draft and changes the next provider HT
   const option = page.getByRole("option").filter({ hasText: vision.name });
   await expect(option).toHaveAttribute("aria-disabled", "false");
   await option.click();
-  expect(await identity()).toContain(vision.model_id);
-  expect(await identity()).toContain("Text + images");
+  await expect(picker).toContainText(vision.model_id);
+  await expect(picker).toContainText("Text + images");
   await expect(input).toHaveValue(draft);
   await expect(composer).toHaveAttribute("data-session-id", sid);
   const selected = await api<SessionModelDocument>(`/sessions/${sid}/model`);
