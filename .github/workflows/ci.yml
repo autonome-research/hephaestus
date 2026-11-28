@@ -711,7 +711,9 @@ jobs:
       - run: pnpm --dir agent run bundle
       - run: uv run python scripts/stage_sidecar.py
       - run: pnpm --dir web install --frozen-lockfile
-      - run: pnpm --dir web build
+      - name: build web client
+        id: web-build
+        run: pnpm --dir web build
       # `-m pinned_image` SELECTS what every stock lane deselects, so this lane
       # cannot silently stop running a renderer-pinned module: a new one is
       # collected here the moment it carries the marker, and
@@ -731,7 +733,12 @@ jobs:
       - name: isolated chat browser checks
         working-directory: web
         run: pnpm exec playwright test -c playwright.synthetic.config.ts
-      - run: pnpm --dir web test:e2e
+      # Gate G4 runs even when the synthetic suite above fails: the two suites
+      # cover different surfaces, and a synthetic failure used to hide every G4
+      # result (Sep–Nov 2026). Still skipped if setup itself failed.
+      - name: Gate G4 browser suite
+        if: ${{ !cancelled() && steps.web-build.outcome == 'success' }}
+        run: pnpm --dir web test:e2e
 
   web-node:
     name: web (node)
