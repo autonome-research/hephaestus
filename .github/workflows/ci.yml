@@ -93,8 +93,43 @@ env:
   PNPM_VERSION: "10.34.5"
 
 jobs:
+  # ------------------------------------------------------------- changes --
+  # Path filter (2026-11-28). The org's Free plan runs at most 20 jobs at once
+  # and a full run is 21, so every job a PR does not need delays every other
+  # PR. A pull request that touches ONLY web/ skips the Python/CAD jobs; any
+  # other change, and every push to main, runs everything. Docs are NOT treated
+  # as web-only: stage tests still pin documentation text and line numbers.
+  changes:
+    name: changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.filter.outputs.python }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "python=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$BASE"...HEAD)
+          printf '%s\n' "$changed"
+          if [ -z "$changed" ] || printf '%s\n' "$changed" | grep -qv '^web/'; then
+            echo "python=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "python=false" >> "$GITHUB_OUTPUT"
+          fi
   # ---------------------------------------------------------------- static --
   lint-type:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     name: lint + type
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -151,6 +186,8 @@ jobs:
 
   # ------------------------------------------------------------ opstore/0a --
   opstore:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     name: opstore + stage0a
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -176,6 +213,8 @@ jobs:
   # directory holding tests is named by a CI job or documented, and
   # ::test_every_test_directory_is_collected asserts `testpaths` reaches them.
   contract:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     name: contract
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -187,6 +226,8 @@ jobs:
 
   # ------------------------------------------------------------- core engine --
   core:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     name: core engine
     runs-on: ubuntu-latest
     timeout-minutes: 50
@@ -207,6 +248,8 @@ jobs:
 
   # ------------------------------------------------------------- stage gates --
   stage0b:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     name: stage0b adapter gate
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -238,6 +281,8 @@ jobs:
       - run: uv run pytest tests/stage0b -q
 
   stages:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     name: stage gates 1-6
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -279,6 +324,8 @@ jobs:
   # ingest/compare/assembly suites build through the secure executor and the
   # 8A/8D end-to-end scenarios drive the FakeModel sidecar.
   stages8:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     name: stage gates 8A-8D
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -316,6 +363,8 @@ jobs:
   # the 8A-8D job; the G9C Tier 3 mechanism-split baseline is archived bench
   # evidence, not a CI clause (KINEMATICS.md §Gates).
   stages9:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     name: stage gates 9A-9C
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -364,6 +413,8 @@ jobs:
   # evidence, not a CI clause, exactly as the G9C mechanism-split baseline
   # above is (PARTS_STORE.md Gate G11C clause 12, "the measurement").
   stages11:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     name: stage gates 11A-11C
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -436,6 +487,8 @@ jobs:
   # and G12B.25/33 (this comment said the debt was owed until the third repair
   # pass; pinning a sentence that is no longer true is worse than not pinning).
   stages12:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     name: stage gates 12A-12C
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -471,6 +524,8 @@ jobs:
   # locally. The number is the measurement's, not a guess: a lane that times out
   # is a red build that says nothing about the gate.
   stages13:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     name: stage gates 13A-13C
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -527,6 +582,8 @@ jobs:
   # rather than waiting on one, and a release that ships constants nothing
   # re-measured in the image is exactly the release the list exists to stop.
   stage12-measurements:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     name: stage12 measurements (pinned image)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -585,6 +642,8 @@ jobs:
 
   # ------------------------------------------------------- server + bridge --
   server:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     name: server (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -635,6 +694,8 @@ jobs:
 
   # ------------------------------------------------------------ agent (node) --
   agent-node:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     name: agent (node)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -711,7 +772,9 @@ jobs:
       - run: pnpm --dir agent run bundle
       - run: uv run python scripts/stage_sidecar.py
       - run: pnpm --dir web install --frozen-lockfile
-      - run: pnpm --dir web build
+      - name: build web client
+        id: web-build
+        run: pnpm --dir web build
       # `-m pinned_image` SELECTS what every stock lane deselects, so this lane
       # cannot silently stop running a renderer-pinned module: a new one is
       # collected here the moment it carries the marker, and
@@ -731,7 +794,12 @@ jobs:
       - name: isolated chat browser checks
         working-directory: web
         run: pnpm exec playwright test -c playwright.synthetic.config.ts
-      - run: pnpm --dir web test:e2e
+      # Gate G4 runs even when the synthetic suite above fails: the two suites
+      # cover different surfaces, and a synthetic failure used to hide every G4
+      # result (Sep–Nov 2026). Still skipped if setup itself failed.
+      - name: Gate G4 browser suite
+        if: ${{ !cancelled() && steps.web-build.outcome == 'success' }}
+        run: pnpm --dir web test:e2e
 
   web-node:
     name: web (node)
@@ -811,6 +879,8 @@ jobs:
   # a wheel nobody publishes. Deselecting it is therefore deliberate, and the
   # marker name says so.
   stage7h:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     name: stage7h packaging invariants
     runs-on: ubuntu-latest
     timeout-minutes: 20
