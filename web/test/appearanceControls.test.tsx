@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 describe("AppearanceControls — bound to the pin, not a second inspector", () => {
-  it("emits one toolbar of exactly the four toggles", () => {
+  it("emits one toolbar of exactly the three toggles", () => {
     const host = render(<AppearanceControls />);
     const cluster = host.querySelector("[data-appearance]");
     expect(cluster?.getAttribute("role")).toBe("toolbar");
@@ -40,7 +40,9 @@ describe("AppearanceControls — bound to the pin, not a second inspector", () =
     // with the axis triad itself and `fit` left later the same day (2026-09-20)
     // — a toggle whose flag nothing reads is a control that lies about having
     // an effect, and Fit was the one member that was not a flag at all.
-    expect(order).toEqual(["grid", "wireframe", "ortho", "materialOverride"]);
+    expect(order).toEqual(["grid", "wireframe", "ortho"]);
+    // Material is not a toggle: off showed selection-ID colours (a black part).
+    expect(host.querySelector('[data-appearance-control="materialOverride"]')).toBeNull();
     expect(host.querySelector('[data-appearance-control="triad"]')).toBeNull();
     expect(host.querySelector('[data-appearance-control="fit"]')).toBeNull();
   });
@@ -69,7 +71,6 @@ describe("AppearanceControls — bound to the pin, not a second inspector", () =
     // Perspective by default since 2026-09-20; see `state/appearance.ts`.
     expect(pressed("ortho")).toBe("false");
     expect(pressed("grid")).toBe("true");
-    expect(pressed("materialOverride")).toBe("true");
   });
 
   it("draws no Fit control, and takes no props to drive one (2026-09-20)", () => {

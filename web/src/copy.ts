@@ -529,11 +529,6 @@ export const copy = {
         label: "Axes",
         explain: "Axis triad in the same Z-up frame as the camera.",
       },
-      material: {
-        label: "Material",
-        explain:
-          "Override every solid with the viewport part colour, at least 4.5:1 against the ground. Off restores the exporter's own material; it does not invent a new one.",
-      },
       /**
        * The extras that do not need to sit on a 580px stage at rest (#60).
        * Fit / iso / grid stay; wireframe, ortho, axes, material live here.

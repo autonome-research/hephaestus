@@ -29,13 +29,15 @@
 //   re-applies `cameras.py`'s framing for the current named view. Nothing here
 //   writes the pin.
 
-/** The five toggles the cluster exposes. Fit is an action, not a flag. */
-export const APPEARANCE_TOGGLES = [
-  "wireframe",
-  "ortho",
-  "grid",
-  "materialOverride",
-] as const;
+/**
+ * The toggles the cluster exposes. Fit is an action, not a flag.
+ *
+ * `materialOverride` is deliberately NOT one (2026-11-28): switching it off
+ * showed the exporter's material, which is a per-solid selection ID colour
+ * (solid 0 is #000001), so the part went black and read as a rendering bug.
+ * The flag stays in the state and the engine API, fixed on.
+ */
+export const APPEARANCE_TOGGLES = ["wireframe", "ortho", "grid"] as const;
 export type AppearanceToggle = (typeof APPEARANCE_TOGGLES)[number];
 
 export interface AppearanceState {
