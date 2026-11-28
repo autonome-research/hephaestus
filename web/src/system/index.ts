@@ -63,6 +63,7 @@ export type { Band, ShellState } from "./useBreakpoint";
 export {
   CHIP_REF_WIDTH,
   formatBytes,
+  formatGeometries,
   formatNumber,
   formatObservedAt,
   formatOid,

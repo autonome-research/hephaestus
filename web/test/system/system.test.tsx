@@ -39,6 +39,7 @@ import {
   PanelHeader,
   bandFor,
   formatBytes,
+  formatGeometries,
   formatNumber,
   formatRef,
   formatValue,
@@ -63,8 +64,19 @@ describe("§4.7 — format.ts renders numbers without deriving them", () => {
   it("retires `74289.99999999999` shipped to an engineer as a measurement", () => {
     // A float artefact of an exact computation. Printing it whole tells the
     // reader the engine measured to fourteen digits, which it did not.
-    expect(formatNumber(74289.99999999999)).toBe("74290");
+    expect(formatNumber(74289.99999999999)).toBe("74,290");
     expect(formatNumber(0.1 + 0.2)).toBe("0.3");
+  });
+
+  it("groups thousands from five digits up and leaves shorter values as written", () => {
+    expect(formatNumber(410803)).toBe("410,803");
+    expect(formatNumber(-12345.6)).toBe("-12,345.6");
+    expect(formatNumber(1024)).toBe("1024");
+  });
+
+  it("says 1 geometry, not 1 geometries", () => {
+    expect(formatGeometries(1)).toBe("1 geometry");
+    expect(formatGeometries(3)).toBe("3 geometries");
   });
 
   it("leaves an integer and a genuinely fractional value alone", () => {
@@ -331,7 +343,7 @@ describe("§4.7 — DataTable carries a ReactNode, never a source string", () =>
     // server's own bytes are still what an assertion reads.
     const fact = row?.querySelector("[data-source]");
     expect(fact?.getAttribute("data-value")).toBe("74289.99999999999");
-    expect(fact?.textContent).toBe("74290");
+    expect(fact?.textContent).toBe("74,290");
     expect(row?.textContent).toContain("mm²");
   });
 
