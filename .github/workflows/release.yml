@@ -577,6 +577,7 @@ jobs:
           fetch_runs
           cat runs.tsv
           required=(
+            "changed paths"               # path filter; runs everything on main
             "lint + type"                 # ruff + pyright strict
             "docs + license headers"      # G7H docs clause
             "bootstrap (bare checkout)"   # the onboarding path (J-mirrors-and-dx-32)
