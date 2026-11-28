@@ -5,7 +5,7 @@
 
 Lane (b)'s gate sentence is a chain: core build/check through the secure
 executor -> packaged-sidecar integrity/native-addon audit -> **Python-backed
-JobStore initialization** -> **`heph agent` fake-model** -> **MCP smoke**. The
+store initialization** -> **`heph agent` fake-model** -> **MCP smoke**. The
 integrity and audit links live in ``test_packaged_sidecar.py``; the three in
 bold live here, and all three are asserted through subprocesses of the venv the
 wheels were installed into.
@@ -14,7 +14,7 @@ Running them from the repository instead would prove the *source tree* works —
 which no user installs. Each one has a specific way of being wrong in a wheel
 and right in a checkout:
 
-* the JobStore reaches ``opstore``, a separately built distribution, and its
+* the bridge store is ``opstore``, a separately built distribution, and its
   slot budget is read from a JSON file that had to become package data;
 * the agent path spawns the packaged sidecar, which only exists inside the
   installed distribution;
@@ -40,48 +40,49 @@ pytestmark = pytest.mark.slow
 
 
 # --------------------------------------------------------------------------
-# Python-backed JobStore initialization
+# Python-backed bridge store initialization
+#
+# This clause used to be proven through the thread-phase ``JobStore``; that
+# workflow runner was removed on 2026-11-27 (unused in production). What the
+# clause actually guards — opstore reachable from the wheel, the slot budget
+# read from package data, and a store that survives reopen — is asserted on the
+# bridge store directly.
 
 
-def test_the_jobstore_initializes_from_the_installed_wheel(
+def test_the_bridge_store_initializes_from_the_installed_wheel(
     installed_venv: Path, tmp_path: Path
 ) -> None:
-    """Create a store, write, read back, and reopen it in a second process.
+    """Create the bridge's opstore, then reopen it in a second process.
 
-    The reopen matters: a JobStore that only works in the process that created
-    it would still pass a single-process smoke, and the workflows runner's whole
-    purpose is surviving a restart.
+    The reopen matters: a store that only works in the process that created it
+    would still pass a single-process smoke.
     """
     root = tmp_path / "store"
     program = f"""
 import json
 from pathlib import Path
 from hephaestus.agent_bridge.admission import bridge_store_config, BRIDGE_RUN_SLOTS
-from hephaestus.agent_bridge.jobstore import JobStore
 from opstore import OpStore
 
 root = Path({str(root)!r})
 config = bridge_store_config()
-store = OpStore.create(root, config) if not root.exists() else OpStore.open(root, config)
-try:
-    js = JobStore(store.db)
-    js.put("jobs", "j1", {{"status": "RUNNING"}})
-    seen = js.get("jobs", "j1")
-finally:
-    store.close()
-print(json.dumps({{"slots": BRIDGE_RUN_SLOTS, "value": seen, "created": root.is_dir()}}))
+created = not root.exists()
+store = OpStore.create(root, config) if created else OpStore.open(root, config)
+store.close()
+print(json.dumps({{"slots": BRIDGE_RUN_SLOTS, "created": created, "exists": root.is_dir()}}))
 """
     first = json_in_venv(installed_venv, program)
     assert isinstance(first, dict)
-    assert first["value"] == {"status": "RUNNING"}
     assert first["created"] is True
+    assert first["exists"] is True
     # The 16-slot budget comes from schemas/bridge_limits.json, which is package
     # data in the wheel; a wrong-but-plausible default would show up here.
     assert first["slots"] == 16
 
     second = json_in_venv(installed_venv, program)
     assert isinstance(second, dict)
-    assert second["value"] == {"status": "RUNNING"}, "the durable row did not survive reopen"
+    assert second["created"] is False, "the store did not survive into a second process"
+    assert second["exists"] is True
 
 
 # --------------------------------------------------------------------------

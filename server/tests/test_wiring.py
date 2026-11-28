@@ -3,9 +3,9 @@ tool dispatcher's capability set (docs/audit-2026-09-04-broken.md, B-2).
 
 Today no shipped call site ever builds a ``ToolDispatcher`` with ``registry=``
 or ``delegation=`` — only ``tests/stage2/_g2.py``'s ``BridgeRuntime`` subclass
-and :mod:`hephaestus.testing.workflow_harness` do (the audit's root-cause
-finding). These tests pin what ``hephaestus.agent_bridge.wiring.build_dispatcher``
-must do once it exists, so a shipped runtime can be trusted to answer the five
+and the (since removed) workflow harness did (the audit's root-cause finding).
+These tests pin what ``hephaestus.agent_bridge.wiring.build_dispatcher`` must do
+once it exists, so a shipped runtime can be trusted to answer the five
 registry tools and construct a real delegation service without a test-only
 subclass:
 

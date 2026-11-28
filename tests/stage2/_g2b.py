@@ -1,4 +1,4 @@
-"""Shared helpers for the Gate G2 delegation / bridge-bounds / thread-phase suite.
+"""Shared helpers for the Gate G2 delegation / bridge-bounds suite.
 
 Only what is specific to *these* clauses lives here: the opstore/delegation
 wiring at the bridge's 16-slot admission config, the ``schemas/bridge_limits.json``
@@ -24,7 +24,6 @@ from hephaestus.testing.sidecar import (
     build_agent_dist,
     node_executable,
     sidecar_main,
-    workflow_runner_main,
 )
 
 from opstore import OpStore
@@ -54,7 +53,6 @@ __all__ = [
     "owner",
     "scaffold_project",
     "sidecar_main",
-    "workflow_runner_main",
 ]
 
 with LIMITS_PATH.open("r", encoding="utf-8") as _fh:

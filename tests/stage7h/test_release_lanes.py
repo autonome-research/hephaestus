@@ -313,11 +313,11 @@ def test_lane_b_pins_node_to_the_supported_floor(release: dict[str, Any]) -> Non
 def test_lane_b_covers_every_clause_of_its_gate_sentence(
     release: dict[str, Any],
 ) -> None:
-    """build/check -> sidecar integrity + addon audit -> JobStore -> agent
+    """build/check -> sidecar integrity + addon audit -> bridge store -> agent
     fake-model -> MCP smoke, plus the release-lane escape suite."""
     script = _script(_job(release, "lane-b"))
     assert "heph build" in script and "heph check" in script
-    assert "tests/stage7h" in script  # integrity, addon audit, jobstore, agent
+    assert "tests/stage7h" in script  # integrity, addon audit, bridge store, agent
     # The wheel lanes are the `slow`-marked tests. pyproject's default `-m`
     # deselects `slow`, so every release step that names tests/stage7h must
     # override the marker expression or it runs nothing it promises.

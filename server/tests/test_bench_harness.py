@@ -167,7 +167,7 @@ def sidecar_dist() -> Path:
     built = build_agent_dist()
     if built is None:
         pytest.skip("no Node/pnpm toolchain; the bench loop needs the packaged sidecar")
-    return built[0]
+    return built
 
 
 @pytest.fixture

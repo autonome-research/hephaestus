@@ -193,7 +193,7 @@ cancellation. Its application-owned JobStore persists through Python SQLite
 over the bridge so the wheel sidecar needs no native Node SQLite addon.
 Thread-phase phases invoke the Hephaestus Pi session service directly and use
 free-runner patterns, with no AgentAdapter package dependency. Direct
-multimodal and single-part paths bypass thread-phase.
+multimodal and single-part paths bypass thread-phase. *(2026-11-27: the thread-phase workflow runner and its JobStore were removed — unused in production; part delegation remains.)*
 Also deliver the six authored registry references (build123d idioms; profiles
 & extrusion; booleans & clearances; sheet-goods & joinery; fillets & failure
 repair; parts-store usage), a minimal parts store (metric screws, heat-set

@@ -54,7 +54,7 @@ additionally asserts `command -v node` fails on the runner.
 
 ## 2. Lane (b) — the supported secure Linux x86_64 lane
 
-Most of lane (b) has a local equivalent: `test_lane_b_runtime.py` (JobStore,
+Most of lane (b) has a local equivalent: `test_lane_b_runtime.py` (bridge store,
 fake-model agent, MCP over stdio), `test_packaged_sidecar.py` (integrity,
 native-addon audit) and `test_no_global_fallback.py` (hostile globals) all run
 against the installed wheel here.

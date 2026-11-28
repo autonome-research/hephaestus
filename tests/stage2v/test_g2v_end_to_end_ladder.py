@@ -265,7 +265,7 @@ def sidecar_dist() -> Path:
     built = build_agent_dist()
     if built is None:
         pytest.skip("node/pnpm unavailable; the G2V ladder gate needs the packaged sidecar")
-    return built[0]
+    return built
 
 
 @pytest.fixture

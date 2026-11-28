@@ -14,7 +14,7 @@ Binding for every Stage 2 implementation agent. Semantics live in
 tool_schema, verification) — read it FIRST, then the root-doc sections for your
 area. This file fixes structure: package layout, wire protocol names, codegen
 pipeline, and ownership boundaries. Stage S dispositions in
-`repo_conventions.md` are binding (thread-phase subpath imports; Pi tool gating
+`repo_conventions.md` are binding (Pi tool gating
 via allowlist, never `noTools:'all'`; minimal env).
 
 ## Packages
@@ -22,9 +22,9 @@ via allowlist, never `noTools:'all'`; minimal env).
 ```
 agent/                    pnpm package @hephaestus/agent (private, ESM, TS strict)
   package.json            EXACT pins: @earendil-works/pi-coding-agent 0.80.10,
-                          @autonome-research/thread-phase 6.0.0, typescript,
-                          @sinclair/typebox, vitest, eslint (no caret/tilde on
-                          the two product deps)
+                          typescript, @sinclair/typebox, vitest, eslint (no
+                          caret/tilde on the product deps; thread-phase was
+                          dropped with the workflow runner on 2026-11-27)
   tsconfig.json           strict, NodeNext, ES2022
   src/
     main.ts               sidecar entry: stdio loop; stdout = protocol ONLY,
@@ -100,16 +100,7 @@ agent/                    pnpm package @hephaestus/agent (private, ESM, TS stric
                           orders); mutation sequencing
       invocation.ts       trusted invocation id: session UUID + persisted
                           entry ID + tool-call ordinal + provider call ID
-    workflows/
-      jobstore.ts         thread-phase JobStore impl delegating to
-                          py.jobstore_* bridge methods (async, no native
-                          sqlite)
-      runner.ts           JobRunner via @autonome-research/thread-phase/session
-                          + /patterns subpath imports ONLY; boundedFanout bound
-                          = py.admission_capacity() at fan-out time
-      cad_workflow.ts     decomposition -> part delegation (via py delegation
-                          service, NOT the tool) -> cross-part checks ->
-                          capped repair -> final verification
+    (workflows/ removed on 2026-11-27: unused in production)
   test/                   vitest unit tests (fake bridge peer, fake model)
 
 server/                   uv workspace member hephaestus-server
@@ -144,8 +135,6 @@ server/                   uv workspace member hephaestus-server
                           opstore leases), profile assignment, session_busy
                           routing, quick-edit context seeding (artifact-bound
                           source + provenance + crop via core render/inspect)
-    jobstore.py           py.jobstore_* methods over SQLite in .heph/state.db
-                          (separate tables, prefix tp_)
     events.py             event pump: sidecar notifications -> per-client
                           queues; enforce coalescing/never-drop classes;
                           1024-event bound; backpressure-cancel path
@@ -196,8 +185,7 @@ is the tail read; both together are refused), `query.snapshot {run_id, question,
 images}`,
 `runtime.configure {providers, credentials}` (start-up only), `shutdown`.
 Sidecar -> Python requests: `py.tool_dispatch {session_id, run_id, tool,
-arguments, invocation}`, `py.jobstore_{get,put,list,delete,checkpoint}`,
-`py.admission_capacity {}`, `py.delegate {parent_run_id, part, prompt,
+arguments, invocation}`, `py.admission_capacity {}`, `py.delegate {parent_run_id, part, prompt,
 delivery, deadline_seconds, invocation}`, `py.ask_user {run_id, question,
 options, allow_free_text, multi}`.
 Sidecar -> Python notifications: `event {run_id, seq, kind, ...}`,

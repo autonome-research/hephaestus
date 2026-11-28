@@ -18,7 +18,7 @@ core/       Python ≥3.11. Deps: build123d, ocp, numpy, trimesh/pyrender (rende
             ezdxf (dxf), pygltflib. Consumes opstore through typed adapters;
             managed with uv and strict pyright.
 agent/      TypeScript on Node ≥22.19. Embedded Pi SDK sessions, generated CAD
-            tools, Python JSON-RPC bridge client, and thread-phase workflows.
+            tools, Python JSON-RPC bridge client, and part-agent delegation.
             Managed with pnpm; strict tsc and eslint.
 server/     Python. FastMCP + Starlette + websockets; supervises the packaged
             Node agent sidecar over private JSON-RPC/stdio.
@@ -76,24 +76,16 @@ docs/       Hand-written user/operator guides and the documentation index;
   standalone bundled sidecar may replace the Node prerequisite later without
   changing the bridge.
 - Product dependencies are exact-pinned in `package.json` (no caret/tilde) and
-  `pnpm-lock.yaml`; the initial spike candidates are
-  `@earendil-works/pi-coding-agent@0.80.10` and
-  `@autonome-research/thread-phase@6.0.0`. Stage S records the accepted exact
-  versions and Node runtime here. Production phases call the Hephaestus
-  Pi session service directly through free-runner phase/pattern APIs; no
-  thread-phase AgentAdapter package is a runtime dependency. Upgrades require
-  the same bridge, session-resume, event-shape, cancellation, and isolation
-  tests as the original spike.
-- The selected thread-phase release MUST expose `JobRunner`/patterns through a
-  native-free public import and the bundled sidecar MUST have no required
-  native Node addon. Older releases that declare/eagerly export
-  `better-sqlite3` are not eligible even when a custom store is supplied.
-  Persistence uses an application-owned async `JobStore` backed by Python
-  SQLite over the bridge. CI audits install-time dependencies, import graphs,
-  and the built artifact. In particular, thread-phase 6.0.0's transitive
-  `openai` dependency must be absent from the compiled sidecar or explicitly
-  allowlisted as inert after proving it is not loaded, receives no credentials,
-  and has no runtime request path.
+  `pnpm-lock.yaml`; the product runtime dependency is
+  `@earendil-works/pi-coding-agent@0.80.10`. Stage S records the accepted exact
+  versions and Node runtime here. Upgrades require the same bridge,
+  session-resume, event-shape, cancellation, and isolation tests as the
+  original spike.
+- The bundled sidecar MUST have no required native Node addon. CI audits
+  install-time dependencies, import graphs, and the built artifact. The
+  thread-phase workflow runner (`JobRunner`, the Python-backed `JobStore`,
+  `py.jobstore_*`) was removed on 2026-11-27 (unused in production), and with it
+  the `@autonome-research/thread-phase` dependency.
 
 ## Versioning and git discipline
 
@@ -312,9 +304,7 @@ geometries (reviewed).
   backed mutation replay/recovery integration, dirty-preimage journaling,
   effective-
   parameter build identity, create-only exports, path confinement,
-  cross-process session leases, direct
-  Pi-session phase invocation, Python-backed JobStore interruption/recovery,
-  all bridge bounds, and thread-phase workflow bounds. No test may pass by
+  cross-process session leases, and all bridge bounds. No test may pass by
   resolving a global Pi or thread-phase installation.
 - web/: eslint, tsc strict, Playwright e2e per mission gates.
 - Docs: every public tool/function in `tool_schema.md` matches the canonical

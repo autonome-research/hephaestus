@@ -10,7 +10,7 @@
 // in three Linux `.node` addons that the sidecar never loads — an unacceptable
 // wheel payload and an audit surface we would have to defend per platform.
 //
-// This bundler collapses both entry points into a self-contained ESM tree with
+// This bundler collapses the entry point into a self-contained ESM tree with
 // shared chunks: ~14 MB, ~44 files, zero `.node` files. The only unresolved
 // bare specifiers are `bufferutil` and `utf-8-validate`, ws's optional native
 // accelerators, both loaded inside try/catch and absent by design.
@@ -30,7 +30,6 @@ const outDir = join(agentDir, "build", "sidecar");
 /** Entry points the Python supervisor spawns, keyed by the name it asks for. */
 export const ENTRYPOINTS = {
   main: "main.js",
-  runner: "workflows/runner.js",
 };
 
 /**
@@ -49,7 +48,7 @@ async function main() {
 
   const result = await build({
     absWorkingDir: agentDir,
-    entryPoints: [join(agentDir, "src", "main.ts"), join(agentDir, "src", "workflows", "runner.ts")],
+    entryPoints: [join(agentDir, "src", "main.ts")],
     outbase: join(agentDir, "src"),
     outdir: outDir,
     bundle: true,

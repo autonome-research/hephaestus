@@ -157,7 +157,6 @@ entirely. It exists for local debugging and tests. Never a default.
 | `delegation.py` | delegated child part agents |
 | `events.py` | the event pump: bounded queues, coalescing, durable terminals |
 | `admission.py` | run slots over opstore admission |
-| `jobstore.py` | the sidecar's durable key/value and checkpoints |
 | `limits.py` | the one reader of `bridge_limits.json` on the Python side |
 | `wiring.py`, `app.py` | assembly |
 

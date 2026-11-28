@@ -93,11 +93,6 @@ SIDECAR_REQUEST_METHODS: Final[frozenset[str]] = frozenset(
 PY_REQUEST_METHODS: Final[frozenset[str]] = frozenset(
     {
         "py.tool_dispatch",
-        "py.jobstore_get",
-        "py.jobstore_put",
-        "py.jobstore_list",
-        "py.jobstore_delete",
-        "py.jobstore_checkpoint",
         "py.admission_capacity",
         "py.delegate",
         "py.ask_user",

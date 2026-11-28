@@ -76,7 +76,7 @@ def dist_main() -> Path:
     built = build_agent_dist()
     if built is None:
         pytest.skip("node/pnpm are required to drive the packaged sidecar")
-    return built[0]
+    return built
 
 
 @pytest.fixture

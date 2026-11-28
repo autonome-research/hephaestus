@@ -303,8 +303,8 @@ def test_a_failing_runner_releases_the_child_slot_and_leaves_one_terminal(
 ) -> None:
     """The admission-slot leak this repository has been carrying.
 
-    `tests/stage2/test_workflow_gate.py::test_workflow_fanout_collapses_to_the_live_admission_capacity`
-    fails intermittently under CI load with one `cr-…` run still occupying a
+    The (since removed) workflow gate's fan-out test
+    failed intermittently under CI load with one `cr-…` run still occupying a
     slot after its workflow completed (audit ledger, open-after-review
     register). The acknowledgement lives only on the success path — the
     dispatcher acks by calling `resume_parent` AFTER `runner.run` returns — so

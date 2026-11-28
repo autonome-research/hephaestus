@@ -102,7 +102,7 @@ NODE_ENV: Final[str] = "HEPHAESTUS_NODE"
 
 #: Logical entry-point names every sidecar manifest must declare, mapped to the
 #: supervisor that spawns each one.
-ENTRYPOINTS: Final[tuple[str, ...]] = ("main", "runner")
+ENTRYPOINTS: Final[tuple[str, ...]] = ("main",)
 
 
 class SidecarError(RuntimeError):
@@ -172,7 +172,7 @@ class SidecarManifest:
     algorithm: str
     #: ``relative posix path -> sha256 hex``. Excludes the manifest itself.
     entries: dict[str, str]
-    #: Logical name -> relative posix path (``main``, ``runner``).
+    #: Logical name -> relative posix path (``main``).
     entrypoints: dict[str, str]
 
     @staticmethod
@@ -220,11 +220,6 @@ class SidecarResolution:
     def main(self) -> Path:
         """The session sidecar entry (``main.js``)."""
         return self.root / self.manifest.entrypoints["main"]
-
-    @property
-    def runner(self) -> Path:
-        """The workflow-runner entry (``workflows/runner.js``)."""
-        return self.root / self.manifest.entrypoints["runner"]
 
     @property
     def packaged(self) -> bool:
@@ -294,7 +289,7 @@ def write_manifest(root: Path, *, version: str) -> SidecarManifest:
     never drift apart.
     """
     entries = {path.relative_to(root).as_posix(): _sha256(path) for path in _walk(root)}
-    entrypoints = {"main": "main.js", "runner": "workflows/runner.js"}
+    entrypoints = {"main": "main.js"}
     for name, rel in entrypoints.items():
         if rel not in entries:
             raise SidecarMissingError(f"cannot manifest a sidecar with no {name} entry: {rel}")

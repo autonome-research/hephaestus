@@ -9,7 +9,7 @@
 #   (a) Python-only `pipx install` -> `heph --version` -> import/lint/schema
 #       smoke with no script execution and no Node, on every packaging lane;
 #   (b) core build/check through the secure executor -> packaged-sidecar
-#       integrity / native-addon audit -> Python-backed JobStore initialization
+#       integrity / native-addon audit -> Python-backed bridge store initialization
 #       -> `heph agent` fake-model -> MCP smoke, on the supported secure Linux
 #       x86_64 lane, which also runs the secure-executor escape suite;
 #   (d) explicit fail-closed agent/server script execution on lanes without a
@@ -397,14 +397,14 @@ jobs:
           # build without a recording step ahead of it.
           uv run python -m hephaestus.testing.sidecar
 
-      # 2. packaged-sidecar integrity + native-addon audit, 3. JobStore init,
+      # 2. packaged-sidecar integrity + native-addon audit, 3. bridge store init,
       #    4. `heph agent` fake-model, all against the DOWNLOADED wheels.
       # `-m` overrides the repository default (`not slow and not pinned_image`,
       # pyproject.toml): the wheel lanes ARE the `slow` tests, so a step that
       # inherited the default would deselect exactly what its name promises and
       # go green on the remainder (tests/stage7h/test_release_lanes.py pins the
       # override).
-      - name: stage 7H wheel suite (integrity, addon audit, jobstore, agent)
+      - name: stage 7H wheel suite (integrity, addon audit, bridge store, agent)
         env:
           HEPHAESTUS_WHEELHOUSE: ${{ github.workspace }}/dist
         run: uv run pytest tests/stage7h -q -m "not pinned_image"
@@ -710,7 +710,7 @@ jobs:
             echo "| clause | lane |"
             echo "|---|---|"
             echo "| (a) python-only install, no Node, no script execution | lane-a (ubuntu, macos) |"
-            echo "| (b) secure executor, sidecar integrity, JobStore, agent, MCP, escapes | lane-b |"
+            echo "| (b) secure executor, sidecar integrity, bridge store, agent, MCP, escapes | lane-b |"
             echo "| (c) macOS via OCI backend | DEFERRED post-v0.1 (2026-08-13 amendment; Stage 7 deliverable) |"
             echo "| (d) fail-closed script execution with no secure backend (incl. macOS by design) | lane-d |"
             echo "| prior gates on the release SHA | prior-gates |"

@@ -252,7 +252,7 @@ function checkSnapshot(payload: Record<string, unknown>): CheckSnapshot {
       total += 1;
       // The canonical payload is one `{"pass", "measured"}` record per check
       // (core `CheckResult.to_json`). Anything that is not an explicit `true`
-      // fails closed — the same reading `workflows/cad_workflow.ts` applies.
+      // fails closed.
       const entry = asRecord(checks[name]);
       if (entry === null || entry.pass !== true) failing.push(name);
     }

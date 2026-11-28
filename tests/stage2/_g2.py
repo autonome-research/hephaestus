@@ -122,7 +122,7 @@ def build_sidecar() -> Path:
     built = build_agent_dist()
     if built is None:
         pytest.skip("node/pnpm unavailable; the G2 bridge tests need the packaged sidecar")
-    return built[0]
+    return built
 
 
 def scaffold_project(root: Path, *, name: str = "g2", seed_ledger: bool = True) -> Path:

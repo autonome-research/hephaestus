@@ -59,11 +59,6 @@ export const SIDECAR_REQUEST_METHODS: ReadonlySet<string> = new Set([
 // Requests the sidecar ORIGINATES (sidecar -> supervisor).
 export const PY_REQUEST_METHODS: ReadonlySet<string> = new Set([
   "py.tool_dispatch",
-  "py.jobstore_get",
-  "py.jobstore_put",
-  "py.jobstore_list",
-  "py.jobstore_delete",
-  "py.jobstore_checkpoint",
   "py.admission_capacity",
   "py.delegate",
   "py.ask_user",

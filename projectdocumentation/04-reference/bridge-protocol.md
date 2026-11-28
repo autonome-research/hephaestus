@@ -65,14 +65,14 @@ login.begin         login.complete      login.cancel        login.status
 credentials.set_key credentials.signout credentials.status
 ```
 
-### Sidecar → Python: 9 requests
+### Sidecar → Python: 4 requests
 
 ```
 py.tool_dispatch        py.ask_user          py.delegate
 py.admission_capacity
-py.jobstore_get  py.jobstore_put  py.jobstore_list  py.jobstore_delete
-py.jobstore_checkpoint
 ```
+
+The five `py.jobstore_*` requests were removed on 2026-11-27 with the unused thread-phase workflow runner.
 
 ### Notifications
 

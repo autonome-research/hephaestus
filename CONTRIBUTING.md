@@ -302,7 +302,7 @@ Two changes have their own PR types because they move numbers rather than code:
   the CI image tag and regenerate render goldens with `heph goldens --update`
   (which refuses on a dirty tree). It relaxes **no** thresholds; CI attaches
   before/after golden archives for review.
-- **Agent-runtime upgrade PR** — a Pi or thread-phase version bump. Re-runs the
+- **Agent-runtime upgrade PR** — a Pi version bump. Re-runs the
   full bridge, session-resume, event-shape, cancellation, and isolation suites,
   and may not alter public tool or event schemas.
 

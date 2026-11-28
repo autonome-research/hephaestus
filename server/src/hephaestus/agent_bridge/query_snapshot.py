@@ -2,7 +2,7 @@
 
 The multimodal snapshot child answers a single visual question about the current
 build with **no tools, no extensions, no recursion, no persistence**, a single
-turn, ≤ 1024 output tokens, and a 60 s hard timeout. It bypasses thread-phase.
+turn, ≤ 1024 output tokens, and a 60 s hard timeout.
 This orchestrator:
 
 1. prepares the render bundle for the question via Stage 1

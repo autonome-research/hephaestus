@@ -127,17 +127,17 @@ def _version() -> str:
 
 
 def _smoke(root: Path) -> None:
-    """Spawn both entry points and require each to actually start.
+    """Spawn the entry point and require it to actually start.
 
     Bundling breaks things that a type-checker cannot see. Two real examples
     from staging this artifact the first time: the sidecar read
     ``schemas/bridge_limits.json`` at a path that only exists in the repo, and
-    the workflow runner's ``import.meta.url`` entry-point guard stopped matching
-    once code splitting hoisted its body into a shared chunk — so it exited 0 at
+    the (since removed) workflow runner's ``import.meta.url`` entry-point guard
+    stopped matching once code splitting hoisted its body into a shared chunk — so it exited 0 at
     every spawn and the failure surfaced, three respawns later, as "sidecar is
     not running".
 
-    Both were silent at build time and expensive to diagnose downstream. Each
+    Both were silent at build time and expensive to diagnose downstream. The
     entry is therefore spawned here with its stdin closed: a healthy sidecar
     logs its startup banner and exits 0, a broken one dies non-zero or never
     announces itself. This is a build-time gate, not a test — a sidecar that
@@ -147,7 +147,7 @@ def _smoke(root: Path) -> None:
     if node is None:
         print("warning: node absent; skipping sidecar startup smoke", file=sys.stderr)
         return
-    for name, rel in (("main", "main.js"), ("runner", "workflows/runner.js")):
+    for name, rel in (("main", "main.js"),):
         proc = subprocess.run(
             [node, str(root / rel)],
             stdin=subprocess.DEVNULL,

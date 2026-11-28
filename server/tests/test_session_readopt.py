@@ -85,7 +85,7 @@ def sidecar_dist() -> Path:
     """
     built = build_agent_dist()
     if built is not None:
-        return built[0]
+        return built
     if node_executable() is None:
         pytest.skip("node unavailable; re-adoption needs the packaged sidecar")
     bundle_script = repo_root() / "agent" / "scripts" / "bundle.mjs"

@@ -39,6 +39,8 @@ from __future__ import annotations
 
 import enum
 import hashlib
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final, Protocol, cast, runtime_checkable
 
@@ -63,6 +65,9 @@ __all__ = [
     "DelegationService",
     "DelegationValidationError",
     "Delivery",
+    "PartPromptOutcome",
+    "PartPrompter",
+    "PromptRegistry",
     "RejectionReason",
 ]
 
@@ -653,3 +658,51 @@ def _to_row(raw: Any) -> DelegationRow:
         error=None if raw["error"] is None else str(raw["error"]),
         created_at=float(raw["created_at"]),
     )
+
+
+# ---------------------------------------------------------------------------
+# delegation execution
+
+
+@dataclass(frozen=True, slots=True)
+class PartPromptOutcome:
+    """What running one child part agent produced."""
+
+    state: TerminalState
+    result_artifact_ref: str | None = None
+    error: str | None = None
+
+
+#: ``(part, prompt, child_run_id) -> PartPromptOutcome``. Injected by the caller
+#: (``heph agent`` / tests) so the delegation layer never owns a Pi session.
+PartPrompter = Callable[[str, str, str], PartPromptOutcome]
+
+
+class PromptRegistry:
+    """Invocation key → prompt text, shared with the bridge delegation runner.
+
+    :class:`~hephaestus.agent_bridge.dispatch.DelegationRunner` receives only the
+    durable :class:`~hephaestus.agent_bridge.delegation.DelegationRow`, which
+    stores the prompt *hash* (payload bytes are never duplicated into the WAL) —
+    so the runner cannot know what to prompt. The bridge records the prompt
+    against the row's ``invocation_key`` (the trusted invocation's ``op_id``,
+    which the bridge computes before delegating and the row carries verbatim),
+    and the runner reads it back. Thread-safe: the supervisor's reader thread
+    registers while a runner thread may be reading.
+    """
+
+    def __init__(self) -> None:
+        self._prompts: dict[str, str] = {}
+        self._lock = threading.Lock()
+
+    def remember(self, invocation_key: str, prompt: str) -> None:
+        with self._lock:
+            self._prompts[invocation_key] = prompt
+
+    def get(self, invocation_key: str) -> str | None:
+        with self._lock:
+            return self._prompts.get(invocation_key)
+
+    def forget(self, invocation_key: str) -> None:
+        with self._lock:
+            self._prompts.pop(invocation_key, None)
