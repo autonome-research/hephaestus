@@ -28,7 +28,7 @@ Last updated: 2026-11-27.
 4. **Reuse pi's provider logins in the provider UI.** Offer the providers and
    models that pi already has credentials for, so no separate sign-in is needed.
    A prototype exists on the local branch `wip/durable-spike-import`
-   (`agent/durable/providers/`). Port only this feature, as a standalone PR on the
+   (its agent/durable/providers directory). Port only this feature, as a standalone PR on the
    current runtime.
    *Done when:* on a fresh project the user picks a pi-authenticated provider and
    model and chats, without entering a key.
