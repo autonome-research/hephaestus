@@ -804,6 +804,7 @@ describe("StreamPanel — the strip's membership is the listing, not one thread 
       resyncs: 0,
       runId: null,
       clearRunId: () => undefined,
+      retryHistory: () => undefined,
       echo: () => undefined,
       refuseEcho: () => undefined,
       midRunAttach: false,

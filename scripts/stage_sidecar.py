@@ -169,45 +169,50 @@ def _smoke(root: Path) -> None:
             )
 
 
-def stage() -> Path:
-    """Copy, audit, and manifest the bundle. Returns the staged root."""
-    if not BUNDLE_DIR.is_dir():
-        raise SystemExit(
-            f"no bundle at {BUNDLE_DIR}\nrun: (cd agent && pnpm install --frozen-lockfile "
-            "&& pnpm run bundle)"
-        )
-    if not METAFILE.is_file():
-        raise SystemExit(f"no esbuild metafile at {METAFILE}; re-run the bundle")
-
-    audit = _audit(METAFILE)
-
-    shutil.rmtree(STAGE_DIR, ignore_errors=True)
-    STAGE_DIR.mkdir(parents=True)
-    for source in sorted(BUNDLE_DIR.rglob("*")):
+def stage(
+    bundle_dir: Path = BUNDLE_DIR, stage_dir: Path = STAGE_DIR, *, exclusive: bool = False
+) -> Path:
+    """Copy, audit, and manifest the bundle. Explicit staging refuses collisions."""
+    metafile = bundle_dir / "meta.json"
+    if not bundle_dir.is_dir() or not metafile.is_file():
+        raise SystemExit(f"bundle or esbuild metafile absent: {bundle_dir}")
+    audit = _audit(metafile)
+    if not exclusive:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+    stage_dir.mkdir(parents=not exclusive, exist_ok=False)
+    for source in sorted(bundle_dir.rglob("*")):
         if not source.is_file() or source.name in _EXCLUDED:
             continue
-        target = STAGE_DIR / source.relative_to(BUNDLE_DIR)
+        target = stage_dir / source.relative_to(bundle_dir)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
 
-    (STAGE_DIR / "AUDIT.json").write_text(json.dumps(audit, indent=2) + "\n", encoding="utf-8")
-    manifest = write_manifest(STAGE_DIR, version=_version())
-    verify_sidecar(STAGE_DIR)  # never ship a manifest we cannot immediately verify
-    _smoke(STAGE_DIR)
+    (stage_dir / "AUDIT.json").write_text(json.dumps(audit, indent=2) + "\n", encoding="utf-8")
+    manifest = write_manifest(stage_dir, version=_version())
+    verify_sidecar(stage_dir)  # never ship a manifest we cannot immediately verify
+    _smoke(stage_dir)
 
-    total = sum((STAGE_DIR / rel).stat().st_size for rel in manifest.entries)
+    total = sum((stage_dir / rel).stat().st_size for rel in manifest.entries)
     print(
-        f"staged sidecar {manifest.version} -> {STAGE_DIR}\n"
+        f"staged sidecar {manifest.version} -> {stage_dir}\n"
         f"  {len(manifest.entries)} files, {total / 1e6:.1f} MB\n"
         f"  openai importers: {', '.join(audit['openai']['importers']) or 'none'}\n"
         f"  thread-phase -> openai edges: {audit['openai']['thread_phase_edges']}"
     )
-    return STAGE_DIR
+    return stage_dir
 
 
 def main() -> int:
-    argparse.ArgumentParser(description=__doc__).parse_args()
-    stage()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bundle-dir", type=Path)
+    parser.add_argument("--stage-dir", type=Path)
+    args = parser.parse_args()
+    if (args.bundle_dir is None) != (args.stage_dir is None):
+        parser.error("--bundle-dir and --stage-dir must be supplied together")
+    if args.bundle_dir is not None:
+        stage(args.bundle_dir, args.stage_dir, exclusive=True)
+    else:
+        stage()
     return 0
 
 

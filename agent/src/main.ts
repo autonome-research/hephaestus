@@ -69,7 +69,8 @@ import {
   summarize,
   type PinnedCadSummary,
 } from "./session/context.js";
-import { promptWithTransientRetry, turnErrorOf } from "./session/retry.js";
+import { turnErrorOf } from "./session/retry.js";
+import { readTurnControl, turnContextBlock } from "./session/turn-control.js";
 import { ToolProxy, type ProxyContext } from "./tools/proxy.js";
 import { buildAllTools } from "./tools/registry.js";
 import { InvocationTracker, type TrustedInvocation } from "./tools/invocation.js";
@@ -333,6 +334,8 @@ const proxy = new ToolProxy(async (method, params, timeoutMs) => {
     });
   }
   return answer;
+}, (sessionId, runId) => {
+  activePeer().notify("py.tool_cancel", { session_id: sessionId, run_id: runId });
 });
 const customTools = buildAllTools({ proxy, resolveContext });
 
@@ -424,6 +427,7 @@ function wireAvailability(entry: ProviderAvailability): { [k: string]: JsonValue
   if (entry.unavailable_reason !== undefined) {
     out.unavailable_reason = entry.unavailable_reason;
   }
+  if (entry.model_metadata !== undefined) out.model_metadata = { ...entry.model_metadata };
   if (entry.unavailable_models !== undefined) {
     // Field-by-field, like wireFlow: only model id + the closed reason cross.
     out.unavailable_models = entry.unavailable_models.map((model) => ({
@@ -735,7 +739,10 @@ on("session.create", async (params) => {
     ...(params.part !== undefined && params.part !== null ? { part: String(params.part) } : {}),
     ...(params.resume === true ? { resume: true } : {}),
     ...(params.model !== undefined ? { model: readModelRef(params.model) } : {}),
+    ...(params.bounded_task === true ? { boundedTask: true, boundedThinkingLevel: params.bounded_thinking_level as "low" | "medium" | "high" } : {}),
   };
+  if (params.bounded_task !== undefined && params.bounded_task !== true) throw modelError("invalid_params");
+  if (params.bounded_task !== true && params.bounded_thinking_level !== undefined) throw modelError("invalid_params");
   if (request.resume === true && request.sessionId === undefined) {
     throw new RpcError(ErrorCode.INVALID_PARAMS, "resume requires session_id", {
       reason: "invalid_params",
@@ -810,6 +817,13 @@ on("session.prompt", async (params) => {
   const sessionId = String(params.session_id);
   const runId = String(params.run_id);
   const promptText = String(params.prompt);
+  let turnControl;
+  try {
+    turnControl = readTurnControl(params);
+  } catch (error) {
+    throw new RpcError(ErrorCode.INVALID_PARAMS, error instanceof Error ? error.message : String(error),
+      { reason: "invalid_params" });
+  }
   // INTERFACE.md §7A.4 / §19.22 — the workspace's composed context block.
   //
   // It arrives as its OWN parameter and is prepended as its own user-role
@@ -817,17 +831,30 @@ on("session.prompt", async (params) => {
   // because `BridgeRuntime.prompt` binds `prompt` as the request every
   // VALIDATION.md §4/§5 rung judges against. Absent on every turn that carries
   // no workspace context, including every `heph agent` turn.
-  const contextBlock =
+  const incomingContextBlock =
     params.context === undefined || params.context === null ? undefined : String(params.context);
   const managed = svc.get(sessionId);
   if (managed === undefined) {
     throw new RpcError(ErrorCode.INVALID_PARAMS, `unknown session '${sessionId}'`);
   }
+  if (managed.boundedGate?.stopped) throw modelError("bounded_task_terminal");
+  if (managed.boundedGate && (params.thinking_level !== managed.boundedThinkingLevel || turnControl.thinkingLevel !== managed.boundedThinkingLevel)) throw modelError("bounded_thinking_level_mismatch");
 
   // Omission is confined to private/internal RPC callers; HTTP always supplies it.
   const controller = svc.beginRun(sessionId, runId, params.expected_model_revision === undefined ? undefined : readRevision(params.expected_model_revision));
   const admittedModel = managed.session.model;
   if (!admittedModel) { svc.endRun(runId); throw modelError("selection_required"); }
+  let appliedTurnControl;
+  try {
+    appliedTurnControl = svc.applyTurnControl(sessionId, turnControl);
+    if (managed.boundedGate && appliedTurnControl.effectiveThinkingLevel !== managed.boundedThinkingLevel) throw modelError("bounded_thinking_level_unsupported");
+  } catch (error) {
+    if (appliedTurnControl) svc.restoreTurnControl(sessionId, appliedTurnControl.previousThinkingLevel);
+    if (managed.boundedGate) managed.boundedGate.stop();
+    svc.endRun(runId);
+    throw error;
+  }
+  const contextBlock = turnContextBlock(incomingContextBlock, turnControl);
 
   // INTERFACE.md §2.8(3) — RECORD THE TURN AT PROMPT TIME.
   //
@@ -852,6 +879,7 @@ on("session.prompt", async (params) => {
     manager.appendCustomEntry(TURN_MARKER_TYPE, {
       turn: recordedTurn,
       run_id: runId,
+      effective_thinking_level: appliedTurnControl.effectiveThinkingLevel,
       text: promptText,
       envelope: contextBlock ?? null,
     });
@@ -893,6 +921,11 @@ on("session.prompt", async (params) => {
     ordinal: 0,
   };
   activeRuns.set(runId, run);
+  // The monotonic task clock started at session creation; a prompt cannot
+  // restart it. Cancellation also aborts native tool subprocesses via the
+  // existing run controller; gate.stop() prevents every later model dispatch.
+  const gate = managed.boundedGate;
+  const deadline = gate ? setTimeout(() => { gate.stop(); void svc.cancel(runId); }, gate.remainingMs) : undefined;
   let state: "completed" | "cancelled" | "failed" = "completed";
   let errorMessage: string | undefined;
   try {
@@ -902,70 +935,17 @@ on("session.prompt", async (params) => {
     // compaction is still this run's work, and its audit event must carry this
     // run's next ordinal.
     await runScope.run(run, async () => {
-      const outcome = await promptWithTransientRetry(promptText, {
-        // With a context block the turn is sent as a content ARRAY whose leading
-        // block is the workspace context and whose second block is the operator's
-        // text verbatim (INTERFACE.md §7A.4).
-        //
-        // DEVIATION, reported rather than glossed: **Pi admits no genuinely
-        // separate second user-role text block.** `AgentSession.sendUserMessage`
-        // joins a content array's text parts with "\n" and calls `prompt()` with
-        // `expandPromptTemplates: false` — so what the model receives is one user
-        // message whose first paragraphs are the block. The invariant §7A.4
-        // actually protects is on the Python side and is unaffected: the block
-        // never reaches `bind_run_request_text`, so `prompt_number_diff` still
-        // diffs the operator's own words. The second-order consequence is
-        // recorded here: a turn WITH context skips file-template expansion, one
-        // WITHOUT keeps it. That is the safer asymmetry — with a block prepended
-        // the operator's text is no longer at message start, so template
-        // expansion would fire on the workspace's own prose rather than on
-        // theirs — and it changes nothing for `heph agent`, which sends no block.
-        prompt: (text) => {
-          // The single transient retry re-prompts with a sentence THIS sidecar
-          // wrote (session/retry.ts). Pi persists it as an ordinary user message,
-          // so without its own marker it would surface as an operator turn
-          // (§2.8(3), amended 2026-09-03): record it with `origin: "agent"` so
-          // the projection can say who spoke. Same best-effort rule as above.
-          if (text !== promptText) {
-            try {
-              const manager = managed.session.sessionManager;
-              manager.appendCustomEntry(TURN_MARKER_TYPE, {
-                turn: nextTurnOrdinal(manager.getEntries()),
-                run_id: runId,
-                text,
-                envelope: contextBlock ?? null,
-                origin: "agent",
-              });
-            } catch (err) {
-              log(`retry turn marker not recorded: ${err instanceof Error ? err.message : String(err)}`);
-            }
-          }
-          return contextBlock === undefined
-            ? managed.session.prompt(text)
-            : managed.session.sendUserMessage([
-                { type: "text", text: contextBlock },
-                { type: "text", text },
-              ]);
-        },
-        takeTurnError: () => {
-          const captured = turnError;
-          turnError = undefined;
-          return captured;
-        },
-        aborted: () => controller.signal.aborted,
-        onRetry: (message, transientClass) => {
-          // The archive shows the fault and the single retry (audit events are
-          // never coalesced or dropped).
-          emitEvent({
-            runId,
-            seq: next(),
-            kind: "audit",
-            payload: { event: "turn_retry", error: message, transient_class: transientClass },
-          });
-        },
-      });
-      state = outcome.state;
-      if (outcome.errorMessage !== undefined) errorMessage = outcome.errorMessage;
+      // One operator turn, one prompt. Provider failures are terminal; never
+      // automatically resend, continue, change provider, or downgrade effort.
+      // Context is a separate RPC member; never bind it into the operator's
+      // request-text validation. Pi receives it as the leading user content.
+      if (contextBlock === undefined) await managed.session.prompt(promptText);
+      else await managed.session.sendUserMessage([
+        { type: "text", text: contextBlock },
+        { type: "text", text: promptText },
+      ]);
+      if (controller.signal.aborted) state = "cancelled";
+      else if (turnError !== undefined) { state = "failed"; errorMessage = turnError; }
       // Drive the context policy off post-turn usage (compaction/escalation).
       await applyContextPolicy(managed, run, policy);
     });
@@ -977,7 +957,14 @@ on("session.prompt", async (params) => {
       errorMessage = err instanceof Error ? err.message : String(err);
     }
   } finally {
+    if (deadline) clearTimeout(deadline);
+    if (controller.signal.aborted) state = "cancelled";
+    gate?.stop();
     unsubscribe();
+    if (!svc.restoreTurnControl(sessionId, appliedTurnControl.previousThinkingLevel)) {
+      state = "failed";
+      errorMessage ??= "turn controls could not be restored";
+    }
     // Each run drops ITS OWN entry. The old shared slot was cleared here by
     // whichever run finished first, which left every other in-flight run's
     // remaining tool calls resolving nothing.
@@ -1015,7 +1002,8 @@ on("session.prompt", async (params) => {
     state,
     payload: terminalPayload,
   });
-  return { status: state, run_id: runId };
+  return { status: state, run_id: runId,
+    effective_thinking_level: appliedTurnControl.effectiveThinkingLevel }; 
 });
 
 /**
@@ -1077,6 +1065,7 @@ on("session.compact", async (params) => {
   if (managed === undefined) {
     throw new RpcError(ErrorCode.INVALID_PARAMS, `unknown session '${sessionId}'`);
   }
+  if (managed.boundedGate) throw modelError("bounded_task_compaction_requires_active_run");
   const instructions = formatPinnedSummary(pinnedSummary(managed));
   const result = await svc.compact(sessionId, instructions);
   return { summary: result.summary ?? "" };
@@ -1094,6 +1083,9 @@ function wireUserPrompt(prompt: HistoryUserPrompt): { [k: string]: JsonValue } {
   if (prompt.origin === "agent") wire.origin = "agent";
   // Omitted outcome means no terminal evidence; completion is explicit.
   if (prompt.run_id !== undefined) wire.run_id = prompt.run_id;
+  if (prompt.effective_thinking_level !== undefined) {
+    wire.effective_thinking_level = prompt.effective_thinking_level;
+  }
   if (prompt.outcome !== undefined) {
     wire.outcome =
       prompt.outcome.message !== undefined

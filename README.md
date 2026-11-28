@@ -82,6 +82,7 @@ emission (`heph cam emit`), and a scored agent bench — all in
 
 ## More
 
+- [docs/integrated-harness-guide.md](docs/integrated-harness-guide.md) — bounded local synthetic handle/scan/rack run guide, limits and held-out real-model gates (NOT_RUN)
 - [docs/install.md](docs/install.md) — capability caveats
 - [docs/cli.md](docs/cli.md) — every `heph` verb
 - [docs/mcp.md](docs/mcp.md) — optional MCP client setup

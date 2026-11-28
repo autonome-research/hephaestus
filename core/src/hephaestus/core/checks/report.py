@@ -25,12 +25,15 @@ from __future__ import annotations
 
 import json
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Final, cast
 
-from hephaestus.core.checks.engine import CheckSet
+from hephaestus.core.checks.engine import CheckSet, run_bundle
+from hephaestus.core.checks.inputs import project_check_inputs, reject_inputs
 from hephaestus.core.checks.facade import GeometrySource
-from hephaestus.core.project_store.layout import ProjectLayout
+from hephaestus.core.project_store.layout import ProjectLayout, load_project
+from hephaestus.core.project_store.projections import SnapshotIssue, SnapshotRejectedError
 from hephaestus.core.project_store.publication import Publisher
 from hephaestus.core.types import CheckReport, CheckResult
 from opstore.types import JSONValue
@@ -67,6 +70,39 @@ def project_check_report(
     publisher = Publisher(layout, store)
     layout.store_root.mkdir(parents=True, exist_ok=True)
     sources: dict[str, GeometrySource] = {}
+
+    def require_fresh_sources() -> None:
+        # Default checks also measure published artifacts, not the live edited
+        # script. A green report over a stale current build would assert a fit
+        # for geometry that the operator has already changed. Reuse the same
+        # core freshness authority as `heph part show` and GET /build, and
+        # refuse rather than laundering unknown freshness into a pass.
+        issues = []
+        for part in layout.part_names():
+            current = publisher.current_result(part)
+            if current is None or current.artifact_ref is None:
+                continue  # absent geometry remains the check engine's own error
+            freshness = publisher.freshness(part)
+            if freshness is None or not freshness.fresh:
+                issues.append(SnapshotIssue(
+                    part=part,
+                    kind="stale",
+                    detail=(
+                        "check source build inputs are stale or freshness is unavailable; "
+                        "rebuild before checking"
+                    ),
+                    names=() if freshness is None else freshness.changed_inputs,
+                ))
+        if issues:
+            raise SnapshotRejectedError(
+                "checks cannot run against stale or unverified current builds",
+                issues=tuple(issues),
+            )
+
+    require_fresh_sources()
+    inputs = None if project else project_check_inputs(layout, store)
+    if inputs is not None and not inputs.fresh:
+        reject_inputs()
     with tempfile.TemporaryDirectory(prefix="heph-check-", dir=layout.store_root) as scratch:
         snapshot_ref: str | None = None
         program = None
@@ -99,15 +135,13 @@ def project_check_report(
                     store, artifact_ref=ref, part=part, bundle=bundle, scratch_dir=Path(scratch)
                 )
         else:
-            for part in layout.part_names():
-                current = publisher.current_result(part)
-                if current is None or current.artifact_ref is None:
-                    continue
+            assert inputs is not None
+            for part, bundle in inputs.bundles.items():
                 sources[part] = published_source_for(
                     store,
-                    artifact_ref=current.artifact_ref,
+                    artifact_ref=bundle["result"]["artifact_ref"],
                     part=part,
-                    bundle=publisher.bundle_for_artifact(part, current.artifact_ref),
+                    bundle=bundle,
                     scratch_dir=Path(scratch),
                 )
 
@@ -119,14 +153,28 @@ def project_check_report(
         # which made ``heph check --json`` and ``GET /checks`` report
         # ``{"scope": "part", "part": "<project>"}``: a part that does not
         # exist, in the one field a reader uses to address one.
-        return check_set.run(
+        check_bundle = check_set.capture()
+        if inputs is not None and dict(check_bundle.state.files) != inputs.checks:
+            reject_inputs()
+        report = run_bundle(
+            check_bundle,
             sources,
             part=None,
             scope="project",
-            project=layout.manifest.name,
+            project=load_project(layout.root).manifest.name,
             project_snapshot_ref=snapshot_ref,
             program=program,
         )
+        # Reject an input edit racing the measurement as well as one already
+        # present on entry. This is not a snapshot certification of concurrent
+        # writes; project=True remains the coherent-snapshot mode.
+        require_fresh_sources()
+        if inputs is not None:
+            after = project_check_inputs(layout, store)
+            if after.identity != inputs.identity or not after.fresh:
+                reject_inputs()
+            report = replace(report, input_identity=inputs.identity)
+        return report
 
 
 def report_json(report: CheckReport) -> dict[str, JSONValue]:

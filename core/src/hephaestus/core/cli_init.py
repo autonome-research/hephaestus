@@ -73,17 +73,21 @@ part.process = "cnc_router"
 GITIGNORE: Final[str] = "# Hephaestus build store (content-addressed, rebuildable).\n.heph/\n"
 
 
-def _write_tree(root: Path, name: str) -> None:
-    """Write the six scaffolded files into an existing, empty ``root``."""
+def _write_tree(root: Path, name: str, *, empty: bool = False) -> None:
+    """Write the project convention; empty mode contains no CAD or check template."""
     (root / "hephaestus.toml").write_text(f'[project]\nname = "{name}"\n', encoding="utf-8")
     (root / "globals.py").write_text(GLOBALS_STUB, encoding="utf-8")
     (root / ".gitignore").write_text(GITIGNORE, encoding="utf-8")
     parts = root / "parts"
     parts.mkdir()
-    (parts / "example.py").write_text(EXAMPLE_PART, encoding="utf-8")
+    if not empty:
+        (parts / "example.py").write_text(EXAMPLE_PART, encoding="utf-8")
     checks = root / "checks"
     checks.mkdir()
-    (checks / "project.py").write_text(check_template("scaffolded by heph init"), encoding="utf-8")
+    if not empty:
+        (checks / "project.py").write_text(
+            check_template("scaffolded by heph init"), encoding="utf-8"
+        )
 
 
 def _staging_dir(root: Path) -> Path | None:
@@ -105,7 +109,7 @@ def _staging_dir(root: Path) -> Path | None:
         return None
 
 
-def scaffold(target: Path) -> tuple[Path, str]:
+def scaffold(target: Path, *, empty: bool = False) -> tuple[Path, str]:
     """Write the project skeleton into ``target``; returns ``(root, name)``.
 
     ``target`` may be absent (it is created) but must be empty if present —
@@ -147,14 +151,14 @@ def scaffold(target: Path) -> tuple[Path, str]:
         created = not root.exists()
         try:
             root.mkdir(parents=True, exist_ok=True)
-            _write_tree(root, name)
+            _write_tree(root, name, empty=empty)
         except OSError:
             if created:
                 shutil.rmtree(root, ignore_errors=True)
             raise
         return root, name
     try:
-        _write_tree(staging, name)
+        _write_tree(staging, name, empty=empty)
         if root.exists():
             # The target is present and empty (the ladder above proved it):
             # move the contents in rather than replacing the directory, so an
@@ -173,7 +177,7 @@ def scaffold(target: Path) -> tuple[Path, str]:
 def _cmd_init(args: argparse.Namespace) -> int:
     target = Path(str(args.directory))
     try:
-        root, name = scaffold(target)
+        root, name = scaffold(target, empty=bool(args.empty))
     except OSError as exc:
         # An unwritable or non-existent parent is bad usage, not a failed run:
         # exit 2 (docs/cli.md exit codes). The named ``init_target_not_empty``
@@ -183,13 +187,14 @@ def _cmd_init(args: argparse.Namespace) -> int:
     scaffolded = (
         "hephaestus.toml",
         "globals.py",
-        "parts/example.py",
-        "checks/project.py",
+        "parts/" if args.empty else "parts/example.py",
+        "checks/" if args.empty else "checks/project.py",
         ".gitignore",
     )
     for rel in scaffolded:
         print(f"  {rel}")
-    print("next: cd there and run `heph build example`")
+    if not args.empty:
+        print("next: cd there and run `heph build example`")
     return 0
 
 
@@ -202,5 +207,9 @@ def add_subparsers(
         nargs="?",
         default=".",
         help="target directory (default: the current directory); must be empty or absent",
+    )
+    init.add_argument(
+        "--empty", action="store_true",
+        help="create an empty project with no example CAD or check template",
     )
     init.set_defaults(func=guard(_cmd_init))

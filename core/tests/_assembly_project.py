@@ -78,7 +78,10 @@ def build_part(publisher: Publisher, layout: ProjectLayout, part: str) -> Public
         out_dir=layout.store_root / "builds" / f"{part}-{len(part)}",
     )
     assert build.result.status == "ok", build.result.error
-    outcome = publisher.publish_build(build, op_id=f"build-{part}-{build.result.artifact_ref}")
+    outcome = publisher.publish_build(
+        build,
+        op_id=f"build-{part}-{build.result.artifact_ref}-{build.result.input_hashes.script}",
+    )
     assert outcome.kind == "current", outcome.details
     return outcome
 

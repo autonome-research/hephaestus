@@ -67,6 +67,7 @@ __all__ = [
     "TABLE_REF_KEY",
     "GltfValidation",
     "export_gltf",
+    "export_interchange_gltf",
     "resolve_gltf_pick",
     "validate_gltf",
 ]
@@ -108,6 +109,25 @@ class GltfValidation:
     explode_offsets: tuple[tuple[float, float, float], ...] = ()
 
 
+def export_interchange_gltf(shape: Any, *, labels: Mapping[int, str] | None = None) -> bytes:
+    """Inert interchange: the renderer's world tessellation, in metres/Y-up.
+
+    OCP face locations are applied once by the shared tessellator. No centroid
+    recentering or shape-location replay is permitted. A single scene root maps
+    CAD (x, y, z) mm to glTF (x, z, -y) metres. Topology indices are retained,
+    but no selection bundle is minted or claimed by an inert export.
+    """
+    from hephaestus.core.render.selection import build_selection_catalog
+
+    scene = scene_from_shape(shape)
+    tess = Tessellation(solids=tuple(s.tessellation for s in scene.solids))
+    return _encode_gltf(
+        shape, build_selection_catalog(tess), bundle_ref=None,
+        source_artifact_ref=None, selection_table_ref=None,
+        tess=tess, labels=labels, scene=scene, interchange=True,
+    )
+
+
 def export_gltf(
     shape: Any,
     catalog: SelectionCatalog,
@@ -118,6 +138,25 @@ def export_gltf(
     tess: Tessellation | None = None,
     labels: Mapping[int, str] | None = None,
     scene: RenderScene | None = None,
+) -> bytes:
+    """Selection-bound renderer GLB in unchanged model-mm/Z-up coordinates."""
+    return _encode_gltf(
+        shape, catalog, bundle_ref=bundle_ref, source_artifact_ref=source_artifact_ref,
+        selection_table_ref=selection_table_ref, tess=tess, labels=labels, scene=scene,
+    )
+
+
+def _encode_gltf(
+    shape: Any,
+    catalog: SelectionCatalog,
+    *,
+    bundle_ref: str | None,
+    source_artifact_ref: str | None,
+    selection_table_ref: str | None,
+    tess: Tessellation | None = None,
+    labels: Mapping[int, str] | None = None,
+    scene: RenderScene | None = None,
+    interchange: bool = False,
 ) -> bytes:
     """Export ``shape`` as a GLB with selection IDs bound to ``bundle_ref``.
 
@@ -266,19 +305,32 @@ def export_gltf(
         if label is not None:
             mesh_extras["label"] = label
         meshes.append(Mesh(primitives=primitives, extras=mesh_extras, name=label or f"solid_{s}"))
-        nodes.append(Node(mesh=len(meshes) - 1))
+        nodes.append(
+            Node(mesh=len(meshes) - 1, **({"name": label or f"solid_{s}"} if interchange else {}))
+        )
+
+    roots = list(range(len(nodes)))
+    if interchange:
+        # Column-major, right-handed rotation and uniform mm -> m scaling.
+        # The children already contain world-positioned CAD vertices.
+        nodes.append(Node(
+            name="CAD millimetres Z-up to metres Y-up", children=roots,
+            matrix=[.001, 0, 0, 0, 0, 0, -.001, 0, 0, .001, 0, 0, 0, 0, 0, 1],
+        ))
+        roots = [len(nodes) - 1]
 
     gltf = GLTF2()
     gltf.asset = Asset(
         version="2.0",
         generator="hephaestus.core.render.gltf",
-        extras={
+        extras=({"units": "metres", "up_axis": "Y", "source_units": "millimetres",
+                 "source_up_axis": "Z"} if interchange else {
             BUNDLE_REF_KEY: bundle_ref,
             SOURCE_REF_KEY: source_artifact_ref,
             TABLE_REF_KEY: selection_table_ref,
-        },
+        }),
     )
-    gltf.scenes = [Scene(nodes=list(range(len(nodes))))]
+    gltf.scenes = [Scene(nodes=roots)]
     gltf.scene = 0
     gltf.nodes = nodes
     gltf.meshes = meshes

@@ -24,10 +24,13 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { DefaultResourceLoader } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
+import path from "node:path";
+import { BoundedTaskGate, boundedRuntime } from "./bounded-task.js";
 import { profileDefinition, sessionDirFor, type SessionProfile } from "./profiles.js";
 import { hephaestusInlineExtension } from "./extension.js";
 import type { PiModel } from "./runtime.js";
+import { activeToolsForTurn, type TurnControl } from "./turn-control.js";
 import { RpcError } from "../rpc.js";
 import { loadSelection, saveSelection, modelError, modelRef, resolvedModel, sameModel, type ModelRef, type ModelRevision, type ModelResolver, type SessionModelState } from "./model-selection.js";
 
@@ -64,6 +67,9 @@ export interface SessionCreateRequest {
   readonly part?: string;
   readonly resume?: boolean;
   readonly model?: ModelRef;
+  /** Operator-owned opt-in: one non-resumable task per session. */
+  readonly boundedTask?: boolean;
+  readonly boundedThinkingLevel?: "low" | "medium" | "high";
 }
 
 export interface ManagedSession {
@@ -75,6 +81,8 @@ export interface ManagedSession {
   readonly sessionDir: string | undefined;
   liveSession: AgentSession | undefined;
   readonly piSessionManager: PiSessionManager;
+  readonly boundedGate?: BoundedTaskGate;
+  readonly boundedThinkingLevel?: "low" | "medium" | "high";
   readonly build: Omit<SessionBuildSpec, "model">;
   modelState: SessionModelState;
 }
@@ -96,6 +104,8 @@ export interface SessionBuildSpec {
   readonly model: PiModel;
   readonly agentDir: string;
   readonly runtime: ModelRuntime;
+  readonly boundedGate?: BoundedTaskGate;
+  readonly boundedThinkingLevel?: "low" | "medium" | "high";
 }
 
 export type SessionFactory = (spec: SessionBuildSpec) => Promise<AgentSession>;
@@ -110,6 +120,12 @@ export interface SessionServiceDeps {
   readonly settings?: (profile: SessionProfile) => SettingsManager | undefined;
   /** Override the Pi wiring (defaults to `defaultSessionFactory`). */
   readonly factory?: SessionFactory;
+}
+
+export interface AppliedTurnControl {
+  readonly previousThinkingLevel: AgentSession["thinkingLevel"];
+  readonly effectiveThinkingLevel: AgentSession["thinkingLevel"];
+  readonly activeTools: readonly string[];
 }
 
 interface RunEntry {
@@ -131,6 +147,7 @@ interface RunEntry {
  * with no extensions at all.
  */
 export async function defaultSessionFactory(spec: SessionBuildSpec): Promise<AgentSession> {
+  if (spec.boundedGate && spec.settings) throw new Error("bounded_task_settings_override_refused");
   const trusted = spec.profile === "query_snapshot" ? [] : [hephaestusInlineExtension()];
   const loader = new DefaultResourceLoader({
     cwd: spec.projectRoot,
@@ -147,9 +164,9 @@ export async function defaultSessionFactory(spec: SessionBuildSpec): Promise<Age
   const base = {
     cwd: spec.projectRoot,
     agentDir: spec.agentDir,
-    modelRuntime: spec.runtime,
+    modelRuntime: spec.boundedGate ? boundedRuntime(spec.runtime, spec.boundedGate) : spec.runtime,
     model: spec.model,
-    thinkingLevel: "off" as const,
+    thinkingLevel: spec.boundedThinkingLevel ?? ("off" as const),
     tools: spec.tools,
     customTools: [...spec.customTools],
     resourceLoader: loader,
@@ -162,7 +179,9 @@ export async function defaultSessionFactory(spec: SessionBuildSpec): Promise<Age
   // own SettingsManager owns the whole settings surface, this knob included.
   const options = {
     ...base,
-    settingsManager: spec.settings ?? SettingsManager.inMemory({ retry: { enabled: false } }),
+    settingsManager: spec.boundedGate
+      ? SettingsManager.inMemory({ transport: "sse", retry: { enabled: false, provider: { maxRetries: 0 } } })
+      : spec.settings ?? SettingsManager.inMemory({ retry: { enabled: false } }),
   };
   const { session } = await createAgentSession(options);
   return session;
@@ -187,7 +206,9 @@ export class SessionService {
     if (this.sessions.has(id)) {
       throw new Error(`session '${id}' already exists`);
     }
-    if (request.resume && request.model !== undefined) throw modelError("invalid_params");
+    if (request.resume && (request.model !== undefined || request.boundedTask)) throw modelError("invalid_params");
+    if (request.boundedTask && (!request.boundedThinkingLevel || !["low", "medium", "high"].includes(request.boundedThinkingLevel))) throw modelError("bounded_thinking_level_required");
+    if (!request.boundedTask && request.boundedThinkingLevel !== undefined) throw modelError("invalid_params");
     this.operations.add(id);
     try {
       return await this.createReserved(request, id);
@@ -201,6 +222,8 @@ export class SessionService {
     const persist = definition.persist;
     const sessionDir = persist ? sessionDirFor(request.projectRoot, id) : undefined;
     const resume = request.resume ?? false;
+    if (request.boundedTask && !persist) throw modelError("bounded_task_requires_persistent_session");
+    if (sessionDir && existsSync(path.join(sessionDir, "bounded-task.lock"))) throw modelError("bounded_task_not_resumable");
     const piSessionManager = this.buildPiSessionManager(request.projectRoot, sessionDir, persist, resume);
     let selected: ModelRef | null = request.model ?? null;
     let pending: ModelRef | null = null;
@@ -227,12 +250,14 @@ export class SessionService {
         }
       }
     }
+    const boundedGate = request.boundedTask ? new BoundedTaskGate() : undefined;
     const spec: Omit<SessionBuildSpec, "model"> = {
       profile: request.profile,
       sessionId: id,
       part: request.part,
       projectRoot: request.projectRoot,
-      tools: definition.tools,
+      // Nested model calls would spend outside this session's dispatch gate.
+      tools: boundedGate ? definition.tools.filter(name => name !== "delegate_part_agent" && name !== "query_snapshot") : definition.tools,
       systemPrompt: definition.systemPrompt,
       persist,
       extensions: definition.extensions,
@@ -242,7 +267,14 @@ export class SessionService {
       settings: this.deps.settings?.(request.profile),
       agentDir: this.deps.agentDir,
       runtime: this.deps.runtime,
+      ...(boundedGate ? { boundedGate, boundedThinkingLevel: request.boundedThinkingLevel! } : {}),
     };
+    // Durable no-resume marker is created before any provider-bound session
+    // exists. A crash can never mint a fresh counter over the same task id.
+    if (boundedGate && sessionDir) {
+      mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
+      closeSync(openSync(path.join(sessionDir, "bounded-task.lock"), "wx", 0o600));
+    }
     const session = model ? await this.factory({ ...spec, model }) : undefined;
     if (session && (!session.model || !sameModel(modelRef(session.model), selected))) {
       session.dispose();
@@ -263,6 +295,7 @@ export class SessionService {
       liveSession: session,
       sessionDir,
       piSessionManager,
+      ...(boundedGate ? { boundedGate, boundedThinkingLevel: request.boundedThinkingLevel! } : {}),
       build: spec,
       modelState: { revision: { epoch: randomUUID(), version: 0 }, current: session?.model ? resolvedModel(session.model) : null, selected, pending_selection: pending, state: reason === "model_selection_uncertain" ? "uncertain" : reason ? "unavailable" : "ready", reason },
     };
@@ -349,6 +382,45 @@ export class SessionService {
     if (!managed) throw modelError("unknown_session", { session_id: id });
     const current = managed.liveSession?.model;
     return { ...managed.modelState, revision: { ...managed.modelState.revision }, current: current ? resolvedModel(current) : null };
+  }
+
+  /** One admitted turn's Pi-native effort and profile-intersected tool set. */
+  applyTurnControl(id: string, control: TurnControl): AppliedTurnControl {
+    const managed = this.sessions.get(id);
+    if (!managed) throw modelError("unknown_session", { session_id: id });
+    const session = managed.session;
+    const previousThinkingLevel = session.thinkingLevel;
+    const registered = new Set(session.getAllTools().map(tool => tool.name));
+    const profileTools = managed.build.tools.filter(name => registered.has(name));
+    const requestedTools = activeToolsForTurn(profileTools, control.interactionMode);
+    try {
+      session.setActiveToolsByName(requestedTools);
+      const activeTools = session.getActiveToolNames();
+      if (activeTools.length !== requestedTools.length
+        || activeTools.some((name, index) => name !== requestedTools[index])) {
+        throw modelError("invalid_params", { reason: "turn_tool_application_failed" });
+      }
+      session.setThinkingLevel(control.thinkingLevel);
+      return { previousThinkingLevel, effectiveThinkingLevel: session.thinkingLevel, activeTools };
+    } catch (error) {
+      session.setActiveToolsByName(profileTools);
+      if (session.thinkingLevel !== previousThinkingLevel) session.setThinkingLevel(previousThinkingLevel);
+      throw error;
+    }
+  }
+
+  restoreTurnControl(id: string, previousThinkingLevel: AgentSession["thinkingLevel"]): boolean {
+    const managed = this.sessions.get(id);
+    if (!managed?.liveSession) return false;
+    try {
+      const registered = new Set(managed.liveSession.getAllTools().map(tool => tool.name));
+      const profileTools = managed.build.tools.filter(name => registered.has(name));
+      managed.liveSession.setActiveToolsByName(profileTools);
+      managed.liveSession.setThinkingLevel(previousThinkingLevel);
+      const restored = managed.liveSession.getActiveToolNames();
+      return restored.length === profileTools.length
+        && restored.every((name, index) => name === profileTools[index]);
+    } catch { return false; }
   }
 
   private checkIdle(id: string): ManagedSession {
@@ -441,6 +513,7 @@ export class SessionService {
     if (run === undefined) return;
     run.controller.abort();
     const managed = this.sessions.get(run.sessionId);
+    managed?.boundedGate?.stop();
     if (managed !== undefined) {
       await managed.liveSession?.abort();
     }
@@ -454,6 +527,7 @@ export class SessionService {
   async dispose(id: string): Promise<void> {
     const managed = this.sessions.get(id);
     if (managed === undefined) return;
+    managed.boundedGate?.stop();
     for (const [runId, run] of this.runs) {
       if (run.sessionId === id) {
         run.controller.abort();

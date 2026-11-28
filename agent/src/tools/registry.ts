@@ -56,9 +56,9 @@ function buildToolsForNames(names: readonly string[], deps: RegistryDeps): ToolD
         description: meta.summary,
         parameters: params,
         executionMode: meta.sequential ? "sequential" : "parallel",
-        execute(toolCallId, args) {
+        execute(toolCallId, args, signal) {
           const ctx = deps.resolveContext(toolCallId);
-          return deps.proxy.execute(name, args, ctx);
+          return deps.proxy.execute(name, args, ctx, signal);
         },
       }),
     );

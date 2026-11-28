@@ -317,10 +317,13 @@ function imageCapabilityRefusal(
 }
 
 export class ToolProxy {
-  constructor(private readonly request: RpcRequest) {}
+  constructor(
+    private readonly request: RpcRequest,
+    private readonly cancelCam?: (sessionId: string, runId: string) => void,
+  ) {}
 
   /** Validate, dispatch, validate the result, and render Pi tool content. */
-  async execute(toolName: string, rawArgs: unknown, ctx: ProxyContext): Promise<ProxyToolResult> {
+  async execute(toolName: string, rawArgs: unknown, ctx: ProxyContext, signal?: AbortSignal): Promise<ProxyToolResult> {
     const tool = TOOLS[toolName];
     if (!tool) {
       throw new ProxyValidationError("unknown_tool", `no such tool: ${toolName}`);
@@ -363,13 +366,25 @@ export class ToolProxy {
       if (refusal !== undefined) return this.render(toolName, refusal);
     }
 
-    // 4. Dispatch across the bridge.
+    // 4. CAM abort is a request to its bound Python owner, never a local
+    // promise-only rejection. Keep waiting for the owner's terminal response.
     let result: JsonValue;
+    const [method, params, timeoutMs] = this.buildRequest(toolName, args, ctx);
+    const stop = () => {
+      if (toolName === "check_program") {
+        this.cancelCam?.(ctx.sessionId, ctx.runId);
+      }
+    };
+    if (signal?.aborted) stop();
+    else signal?.addEventListener("abort", stop, { once: true });
     try {
-      const [method, params, timeoutMs] = this.buildRequest(toolName, args, ctx);
+      if (signal?.aborted) throw new Error("Operation aborted");
       result = await this.request(method, params, timeoutMs);
+      if (signal?.aborted) throw new Error("Operation aborted");
     } catch (err) {
       return this.handleRpcError(toolName, err);
+    } finally {
+      signal?.removeEventListener("abort", stop);
     }
 
     // 5. Result validation (fail closed on malformed payloads).
@@ -403,6 +418,9 @@ export class ToolProxy {
    * a human answers and Python owns that interaction deadline.
    */
   private selectTimeout(toolName: string): number {
+    // Native CAM owns a 120s product ceiling plus a bounded controller cleanup
+    // acknowledgement. The bridge must not abandon that owner at 120s.
+    if (toolName === "check_program") return 135_000;
     const declared = (TOOLS[toolName]?.meta as { timeoutClass?: string } | undefined)?.timeoutClass;
     if (declared === "cad_build" || (declared === undefined && CAD_BUILD_TOOLS.has(toolName))) {
       return CAD_BUILD_TIMEOUT_MS;

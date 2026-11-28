@@ -30,11 +30,20 @@ from opstore import OpStore, canonical_json
 
 
 def capture(
-    layout: ProjectLayout, store: OpStore
+    layout: ProjectLayout, store: OpStore, *, native_strict: bool = False
 ) -> tuple[dict[str, JSONValue], Mapping[str, CamLedgerState], RegistrySet]:
     """Caller holds PROJECT_CONFIG_LOCK. Read config once, consume those pins."""
     config = (layout.root / "hephaestus.toml").read_bytes()
-    registries = RegistrySet.open(layout.root, config_text=config.decode("utf-8"))
+    registries = RegistrySet.open(
+        layout.root,
+        config_text=config.decode("utf-8"),
+        fallback_to_bundled=not native_strict,
+        require_pinned=native_strict,
+    )
+    if native_strict and (
+        registries.by_kind("tools") is None or registries.by_kind("materials") is None
+    ):
+        raise ValidationError("native CAM requires pinned tools and materials", kind="contract")
     states = {ledger.KIND_LABEL: ledger.state() for ledger in CamState(layout, store).ledgers()}
     refs: dict[str, JSONValue] = {
         "config": store.blobs.put(config),

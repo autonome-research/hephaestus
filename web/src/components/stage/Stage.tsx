@@ -27,7 +27,7 @@
 // inspector omits that panel so the geometry list and metrics are not drawn
 // twice. The inspector tab is still named Results (§4.1, §6).
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { copy } from "../../copy";
 import { useWorkspace } from "../../state/react";
 import { shellStore } from "../../state/shell";
@@ -41,10 +41,12 @@ import { ScriptWorkspace } from "./ScriptWorkspace";
 import { StageViewRail } from "./StageViewRail";
 import { Timeline } from "./Timeline";
 import { Viewport } from "./viewport/Viewport";
+import { PhysicalRack } from "./PhysicalRack";
 import styles from "./Stage.module.css";
 
 export function Stage(): React.JSX.Element {
   const tab = useWorkspace((s) => s.stage_tab);
+  const [rackMode, setRackMode] = useState(false);
   const part = useWorkspace((s) => s.part);
   // §4.1's held-pin marking (J-web-viewport-9). The stage follows the PIN; the
   // inspector below follows the rail selection, and while the two disagree each
@@ -153,7 +155,16 @@ export function Stage(): React.JSX.Element {
           {tab === "script" ? (
             <ScriptWorkspace />
           ) : tab === "viewport" ? (
-            <Viewport />
+            <div style={{ position: "relative", height: "100%", minHeight: 0 }} data-viewport-source={rackMode ? "physical-rack" : "part"}>
+              {/* Keep the part viewport mounted: switching sources must not discard its camera/pin. */}
+              <div style={{ height: "100%", visibility: rackMode ? "hidden" : "visible", pointerEvents: rackMode ? "none" : "auto" }}><Viewport /></div>
+              {rackMode ? <PhysicalRack /> : null}
+              <button type="button" data-rack-toggle="" aria-pressed={rackMode}
+                onClick={() => setRackMode(value => !value)}
+                style={{ position: "absolute", top: 8, left: 8, zIndex: 5, padding: "5px 9px" }}>
+                {rackMode ? "Part viewport" : "Physical rack"}
+              </button>
+            </div>
           ) : tab === "timeline" ? (
             <Timeline />
           ) : tab === "results" ? (
@@ -189,7 +200,7 @@ export function Stage(): React.JSX.Element {
         />
       )}
 
-      <Inspector />
+      <Inspector rackMode={rackMode && tab === "viewport"} />
     </div>
   );
 }

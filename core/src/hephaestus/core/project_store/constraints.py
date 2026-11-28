@@ -746,8 +746,9 @@ class ConstraintSet:
         payload_hash = sha256_canonical_json(payload)
         outcome = self._store.opkeys.begin(op_id, payload_hash)
         if isinstance(outcome, PendingRecovery):
-            self._store.wal.recover(outcome.op_key)
-            outcome = self._store.opkeys.begin(op_id, payload_hash)
+            with LockManager(self._store).holding(PROJECT_CONFIG_LOCK):
+                self._store.wal.recover(outcome.op_key)
+                outcome = self._store.opkeys.begin(op_id, payload_hash)
         if isinstance(outcome, Replay):
             return self._replayed(outcome.response)
         if not isinstance(outcome, Fresh):

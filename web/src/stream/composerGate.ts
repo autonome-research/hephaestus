@@ -37,7 +37,10 @@ import type { DisabledReason } from "../components/stream/Composer";
  * (`run_in_flight`, `no_session`), and a fourth reason added later has to land
  * on one side of it.
  */
-export const COMPOSABLE_REASONS: readonly DisabledReason[] = ["run_in_flight", "no_session"];
+export const COMPOSABLE_REASONS: readonly DisabledReason[] = [
+  "run_in_flight", "no_session", "history_unavailable", "runtime_unavailable",
+  "unknown_session", "images_unsupported",
+];
 
 /** May the operator type? `null` is enabled; see `COMPOSABLE_REASONS`. */
 export function isComposable(reason: DisabledReason | null): boolean {
@@ -69,9 +72,8 @@ export function canSendTurn(input: {
   readonly text: string;
   readonly sending: boolean;
 }): boolean {
-  if (input.disabledReason === "agent_unavailable" || input.disabledReason === "run_in_flight") {
-    return false;
-  }
+  // Only an empty session may create its destination; all other reasons veto Send.
+  if (input.disabledReason !== null && input.disabledReason !== "no_session") return false;
   if (input.sending) return false;
   return input.text.trim() !== "";
 }

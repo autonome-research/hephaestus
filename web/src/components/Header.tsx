@@ -46,7 +46,7 @@
 // the held artifact (#78).
 
 import { useSyncExternalStore, type ReactNode } from "react";
-import { useBuild, useProject } from "../api/queries";
+import { useProject, useVerifiedBuild } from "../api/queries";
 import { copy } from "../copy";
 import { useWorkspace } from "../state/react";
 import { shellStore } from "../state/shell";
@@ -66,7 +66,7 @@ export interface HeaderProps {
 export function Header({ railToggle }: HeaderProps): React.JSX.Element {
   const part = useWorkspace((s) => s.part);
   const project = useProject();
-  const build = useBuild(part);
+  const { query: build, verified } = useVerifiedBuild(part);
   const streamOpen = useShell().streamOpen;
   const chosen = useSyncExternalStore(
     displayUnitStore.subscribe,
@@ -92,7 +92,7 @@ export function Header({ railToggle }: HeaderProps): React.JSX.Element {
         role="group"
         aria-label={copy.header.chromeGroup}
       >
-        <ArtifactPin build={build.data} />
+        <ArtifactPin build={build.data} freshnessVerified={verified} />
         {/* The unit sits with the BUILD, right of Hold (2026-09-20). It was
             beside the project name, which made it read as part of the
             project's identity; it is a reading preference for the numbers in

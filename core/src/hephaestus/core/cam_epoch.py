@@ -47,8 +47,8 @@ def native_integrity(store: OpStore, refs: Mapping[str, Any]) -> NativeIntegrity
         parts = refs["parts"]
         if not isinstance(parts, dict):
             raise TypeError("parts is not a mapping")
-        for name, captured in parts.items():
-            if not isinstance(name, str) or not isinstance(captured, dict):
+        for name, captured in cast("Mapping[str, Mapping[str, Any]]", parts).items():
+            if type(name) is not str or not isinstance(captured, dict):
                 raise TypeError("invalid captured part")
             if captured.get("artifact_ref") is None:
                 continue
@@ -99,6 +99,7 @@ def stale_epoch(
     refs: Mapping[str, Any],
     *,
     native: NativeIntegrity,
+    native_toolchain: str | None = None,
 ) -> tuple[str, ...]:
     """Compare captured inputs, never substitute live inputs into old facts.
 
@@ -148,7 +149,7 @@ def stale_epoch(
                 continue
             if publisher.bundle_ref_for_artifact(name, current) != captured.get("bundle_ref"):
                 stale.append(f"bundle:{name}")
-            freshness = publisher.freshness(name)
+            freshness = publisher.freshness(name, native_toolchain=native_toolchain)
             if name in state.stale or freshness is None or not freshness.fresh:
                 stale.append(f"source:{name}")
     except Exception:
@@ -178,15 +179,32 @@ def current_programs(
     # before taking final authority locks, then recheck cheap file identities
     # under the locks immediately before the caller's decision.
     native_by_refs: dict[str, NativeIntegrity] = {}
+    toolchain_by_refs: dict[str, str | None] = {}
     from opstore import canonical_json
 
     for program in programs:
         records = program.get("records")
         refs = records.get("input_refs") if isinstance(records, dict) else None
-        if isinstance(refs, dict):
+        if isinstance(refs, dict) and isinstance(records, dict):
             key = canonical_json(refs)
             if key not in native_by_refs:
                 native_by_refs[key] = native_integrity(store, refs)
+                if records.get("native_aggregate_only") is True:
+                    try:
+                        from hephaestus.core.native_cam_public import audited_toolchain
+
+                        toolchain = audited_toolchain()
+                        if toolchain != records.get("native_toolchain"):
+                            raise ValueError("native toolchain identity changed")
+                        toolchain_by_refs[key] = toolchain
+                    except Exception:
+                        toolchain_by_refs[key] = None
+                        native_by_refs[key] = NativeIntegrity(
+                            tuple(
+                                sorted({*native_by_refs[key].stale, "native_toolchain_unavailable"})
+                            ),
+                            native_by_refs[key].signatures,
+                        )
 
     locks = LockManager(store)
     with locks.holding(PROJECT_CONFIG_LOCK):
@@ -211,7 +229,13 @@ def current_programs(
                 if isinstance(refs, dict):
                     key = canonical_json(refs)
                     if key not in checked:
-                        checked[key] = stale_epoch(layout, store, refs, native=native_by_refs[key])
+                        checked[key] = stale_epoch(
+                            layout,
+                            store,
+                            refs,
+                            native=native_by_refs[key],
+                            native_toolchain=toolchain_by_refs.get(key),
+                        )
                     stale = checked[key]
                 else:
                     stale = ("incomplete_input_epoch",)

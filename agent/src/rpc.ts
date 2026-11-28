@@ -159,6 +159,20 @@ export class RpcPeer {
       const timer =
         ms > 0
           ? setTimeout(() => {
+              if (method === "py.tool_dispatch" && params.tool === "check_program") {
+                // Owner receives the stop BEFORE we release the waiting caller.
+                // Keep its correlated reply live through bounded cleanup grace.
+                this.notify("py.tool_cancel", {
+                  session_id: params.session_id ?? "",
+                  run_id: params.run_id ?? "",
+                });
+                const entry = this.pending.get(id);
+                if (entry) entry.timer = setTimeout(() => {
+                  this.pending.delete(id);
+                  reject(new RpcError(ErrorCode.TIMEOUT, `no response for ${method} within ${ms}ms`));
+                }, 12_000);
+                return;
+              }
               this.pending.delete(id);
               reject(new RpcError(ErrorCode.TIMEOUT, `no response for ${method} within ${ms}ms`));
             }, ms)

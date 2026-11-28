@@ -1,5 +1,13 @@
 # Recorded response fixtures
 
+**EXCEPTION — `cam_status_synthetic.json` is NOT recorded and NOT real.** It is
+the backend's deliberately fabricated component-test specimen
+(`backend/SYNTHETIC-STATUS.json` in the CAM-status evidence root): an `unknown`
+status with no real projection, no native run and no measured numbers behind
+it. It exists ONLY as fake props for `test/camStatus.test.tsx`, must never be
+served as data, and must never be presented as real measured evidence. Every
+other file in this directory follows the recorded rule below.
+
 Every `.json` file in this directory was **recorded**, not written by hand, and
 each has a recorder that says how. The inspector fixtures listed below come from
 a real `server/http` app: `scripts/record_web_fixtures.py` scaffolds a project,

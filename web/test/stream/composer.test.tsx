@@ -57,6 +57,7 @@ import { formatRef } from "../../src/system";
 import { sessionPromptStore } from "../../src/stream/sessionPrompts";
 import { copy } from "../../src/copy";
 import { conversationStore, currentTurn } from "../../src/stream/conversation";
+import { canSendTurn, isComposable } from "../../src/stream/composerGate";
 const IDLE_EXECUTION = { epoch: "test", version: 1, run_id: null, active_run_id: null, admission_available: true, terminal: null } as const;
 import { ATTACH_CAUSES, attachDetailAdds, type AttachCause } from "../../src/api/attach";
 
@@ -313,6 +314,7 @@ describe("the read-refresh boundary", () => {
       keys.project(),
       keys.parts(),
       keys.gitStatus(),
+      keys.camStatus(),
       keys.build("tread"),
       keys.script("tread"),
       keys.params("tread"),
@@ -325,7 +327,7 @@ describe("the read-refresh boundary", () => {
   it("still refreshes the project keys on the blank canvas", () => {
     // The case that matters: no part is selected, and `keys.parts()` is how the
     // part the agent just created appears in the tree without a manual reload.
-    expect(refreshKeys(null)).toEqual([keys.project(), keys.parts(), keys.gitStatus()]);
+    expect(refreshKeys(null)).toEqual([keys.project(), keys.parts(), keys.gitStatus(), keys.camStatus()]);
   });
 
   it("collects listed sessions and thread children so a delegated turn refreshes (#92)", () => {
@@ -403,10 +405,24 @@ describe("the DOM contract", () => {
     expect(html).toContain("data-attach-retry");
   });
 
-  it("keeps every disabled reason inside the closed vocabulary", () => {
-    for (const reason of DISABLED_REASONS) {
-      expect(["agent_unavailable", "run_in_flight", "no_session"]).toContain(reason);
-    }
+  it("matches the authoritative disabled vocabulary and typing/Send partition in §7A.10", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const contract = readFileSync(join(here, "../../../INTERFACE.md"), "utf8")
+      .split("### 7A.10 DOM contract")[1]?.split("### 7A.11")[0] ?? "";
+    const documented = /data-disabled-reason="([^"]+)"/.exec(contract)?.[1]?.split(" | ");
+    expect(documented).toEqual([...DISABLED_REASONS, "null"]);
+    const partition = [...contract.matchAll(/^\| `([a-z_]+)` \| (yes|no) \| (blocked|create|allowed) \|/gm)]
+      .map(([, reason, typing, send]) => ({ reason, typing, send }));
+    expect(partition).toEqual([...DISABLED_REASONS, null].map(reason => ({
+      reason: reason ?? "null",
+      typing: isComposable(reason) ? "yes" : "no",
+      send: canSendTurn({ disabledReason: reason, text: "draft", sending: false })
+        ? reason === "no_session" ? "create" : "allowed"
+        : "blocked",
+    })));
+    // A no-session draft holding an image must never take the creation path.
+    expect(canSendTurn({ disabledReason: "images_unsupported", text: "draft", sending: false })).toBe(false);
+    expect(canSendTurn({ disabledReason: "no_session", text: "draft", sending: false })).toBe(true);
   });
 
   it("mounts NO cancel while the run is not cancellable, and keeps the attribute", () => {

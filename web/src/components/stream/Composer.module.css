@@ -87,6 +87,10 @@
   align-items: stretch;
   min-width: 0;
 }
+/* A held-image notice is not a second column competing with the draft.
+   Stack it below the textarea so the operator can still read/edit that draft. */
+.inputRow[data-has-held-images="true"] { flex-direction: column; }
+.inputRow[data-has-held-images="true"] .grow { width: 100%; flex: 0 0 auto; }
 
 
 

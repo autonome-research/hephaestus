@@ -45,6 +45,21 @@
   background: var(--surface-raised);
 }
 
+/* CAM's disclosure is a full-width second row, not a third flex item beside
+   the badge and setup label. Long hashes wrap inside the drawer. */
+.camRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+}
+
+.camProvenance {
+  grid-column: 1 / -1;
+  min-width: 0;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .rowValue {
   flex: 1 1 auto;
   min-width: 0;

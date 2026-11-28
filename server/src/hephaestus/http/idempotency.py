@@ -109,6 +109,7 @@ REPLAYED_HEADER: Final[str] = "Idempotency-Replayed"
 #: Each entry is ``(method, template)`` — the *route identity*, which is what
 #: the key space is scoped by, not the concrete path.
 KEY_REQUIRED_ROUTES: Final[tuple[tuple[str, str], ...]] = (
+    ("POST", "/files"),
     ("PUT", "/parts/{part}/script"),
     ("PATCH", "/parts/{part}/script"),
     ("POST", "/parts/{part}/params"),
@@ -137,6 +138,8 @@ KEY_REQUIRED_ROUTES: Final[tuple[tuple[str, str], ...]] = (
     # admitted, the export WAL decides whether it re-runs, and both raise the same
     # ``key_payload_mismatch`` string on a same-key-different-payload
     # presentation. No new key vocabulary is introduced.
+    ("POST", "/assembly/physical/check"),
+    ("POST", "/assembly/physical/export"),
     ("POST", "/parts/{part}/export"),
     ("POST", "/parts/{part}/drawing"),
     ("POST", "/parts/{part}/doc"),
@@ -155,6 +158,9 @@ KEY_REQUIRED_ROUTES: Final[tuple[tuple[str, str], ...]] = (
 #: Key-required routes with **no tool behind them** (§19 item 7). Their recorded
 #: outcome is the response body itself, keyed by route identity.
 NON_TOOL_KEY_ROUTES: Final[tuple[tuple[str, str], ...]] = (
+    ("POST", "/assembly/physical/check"),
+    ("POST", "/assembly/physical/export"),
+    ("POST", "/files"),
     ("POST", "/project/config/dfm"),
     ("POST", "/git/tag"),
     ("PUT", "/providers/specs"),
@@ -277,7 +283,7 @@ def validate_key(header: str | None, *, method: str, template: str) -> str | Non
     if _uuid7_timestamp(key) is None:
         raise RestKeyError(
             "idempotency_key_malformed",
-            f"Idempotency-Key {key!r} is not a UUIDv7",
+            "Idempotency-Key must be a UUIDv7",    # never reflect untrusted header bytes
         )
     return key
 
@@ -388,9 +394,13 @@ class RestLedger:
       it is recorded under is the route identity's, not a tool's.
 
     A row claimed but never committed (a crash, or a refusal raised mid-flight)
-    does not block a retry: for a tool-backed route the durable mutation
-    authority is the core WAL keyed by the invocation id, and for a non-tool
-    route there was no durable effect to protect. The ladder claim is made under
+    does not block an *explicit* retry: tool-backed routes have the core WAL
+    keyed by the invocation id. For `/files`, admission can precede this receipt;
+    an identical same-key replay rechecks the already registered bytes/units
+    through the core registry's no-op path, then commits the missing receipt.
+    The UI must keep that result UNKNOWN until the operator requests replay;
+    other non-tool operations retain their own existing recovery contracts.
+    The ladder claim is made under
     a **namespaced** raw id (:data:`_RAW_ID_PREFIX`) distinct from the
     ``Invocation.op_id`` a tool-backed route hands to dispatch, so the REST claim
     and the core WAL claim are two rows and neither shadows the other — a single
@@ -430,6 +440,58 @@ class RestLedger:
         if row is None:
             return None
         return Replayed(op_id=op_id, response=json.loads(str(row["response"])))
+
+    def begin_capture(self, op_id: str, digest: str, *, key: str) -> Replayed | None:
+        """Reserve capture intent in the existing ledger BEFORE publication.
+
+        Unlike export, capture has no recoverable outcome WAL. A missing final
+        receipt therefore means UNKNOWN, never permission to execute again.
+        INSERT OR IGNORE arbitrates concurrent apps using the durable project
+        database; only its winner may enter capture. No current-pointer inference.
+        A crash even before the effect may conservatively leave UNKNOWN.
+        """
+        # Pre-repair serves used a bearer-scoped namespace. Retain those
+        # claims across bearer rotation too, including claims with NO receipt.
+        # Multiple legacy outcomes are ambiguous: do not select today's pointer
+        # or silently choose one. Mixed old/new writer processes are unsupported.
+        with self._store.db.reading() as conn:
+            legacy = conn.execute(
+                "SELECT raw_id FROM operations WHERE raw_id LIKE ?",
+                (f"rest-key|web:%|rest-nontool:/assembly/physical/check:{key}|0|rest",),
+            ).fetchall()
+        if legacy:
+            outcomes = [self.begin(str(row["raw_id"]).removeprefix(_RAW_ID_PREFIX), digest, key=key)
+                        for row in legacy]
+            if len(outcomes) == 1 and outcomes[0] is not None:
+                return outcomes[0]
+            raise RestKeyError(
+                "capture_outcome_unknown",
+                "A prior capture claim exists without one provable original receipt. "
+                "This key will not execute again; inspect current/history.", key=key,
+            )
+        recorded = self.begin(op_id, digest, key=key)
+        if recorded is None:
+            pending = {"status": "unknown", "reason": "capture_outcome_unknown"}
+            with self._store.db.transaction() as conn:
+                inserted = conn.execute(
+                    f"INSERT OR IGNORE INTO {_TABLE}(op_id, payload_hash, response, created_at) "
+                    "VALUES(?, ?, ?, ?)",
+                    (op_id, digest, json.dumps(pending), time.time()),
+                ).rowcount
+                row = conn.execute(
+                    f"SELECT response FROM {_TABLE} WHERE op_id = ?", (op_id,)
+                ).fetchone()
+            if inserted == 1:
+                return None
+            recorded = Replayed(op_id=op_id, response=json.loads(str(row["response"])))
+        if recorded.response.get("reason") == "capture_outcome_unknown":
+            raise RestKeyError(
+                "capture_outcome_unknown",
+                "Capture outcome is UNKNOWN or still in progress. This key will not execute "
+                "again. Inspect current/history; any new capture must be a distinct explicit intent.",
+                key=key,
+            )
+        return recorded
 
     def commit(self, op_id: str, digest: str, response: Any) -> None:
         """Record the exact body returned for ``op_id`` (idempotently)."""

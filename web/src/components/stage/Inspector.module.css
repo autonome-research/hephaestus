@@ -60,3 +60,16 @@
   display: grid;
   grid-template-rows: minmax(0, 1fr);
 }
+
+/* CHECKS contains two independent readouts. The drawer owns their vertical
+   scroll; neither readout may compete for the single fixed grid row. */
+.content[data-inspector-panel="checks"],
+.content[data-inspector-panel="provenance"] {
+  display: block;
+}
+.content[data-inspector-panel="checks"] > * {
+  min-height: max-content;
+}
+.content[data-inspector-panel="checks"] > * > *:last-child {
+  overflow: visible;
+}

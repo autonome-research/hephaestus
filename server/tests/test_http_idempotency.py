@@ -34,6 +34,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from hephaestus.core.cli_import import AdmissionIndex
+from hephaestus.core.project_store.references import ReferenceRegistry
 from hephaestus.http.idempotency import (
     FRESHNESS_SKEW_S,
     KEY_REQUIRED_ROUTES,
@@ -46,6 +48,12 @@ from hephaestus.testing.workspace import Workspace, uuid7, workspace
 #: actually mutate if it were allowed to execute. A body that could not mutate
 #: would make "no execution" unfalsifiable.
 KEY_REQUIRED_CASES: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {
+    ("POST", "/files"): ("/files", {}),  # _key_request sends actual binary bytes/metadata
+    # An executable catalog registration, not an invalid empty body: every
+    # key-ladder rung must reach the key gate before any provider mutation.
+    ("POST", "/providers/register"): (
+        "/providers/register", {"provider_id": "anthropic", "auth_type": "api_key"},
+    ),
     ("PUT", "/parts/{part}/script"): (
         "/parts/widget/script",
         {"script": "part.geometry = Box(1.0, 1.0, 1.0)\n", "expected_hash": "sha256:0" * 1},
@@ -68,6 +76,8 @@ KEY_REQUIRED_CASES: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {
     # ref's resolvability is irrelevant here and its *presence* is what §22.5
     # requires of any admitted body. A ref that resolved would make these cases
     # depend on a build, which is a different test's subject.
+    ("POST", "/assembly/physical/check"): ("/assembly/physical/check", {}),
+    ("POST", "/assembly/physical/export"): ("/assembly/physical/export", {}),
     ("POST", "/parts/{part}/export"): (
         "/parts/widget/export",
         {"artifact_ref": f"artifact:build:sha256:{'0' * 64}", "format": "step"},
@@ -133,15 +143,40 @@ def _providers_on_disk(web: Workspace) -> str:
     return path.read_text(encoding="utf-8") if path.is_file() else "(absent)"
 
 
-def _project_state(web: Workspace) -> tuple[str, bool, list[str], list[str], str]:
-    """Everything the key-required routes could change, as one comparable tuple."""
+def _evidence_files(root: Path) -> tuple[tuple[str, bytes], ...]:
+    """Actual installed bytes, not just rows: a write before registry commit counts."""
+    if not root.is_dir():
+        return ()
+    return tuple(sorted((p.name, p.read_bytes()) for p in root.iterdir() if p.is_file()))
+
+
+def _project_state(web: Workspace) -> tuple[Any, ...]:
+    """Every affected authority, including reference/import registry AND files."""
+    layout = web.runtime.layout
     return (
         _widget_script(web.root),
-        bool(web.runtime.layout.manifest.dfm_auto_run),
+        bool(layout.manifest.dfm_auto_run),
         sorted(p["content_hash"] for p in web.get("/parts").json()["parts"]),
         _exports_on_disk(web),
         _providers_on_disk(web),
+        ReferenceRegistry(layout, web.runtime.store).state(),
+        AdmissionIndex(layout, web.runtime.store).state(),
+        _evidence_files(layout.references_dir),
+        _evidence_files(layout.imports_dir),
     )
+
+
+def _key_request(web: Workspace, method: str, template: str, path: str,
+                 body: dict[str, Any], *, key: str | None = None) -> Any:
+    if template == "/files":
+        # A valid request must pass the binary metadata gate before freshness.
+        headers = {"Authorization": f"Bearer {web.runtime.token}",
+                   "Content-Type": "application/octet-stream",
+                   "X-Heph-Filename": "ladder.txt", "X-Heph-Kind": "reference"}
+        if key is not None:
+            headers["Idempotency-Key"] = key
+        return web.client.post("/api/v1/files", content=b"synthetic ladder evidence\n", headers=headers)
+    return web.request(method, path, json=body, key=key)
 
 
 def test_the_key_required_table_is_the_routes_the_spec_enumerates() -> None:
@@ -181,9 +216,13 @@ def test_the_key_required_table_is_the_routes_the_spec_enumerates() -> None:
     # key space, the same recorded-outcome ledger. It is a *config* write with
     # no tool behind it, which is precisely what that extension is for.
     assert set(NON_TOOL_KEY_ROUTES) == {
+        ("POST", "/assembly/physical/check"),
+        ("POST", "/assembly/physical/export"),
         ("POST", "/project/config/dfm"),
         ("POST", "/git/tag"),
         ("PUT", "/providers/specs"),
+        ("POST", "/providers/register"),
+        ("POST", "/files"),
     }
     assert set(NON_TOOL_KEY_ROUTES) < set(KEY_REQUIRED_ROUTES)
 
@@ -200,7 +239,7 @@ def test_a_missing_key_is_refused_with_no_execution(tmp_path: Path, route: tuple
     path, body = KEY_REQUIRED_CASES[(method, template)]
     with workspace(tmp_path / "proj") as web:
         before = _project_state(web)
-        response = web.request(method, path, json=body)
+        response = _key_request(web, method, template, path, body)
         after = _project_state(web)
     assert response.status_code == 400
     assert response.json()["reason"] == "idempotency_key_required"
@@ -216,7 +255,7 @@ def test_a_malformed_key_is_refused_with_no_execution(
     path, body = KEY_REQUIRED_CASES[(method, template)]
     with workspace(tmp_path / "proj") as web:
         before = _project_state(web)
-        response = web.request(method, path, json=body, key="0123-not-a-uuid7")
+        response = _key_request(web, method, template, path, body, key="0123-not-a-uuid7")
         after = _project_state(web)
     assert response.status_code == 400
     assert response.json()["reason"] == "idempotency_key_malformed"
@@ -238,7 +277,7 @@ def test_a_stale_first_sight_key_is_key_timestamp_skew_with_no_execution(
     stale = uuid7(time.time() - FRESHNESS_SKEW_S - 60.0)
     with workspace(tmp_path / "proj") as web:
         before = _project_state(web)
-        response = web.request(method, path, json=body, key=stale)
+        response = _key_request(web, method, template, path, body, key=stale)
         after = _project_state(web)
     assert response.status_code == 409
     assert response.json()["reason"] == "key_timestamp_skew"

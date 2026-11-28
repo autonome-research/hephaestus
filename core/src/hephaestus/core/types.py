@@ -728,12 +728,14 @@ class CheckReport:
     #: in the run touched ``m.at_pose``/``m.sweep``.
     motion_generations: Mapping[str, int] | None = None
     checks: Mapping[str, CheckResult] = field(default_factory=dict[str, "CheckResult"])
+    input_identity: str | None = None
 
     def to_json(self) -> dict[str, JSONValue]:
         return {
             "scope": self.scope,
             "part": self.part,
             "project": self.project,
+            "input_identity": self.input_identity,
             "check_set_generation": self.check_set_generation,
             "check_bundle_ref": self.check_bundle_ref,
             "file_hashes": dict(self.file_hashes),
@@ -774,6 +776,7 @@ class CheckReport:
         scope: CheckScope = "project" if raw_scope == "project" else "part"
         return cls(
             part=_opt_str(data, "part"),
+            input_identity=_opt_str(data, "input_identity"),
             check_set_generation=_req(data, "check_set_generation", int),
             check_bundle_ref=_req(data, "check_bundle_ref", str),
             file_hashes=_str_map(data, "file_hashes"),

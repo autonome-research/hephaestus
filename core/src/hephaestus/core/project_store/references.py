@@ -395,10 +395,8 @@ class ReferenceRegistry:
             mime_type=mime_type,
             source=path.name,
             extractor=extractor,
+            _copy=True,
         )
-        destination = self._reference_path(target_name)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(data)
         return entry
 
     def add_bytes(
@@ -409,6 +407,7 @@ class ReferenceRegistry:
         mime_type: str | None = None,
         source: str | None = None,
         extractor: TextExtractor | None = None,
+        _copy: bool = False,
     ) -> ReferenceEntry:
         """Register payload bytes under ``name`` (upsert), advancing a generation.
 
@@ -451,16 +450,13 @@ class ReferenceRegistry:
             pages=pages,
             text_blob=text_blob,
         )
-        self._publish(lambda current: _upsert(current, entry))
+        self._publish(lambda current: _upsert(current, entry), copy_entry=entry if _copy else None)
         return entry
 
     def remove(self, name: str) -> ReferenceEntry:
         """Deregister ``name`` and delete its ``references/`` copy."""
         entry = self.get(name)
-        self._publish(lambda current: tuple(e for e in current if e.name != name))
-        path = self._reference_path(name)
-        if path.is_file():
-            path.unlink()
+        self._publish(lambda current: tuple(e for e in current if e.name != name), remove_copy=name)
         return entry
 
     def seed_directory(
@@ -495,6 +491,9 @@ class ReferenceRegistry:
     def _publish(
         self,
         apply: _Apply,
+        *,
+        copy_entry: ReferenceEntry | None = None,
+        remove_copy: str | None = None,
     ) -> ReferenceState:
         """Publish one new immutable generation under the project-config lock."""
         locks = LockManager(self._store)
@@ -508,6 +507,12 @@ class ReferenceRegistry:
             )
             new_blob = self._store.blobs.put(canonical_json(candidate.document()).encode("utf-8"))
             self._store.gc.pin(new_blob)
+            if copy_entry is not None:
+                destination = self._reference_path(copy_entry.name)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(self._store.blobs.get(copy_entry.blob))
+            if remove_copy is not None:
+                self._reference_path(remove_copy).unlink(missing_ok=True)
             self._store.blobs.cas_swap(REFERENCES_POINTER, current.blob, new_blob)
             return replace(candidate, blob=new_blob)
 

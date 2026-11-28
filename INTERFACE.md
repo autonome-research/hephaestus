@@ -5002,7 +5002,7 @@ On §7.2's precedent, stated as a component contract because the e2e addresses i
       data-session-id="sess-…"
       data-profile="orchestrator"
       data-composer-state="idle | sending | running | disabled"
-      data-disabled-reason="agent_unavailable | run_in_flight | no_session | null"
+      data-disabled-reason="agent_unavailable | run_in_flight | no_session | history_unavailable | runtime_unavailable | unknown_session | images_unsupported | null"
       data-cancel-state="available | unavailable"
       data-send-state="ok | unknown">
   <ul data-context-chips>
@@ -5019,6 +5019,35 @@ On §7.2's precedent, stated as a component contract because the e2e addresses i
 a `data-source`, because no chip is a fact (§4.6); a chip that ever renders a
 measured value is a `heph/no-derived-fact` failure, and the rule already in §1
 catches it without extension.
+
+**Amendment — authoritative refusals and held images.** The closed disabled
+vocabulary also includes `history_unavailable` (transcript read failed),
+`runtime_unavailable` (selected-session runtime unavailable), `unknown_session`
+(selected session not known), and `images_unsupported` (this draft holds images
+that the prompt transport cannot send). These are Send refusals, not reasons to
+lose or freeze the draft. The typing/Send partition is:
+
+| `data-disabled-reason` | Textarea editable | Send | Meaning |
+| --- | --- | --- | --- |
+| `agent_unavailable` | no | blocked | No usable agent runtime. |
+| `run_in_flight` | yes | blocked | An authoritative run is active. |
+| `no_session` | yes | create | Explicit Send creates the destination (§7A.2). |
+| `history_unavailable` | yes | blocked | The transcript could not be read. |
+| `runtime_unavailable` | yes | blocked | The selected-session runtime is unavailable. |
+| `unknown_session` | yes | blocked | The selected session is unknown. |
+| `images_unsupported` | yes | blocked | Remove every held image before sending text. |
+| `null` | yes | allowed | No named refusal. |
+
+`create` and `allowed` remain subject to nonempty text, no pending send,
+current turn admission, and model/session authority; neither is an
+unconditional Send permission. Click, Enter and form submit share the same
+gate. Held images veto Send **even with no selected session**: neither session
+creation nor prompt submission is allowed until every image is removed.
+`agent_unavailable`, a selected-session prompt block (including history,
+runtime or unknown-session refusals), and an active run take precedence over
+the image reason; the image reason takes precedence over `no_session`.
+Disconnected transport alone is not a new disabled reason. This amendment
+adds no image transport or new session route.
 
 **AMENDED 2026-09-01 (§0.2b) — the resting composer is an input and one button.**
 Every attribute in the block above is **unchanged and still unconditionally

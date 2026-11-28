@@ -37,8 +37,11 @@
 // clean-room fixture, so §3.14 puts its distinctness assertion in a COMPONENT
 // test rather than in Playwright, where it would have nothing to render.
 
+import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { ChecksDocument } from "../../api/types";
-import { useChecks } from "../../api/queries";
+import { WorkspaceError } from "../../api/client";
+import { keys, useChecks, useCheckInputs, useVerifiedBuild } from "../../api/queries";
 import { copy } from "../../copy";
 import {
   Badge,
@@ -63,6 +66,38 @@ const BADGE_STATUS: Readonly<Record<string, BadgeStatus>> = {
   error: "error",
   not_run: "not_run",
 };
+
+// A scan predicate's measured record is supplied by core's scan_diff, not
+// calculated in the browser. Never turn a missing direction into a zero or
+// promote a sampled distance into a fit/clinical verdict.
+function ScanMeasurement({ measured }: { readonly measured: unknown }): React.JSX.Element | null {
+  if (typeof measured !== "object" || measured === null || Array.isArray(measured)) return null;
+  const row = measured as Record<string, unknown>;
+  if (typeof row.scan_to_part_mean_mm !== "number" ||
+      typeof row.scan_to_part_max_mm !== "number" ||
+      typeof row.part_artifact_ref !== "string" ||
+      typeof row.scan_canonical_hash !== "string") return null;
+  const fields = [
+    ["scan → part mean (mm)", "scan_to_part_mean_mm"],
+    ["scan → part max (mm)", "scan_to_part_max_mm"],
+    ["part → scan mean (mm)", "part_to_scan_mean_mm"],
+    ["part → scan max (mm)", "part_to_scan_max_mm"],
+    ["part → scan upper bound (mm)", "part_to_scan_upper_bound_mm"],
+    ["scan samples", "scan_samples"], ["part samples", "part_samples"],
+    ["part → scan method", "part_to_scan_method"],
+    ["part → scan bias", "part_to_scan_bias"],
+    ["part → scan refusal", "part_to_scan_refusal"],
+    ["alignment", "align"], ["declared transform", "declared_transform"],
+    ["scan canonical hash", "scan_canonical_hash"],
+    ["built part artifact", "part_artifact_ref"],
+  ] as const;
+  return <div data-scan-measurement="sampled" className={styles["measuredFacts"]}>
+    <p>Sampled synthetic shape similarity only — not a clinical fit, continuous surface, load-bearing or manufacturing check. Source file units and orientation must be declared separately. A mirror is authored geometry, not rigid alignment.</p>
+    {fields.map(([label, field]) => <div key={field} data-scan-field={field}>
+      {label}: <Fact source="checks.report.checks[].measured" value={row[field] === undefined ? "unverified" : JSON.stringify(row[field])} mono />
+    </div>)}
+  </div>;
+}
 
 export interface ChecksViewProps {
   readonly checks: ChecksDocument;
@@ -119,6 +154,7 @@ export function ChecksView({ checks }: ChecksViewProps): React.JSX.Element {
                           shape={readMeasured(result.measured)}
                           raw={measuredText(result.measured)}
                         />
+                        <ScanMeasurement measured={result.measured} />
                       </span>
                     )}
                   </span>
@@ -164,15 +200,35 @@ export function ChecksView({ checks }: ChecksViewProps): React.JSX.Element {
 
 export function ChecksPanel(): React.JSX.Element {
   const part = useWorkspace((s) => s.part);
-  const checks = useChecks(part);
+  const { query: build, verified } = useVerifiedBuild(part);
+  const client = useQueryClient();
+  const buildRef = verified ? build.data?.artifact_ref ?? null : null;
+  const inputs = useCheckInputs();
+  const inputIdentity = inputs.identity;
+  const checks = useChecks(part, inputIdentity, buildRef !== null && inputs.verified);
+  // An edit can later be reverted to the same build ref. Its earlier report is
+  // not reusable once a stale/error read has been observed. In-flight reads
+  // belong to the old query and cannot promote their badges into this guard.
+  useEffect(() => {
+    if (part !== null && (build.data?.stale === true || build.isError)) {
+      client.removeQueries({ queryKey: keys.checks(part) });
+    }
+  }, [part, build.data?.stale, build.isError, client]);
 
   if (part === null) {
     return <EmptyState icon="cube" title={copy.inspector.noPartTitle} body={copy.inspector.selectPart} />;
   }
-  // A refused run is an answer with a name, and the panel shows the name. An
-  // empty badge list under a spinner would read as "this project has no checks".
-  if (checks.error !== null) return <RefusalBanner error={checks.error} />;
-  if (checks.data === undefined) {
+  // Never display cached passes while the live build is stale, unavailable,
+  // timed out, in flight or attached to another part. A held pin remains held;
+  // check badges are current-workspace evidence, not historical pin evidence.
+  if (!verified || buildRef === null || !inputs.verified || inputIdentity === null) {
+    return <PanelNote data-checks-freshness="unverified">Current checks unverified — project inputs unavailable or stale. Pinned history remains available.</PanelNote>;
+  }
+  // A refused run is an answer with a name, and the panel shows the name.
+  if (checks.error !== null) return checks.error instanceof WorkspaceError
+    ? <RefusalBanner error={checks.error} />
+    : <PanelNote data-checks-freshness="unverified">Current checks unverified — {checks.error.message}</PanelNote>;
+  if (checks.data === undefined || checks.data.report.input_identity !== inputIdentity) {
     return <PanelNote>{copy.absent.loading}</PanelNote>;
   }
   return <ChecksView checks={checks.data} />;

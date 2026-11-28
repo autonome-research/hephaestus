@@ -1292,6 +1292,33 @@ def _sim_child_run(conn: Any, spec: Mapping[str, Any]) -> None:  # pragma: no co
     conn.close()
 
 
+def _inline_contained_sim(spec: dict[str, Any], **_kwargs: Any) -> Any:
+    """Same native computation inside the manager-owned worker; no nested owner.
+
+    Controller deadline kills the whole cgroup. No pickle transport, guardian,
+    process group, numeric signal, child projection or disk program.
+    """
+    messages: list[tuple[str, Any]] = []
+
+    class Sink:
+        def send(self, value: tuple[str, Any]) -> None:
+            messages.append(value)
+
+        def close(self) -> None:
+            pass
+
+    try:
+        _sim_child_run(Sink(), spec)
+    except Exception:
+        return None, ("removal_boolean_failed", "native removal refused"), ()
+    ops = tuple(payload for kind, payload in messages if kind == "op")
+    terminal = [(kind, payload) for kind, payload in messages if kind != "op"]
+    if len(terminal) != 1:
+        return None, ("removal_boolean_failed", "native removal incomplete"), ops
+    kind, payload = terminal[0]
+    return (payload, None, ops) if kind == "full" else (None, payload, ops)
+
+
 def _bounded_sim(
     spec: dict[str, Any],
     *,
@@ -1590,6 +1617,7 @@ def _check_captured_setup(
     simulate: bool = True,
     raise_timeout: bool = False,
     progress: Callable[[ProgramStatus], None] | None = None,
+    _contained: bool = False,
 ) -> ProgramStatus:
     """Immutable computation only; never supplies current publication authority.
 
@@ -1741,6 +1769,10 @@ def _check_captured_setup(
             if "feeds" in fact
         ],
     }
+    # Program text never leaves RAM, including in a failed result or traceback.
+    import hashlib
+
+    records["program_sha256"] = hashlib.sha256(emit_program(program.move_list, post)).hexdigest()
     records["artifact_refs"] = dict(resolver.artifact_refs())
     records["input_refs"] = dict(resolver.input_refs)
     source_ref = resolved.wcs_artifact_ref
@@ -1864,7 +1896,8 @@ def _check_captured_setup(
                     if op_program.moves
                 ],
             }
-            record, sim_refusal, per_op = _bounded_sim(
+            simulate_fn = _inline_contained_sim if _contained else _bounded_sim
+            record, sim_refusal, per_op = simulate_fn(
                 spec,
                 setup_id=setup_id,
                 timeout_s=ceiling,
@@ -2061,6 +2094,9 @@ def _project(
     revision: int,
     *,
     request_id: str,
+    require_current: bool = False,
+    deadline: float | None = None,
+    on_commit: Callable[[], None] | None = None,
 ) -> tuple[ProgramStatus, ...]:
     """Record one full run onto the program-status projection (§11 item 26)."""
     from hephaestus.core.cam_epoch import native_integrity, stale_epoch
@@ -2088,11 +2124,27 @@ def _project(
     layout = resolver.layout
     refs = resolver.input_refs if isinstance(resolver, _PinnedResolver) else {}
     native = native_integrity(store, refs)
+    native_toolchain = None
+    if statuses and statuses[0].records.get("native_aggregate_only") is True:
+        from hephaestus.core.native_cam_public import audited_toolchain
+
+        try:
+            native_toolchain = audited_toolchain()  # bounded closure reads before locks
+            if native_toolchain != statuses[0].records.get("native_toolchain"):
+                raise ValueError("native toolchain identity changed")
+        except Exception:
+            native_toolchain = None
+            native = type(native)(
+                tuple(sorted({*native.stale, "native_toolchain_unavailable"})),
+                native.signatures,
+            )
     with (
         locks.holding(PROJECT_CONFIG_LOCK),
         locks.holding(*(part_lock(name) for name in sorted(layout.part_names()))),
     ):
-        stale = set(stale_epoch(layout, store, refs, native=native))
+        stale = set(
+            stale_epoch(layout, store, refs, native=native, native_toolchain=native_toolchain)
+        )
         try:
             active = {entry.id for entry in cam.setups.state().active}
         except Exception:
@@ -2101,6 +2153,10 @@ def _project(
         reported = {status.setup_id for status in statuses}
         if active != reported:
             stale.update(("declarations:setup", "declarations"))
+        if require_current and (stale or (deadline is not None and time.monotonic() >= deadline)):
+            # A completed native job is historical evidence, not authority to
+            # replace the current projection after epoch drift or expiry.
+            return statuses
         projections.record_program(
             ProgramProjection(
                 statuses_blob=blob,
@@ -2114,6 +2170,8 @@ def _project(
                 completion_blob=completion_blob,
             )
         )
+        if on_commit is not None:
+            on_commit()
     return statuses
 
 
@@ -2407,6 +2465,14 @@ def _timeout_status(
 
 
 def _run_cam_request(request: dict[str, Any], *, timeout_s: float) -> Any:
+    """All public native checks share the detached controller and host authority."""
+    from hephaestus.core.native_cam_public import run_request
+
+    return run_request(request, timeout_s=timeout_s)
+
+
+def _legacy_run_cam_request(request: dict[str, Any], *, timeout_s: float) -> Any:
+    # Migration preimage retained; no feature caller routes here.
     from hephaestus.core.executor.bounded_pass import run_bounded_pass
 
     deadline = time.monotonic() + timeout_s
@@ -2733,7 +2799,7 @@ def check_program(
 
 
 def _capture(
-    layout: ProjectLayout, store: OpStore, scratch: Path
+    layout: ProjectLayout, store: OpStore, scratch: Path, *, native_strict: bool = False
 ) -> tuple[Mapping[str, CamLedgerState], _PinnedResolver, int, RegistrySet]:
     """Capture declarations and build/bundle identities under the writer lock.
 
@@ -2746,7 +2812,7 @@ def _capture(
     publisher = Publisher(layout, store)
     locks = LockManager(store)
     with locks.holding(PROJECT_CONFIG_LOCK):
-        input_refs, states, registries = capture(layout, store)
+        input_refs, states, registries = capture(layout, store, native_strict=native_strict)
         names = sorted(layout.part_names())
         with locks.holding(*(part_lock(name) for name in names)):
             projection = publisher.projections.state()

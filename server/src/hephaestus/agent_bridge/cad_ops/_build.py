@@ -39,7 +39,6 @@ from hephaestus.core.render.bundle import (
     SELECTION_PASS_KIND,
     SELECTION_PREVIEW_KIND,
 )
-from hephaestus.core.render.inspect import inspect_part, prepare_render_bundle
 from hephaestus.core.types import BuildFreshness, BuildResult, Metrics
 from opstore.types import JSONValue
 
@@ -374,6 +373,8 @@ class BuildOps(CadOpsState):
         focus: str | None = None,
     ) -> dict[str, Any]:
         """Render the part; return base64 image blocks, refs, legend and bundles."""
+        from hephaestus.core.render.inspect import inspect_part
+
         result = inspect_part(
             self._render_project(),
             name,
@@ -486,6 +487,8 @@ class BuildOps(CadOpsState):
         self, name: str, views: Sequence[str], artifact_ref: str | None
     ) -> dict[str, JSONValue]:
         """Stage 1 ``prepare_render_bundle`` for the ``query_snapshot`` child."""
+        from hephaestus.core.render.inspect import prepare_render_bundle
+
         return prepare_render_bundle(
             self._render_project(),
             name,

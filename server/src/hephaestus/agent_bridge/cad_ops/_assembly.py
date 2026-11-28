@@ -159,18 +159,35 @@ class AssemblyOps(CadOpsState):
         projected, and says so with ``partial: true``.
         """
         evaluator = self.assembly_evaluator()
-        try:
-            status = evaluator.evaluate(ids)
-        except AddressingError as exc:
-            # An unknown id is the constraint-set half of the same refusal a bad
-            # patch gets; reporting it as a part-addressing failure would name the
-            # wrong namespace.
-            raise CadOpError(
-                "unknown_constraint",
-                f"{exc.message} (declared: {', '.join(exc.candidates) or 'none'})",
-            ) from exc
         partial = ids is not None
+        physical = None
+        if not partial and (self.layout.root / "assembly.json").exists():
+            from hephaestus.core.physical_assembly import PhysicalAssembly
+
+            physical = PhysicalAssembly(self.layout, self._store).capture()
+            status = AssemblyStatus.from_json(
+                cast("Mapping[str, JSONValue]", physical["snapshot"]["checks"])
+            )
+        else:
+            try:
+                transforms = None
+                if (self.layout.root / "assembly.json").exists():
+                    from hephaestus.core.physical_assembly import PhysicalAssembly
+
+                    rack = PhysicalAssembly(self.layout, self._store)
+                    spec = rack.spec()
+                    rack.inputs(spec)
+                    transforms = {r["definition"]: rack.transform(r) for r in spec["instances"]}
+                    if len(transforms) != len(spec["instances"]):
+                        raise CadOpError("invalid_source", "ambiguous repeated part anchors")
+                status = evaluator.evaluate(ids, record=not partial, transforms=transforms)
+            except AddressingError as exc:
+                raise CadOpError(
+                    "unknown_constraint",
+                    f"{exc.message} (declared: {', '.join(exc.candidates) or 'none'})",
+                ) from exc
         return {
+            "physical_assembly": cast("JSONValue", physical),
             "status": "ok",
             "assembly": cast("JSONValue", status.to_json()),
             "artifact_ref": None if partial else evaluator.projected_ref(),
@@ -188,7 +205,13 @@ class AssemblyOps(CadOpsState):
         """
         evaluator = self.assembly_evaluator()
         status = evaluator.projected()
+        physical = None
+        if (self.layout.root / "assembly.json").exists():
+            from hephaestus.core.physical_assembly import PhysicalAssembly
+
+            physical = PhysicalAssembly(self.layout, self._store).current()
         return {
+            "physical_assembly": cast("JSONValue", physical),
             "status": "ok",
             "generation": state.generation,
             "artifact_ref": state.artifact_ref,

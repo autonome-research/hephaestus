@@ -443,11 +443,22 @@ class AdmissionIndex:
         """The recorded admission for ``name``, or ``None`` for a hand-copied file."""
         return self.state().by_name.get(name)
 
-    def record(self, admission: ImportAdmission) -> AdmissionState:
+    def record(
+        self, admission: ImportAdmission, *, data: bytes | None = None, redeclare: bool = False
+    ) -> AdmissionState:
         """Publish one new generation carrying ``admission`` (upsert by name)."""
         locks = LockManager(self._store)
         with locks.holding(PROJECT_CONFIG_LOCK):
             current = self.state()
+            if data is not None:
+                prior = current.by_name.get(admission.name)
+                if prior is not None and not redeclare:
+                    _refuse_contradictory_readmission(
+                        prior, digest=admission.sha256, units=admission.units
+                    )
+                write_import_copy(self.layout.imports_dir, admission.name, data)
+                if prior == admission:
+                    return current
             kept = tuple(entry for entry in current.entries if entry.name != admission.name)
             candidate = AdmissionState(
                 generation=current.generation + 1,
@@ -558,13 +569,13 @@ def _cmd_add(args: argparse.Namespace) -> int:
             # Nothing to conflict with means nothing changed: same bytes, same
             # unit, same name.
             readmitted = True
-        write_import_copy(layout.imports_dir, dest_name, data)
-        if not readmitted:
-            # An idempotent re-run advances no generation. The chain is the
-            # audit trail of what an operator *declared*, so a link that
-            # records "someone re-ran the same command" is noise in the one
-            # place a reader goes to ask when a unit last changed.
-            index.record(ImportAdmission(name=dest_name, kind=kind, sha256=digest, units=units))
+        # Bytes and admission pointer share the publication boundary. Revalidate
+        # redeclaration under that lease, not only at the earlier CLI read.
+        index.record(
+            ImportAdmission(name=dest_name, kind=kind, sha256=digest, units=units),
+            data=data,
+            redeclare=redeclare,
+        )
         if prior is not None and redeclare and prior.sha256 != digest:
             # INGEST.md §1: a replaced imports/ file is a changed build input,
             # so its importers go stale now rather than at the next build.

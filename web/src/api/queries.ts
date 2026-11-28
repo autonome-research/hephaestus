@@ -21,6 +21,7 @@
 // be the client deriving a fact one layer below the panel that renders it (§1),
 // and it would put the `<Fact source="…">` paths out of step with the wire.
 
+import { useEffect, useState } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { apiJson } from "./client";
 import { fetchExports, type ExportsDocument } from "./exports";
@@ -28,6 +29,7 @@ import { loadProviders, type ProvidersDocument } from "./providers";
 import type {
   ArtifactMetaDocument,
   BuildDocument,
+  CamStatusDocument,
   ChecksDocument,
   DfmDocument,
   ParamsDocument,
@@ -52,6 +54,8 @@ export const keys = {
   params: (part: string) => ["parts", part, "params"] as const,
   properties: (part: string) => ["parts", part, "properties"] as const,
   checks: (part: string) => ["parts", part, "checks"] as const,
+  /** Project-scoped recorded CAM projection; deliberately separate from `checks`. */
+  camStatus: () => ["cam", "status"] as const,
   dfm: (part: string) => ["parts", part, "dfm"] as const,
   exports: (part: string) => ["parts", part, "exports"] as const,
   gitStatus: () => ["git", "status"] as const,
@@ -141,7 +145,30 @@ export function useBuild(
     queryFn: () => apiJson<BuildDocument>(`/parts/${encodeURIComponent(part ?? "")}/build`),
     enabled: enabled && part !== null,
     staleTime: PROJECT_STALE_MS,
+    // The route recomputes freshness from live inputs. External CLI edits do not
+    // emit browser events; poll only while a build has an observer.
+    refetchInterval: 5_000,
+    retry: false,
   });
+}
+
+/** A green current build requires a recent successful read, not cached success. */
+export function useVerifiedBuild(part: string | null): {
+  readonly query: UseQueryResult<BuildDocument, Error>;
+  readonly verified: boolean;
+} {
+  const query = useBuild(part);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(interval);
+  }, []);
+  return {
+    query,
+    verified: part !== null && query.isSuccess && !query.isFetching &&
+      query.data?.status === "ok" && query.data.stale === false &&
+      now - query.dataUpdatedAt < 8_000,
+  };
 }
 
 /** `GET /parts/{part}/params` — the §10 slider projection. */
@@ -205,13 +232,68 @@ export function useProperties(part: string | null): UseQueryResult<PropertiesDoc
  * a window regaining focus is not a reason to re-run the checks — and it never
  * retries, because a refused run is an answer the panel must show by name.
  */
-export function useChecks(part: string | null): UseQueryResult<ChecksDocument, Error> {
+export function useCheckInputs() {
+  const query = useQuery({
+    queryKey: ["checks", "inputs"],
+    queryFn: async ({ signal }) => {
+      const startedAt = Date.now();
+      const inputs = await apiJson<{ identity: string; fresh: boolean }>("/checks/inputs", {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(4_000)]),
+      });
+      return { ...inputs, startedAt };
+    },
+    staleTime: 5_000,
+    refetchInterval: 5_000,
+    retry: false,
+  });
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(interval);
+  }, []);
+  return {
+    // Retain the key during a verification poll/error. Eligibility is separate:
+    // losing eligibility must hide badges, not cancel and restart expensive
+    // geometry every five seconds when a report is slower than the cheap read.
+    identity: query.data?.identity ?? null,
+    verified: query.isSuccess && !query.isFetching && query.data.fresh === true &&
+      now - query.data.startedAt < 8_000,
+  };
+}
+
+export function useChecks(part: string | null, inputIdentity: string | null = null, enabled = true): UseQueryResult<ChecksDocument, Error> {
   return useQuery({
-    queryKey: keys.checks(part ?? ""),
-    queryFn: () => apiJson<ChecksDocument>(`/parts/${encodeURIComponent(part ?? "")}/checks`),
-    enabled: part !== null,
+    // Full server input identity, never the selected part's artifact alone.
+    queryKey: [...keys.checks(part ?? ""), inputIdentity],
+    queryFn: async ({ signal }) => {
+      const report = await apiJson<ChecksDocument>(`/parts/${encodeURIComponent(part ?? "")}/checks`, { signal });
+      if (report.report.input_identity !== inputIdentity) throw new Error("Project check inputs changed during read");
+      return report;
+    },
+    enabled: enabled && part !== null && inputIdentity !== null,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
+    retry: false,
+  });
+}
+
+/**
+ * `GET /cam/status` — the recorded CAM projection (backend `cam_projection.py`).
+ *
+ * Read-only and cheap: the route never launches a check or native job, so the
+ * project-state staleness applies. Poll only while observed to detect external
+ * native publication, source edits and census drift without a manual reload;
+ * project-lifetime turn refresh also invalidates this key immediately. Never
+ * retried: a refused read is an answer the panel must show by name, and this
+ * slice adds no run/retry control — the endpoint cannot report a current
+ * verified clean result regardless.
+ */
+export function useCamStatus(): UseQueryResult<CamStatusDocument, Error> {
+  return useQuery({
+    queryKey: keys.camStatus(),
+    queryFn: () => apiJson<CamStatusDocument>("/cam/status"),
+    staleTime: PROJECT_STALE_MS,
+    refetchInterval: 10_000,
     retry: false,
   });
 }

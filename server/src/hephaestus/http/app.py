@@ -39,8 +39,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from hashlib import sha256
 from itertools import count
 from typing import Any, Final, cast
 
@@ -60,17 +62,28 @@ from hephaestus.agent_bridge.project_projections import (
 )
 from hephaestus.agent_bridge.serve_record import WORKSPACE_API_PREFIX
 from hephaestus.agent_bridge.supervisor import SupervisorError
+from hephaestus.agent_bridge.turn_control import (
+    DEFAULT_DFM_MODE, DEFAULT_INTERACTION_MODE, DEFAULT_THINKING_LEVEL,
+    dfm_mode, interaction_mode, thinking_level,
+)
 from hephaestus.contract import toolgen
 from hephaestus.contract.tools_decl import READ_ARTIFACT_PAGE_MAX, TOOLS_BY_NAME
 from hephaestus.core.checks.report import project_check_report
+from hephaestus.core.checks.inputs import project_check_inputs
 from hephaestus.core.errors import HephaestusError
+from hephaestus.core.file_admission import (
+    FILE_MAX_BYTES,
+    AdmissionConflict,
+    AdmissionRefusal,
+    admit_file,
+)
 from hephaestus.core.types import BuildFreshness, BuildResult
 from hephaestus.mcp.validate import SchemaError, normalize_arguments
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.middleware.errors import ServerErrorMiddleware
 from starlette.middleware.exceptions import ExceptionMiddleware
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import BaseRoute, Route, WebSocketRoute
 from starlette.types import ASGIApp
@@ -93,6 +106,7 @@ from .artifacts import (
     artifact_text_page,
     mime_for_kind,
 )
+from .cam_projection import cam_status_projection
 from .context import compose_context, parse_envelope
 from .errors import (
     HttpRefusal,
@@ -158,7 +172,8 @@ API_PREFIX: Final[str] = WORKSPACE_API_PREFIX
 #: against the canonical schema, and a second gate here would be a second table.
 _PREVIEW_MEMBERS: Final[frozenset[str]] = frozenset({"context"})
 _PROMPT_MEMBERS: Final[frozenset[str]] = frozenset(
-    {"text", "run_id", "context", "include_events", "expected_model_revision"}
+    {"text", "run_id", "context", "include_events", "expected_model_revision",
+     "interaction_mode", "dfm_mode", "thinking_level"}
 )
 _ANSWER_MEMBERS: Final[frozenset[str]] = frozenset({"question_id", "answer"})
 _SESSION_CREATE_MEMBERS: Final[frozenset[str]] = frozenset(
@@ -203,9 +218,15 @@ ROUTE_TABLE: Final[tuple[tuple[str, str], ...]] = (
     ("GET", "/parts/{part}/build"),
     ("GET", "/parts/{part}/properties"),
     ("GET", "/parts/{part}/checks"),
+    ("GET", "/parts/{part}/scan-comparison"),
     ("GET", "/parts/{part}/params"),
     ("GET", "/parts/{part}/dfm"),
     ("GET", "/checks"),
+    ("GET", "/checks/inputs"),
+    ("GET", "/cam/status"),
+    ("GET", "/assembly/physical"),
+    ("GET", "/assembly/physical/exports"),
+    ("GET", "/assembly/physical/snapshots/{ref}"),
     # Artifacts
     ("GET", "/artifacts/{ref}/meta"),
     ("GET", "/artifacts/{ref}/text"),
@@ -238,6 +259,7 @@ ROUTE_TABLE: Final[tuple[tuple[str, str], ...]] = (
     ("POST", "/parts/{part}/build"),
     ("POST", "/parts/{part}/dfm"),
     ("POST", "/project/config/dfm"),
+    ("POST", "/files"),  # explicit operator-selected raw binary; never a model tool
     ("POST", "/git/tag"),
     # Egress, the writing half (§22.2, §22.3). Three keyed mutations that return
     # a result document and **no bytes**: collapsing production and download into
@@ -245,6 +267,8 @@ ROUTE_TABLE: Final[tuple[tuple[str, str], ...]] = (
     # would put a multi-megabyte binary where §2.4's refusal payload has to fit,
     # and would make "the export failed" and "the transfer failed" the same
     # event. Two steps, two failures, two error messages.
+    ("POST", "/assembly/physical/check"),
+    ("POST", "/assembly/physical/export"),
     ("POST", "/parts/{part}/export"),
     ("POST", "/parts/{part}/drawing"),
     ("POST", "/parts/{part}/doc"),
@@ -676,6 +700,7 @@ class _Api:
         template: str,
         body: dict[str, Any],
         operation: Callable[[], dict[str, Any]],
+        reserve_capture: bool = False,
     ) -> Response:
         """The §19-item-7 half: a keyed mutation with **no tool behind it**.
 
@@ -691,9 +716,12 @@ class _Api:
         digest = rest_payload_hash(
             project=str(self.runtime.root), method=method, template=template, body=body
         )
-        session = self.runtime.dispatch_principal().session_id
+        # Capture recovery must survive normal serve bearer rotation. Authority
+        # is the authenticated project/keyring + route/key, not the serve token.
+        session = "project-physical-capture" if reserve_capture else self.runtime.dispatch_principal().session_id
         op_id = f"{session}|rest-nontool:{template}:{key}|0|rest"
-        recorded = await asyncio.to_thread(self.runtime.ledger.begin, op_id, digest, key=key)
+        begin = self.runtime.ledger.begin_capture if reserve_capture else self.runtime.ledger.begin
+        recorded = await asyncio.to_thread(begin, op_id, digest, key=key)
         if recorded is not None:
             return _replayed(recorded.response)
         result = await asyncio.to_thread(operation)
@@ -838,6 +866,7 @@ def build_app(runtime: WorkspaceRuntime) -> Starlette:
     # marker; per-provider locks coalesce concurrent browser polls.
     finalized_login_providers: set[str] = set()
     login_finalization_locks: dict[str, asyncio.Lock] = {}
+    file_admission_lock = asyncio.Lock()  # one bounded body + registration per workspace
 
     def guarded(
         handler: Callable[[Request], Awaitable[Response]],
@@ -910,6 +939,84 @@ def build_app(runtime: WorkspaceRuntime) -> Starlette:
 
         return wrapped
 
+    async def post_file(request: Request) -> Response:
+        # `guarded` has already checked the bearer before ANY body read.
+        template = "/files"
+        # Bound all request metadata, including unknown headers, before reading
+        # or allocating the binary body. ASGI server header limits vary.
+        raw_headers = request.scope["headers"]
+        if len(raw_headers) > 32 or sum(len(k) + len(v) for k, v in raw_headers) > 4096:
+            raise HttpRefusal(400, "invalid_params", "file request metadata exceeds limit")
+        for member in (
+            b"authorization", b"idempotency-key", b"x-heph-filename",
+            b"x-heph-kind", b"x-heph-units", b"content-type", b"content-length",
+        ):
+            if sum(k.lower() == member for k, _ in raw_headers) > 1:
+                raise HttpRefusal(400, "invalid_params", "duplicate file request metadata")
+        require_key(request.headers.get("idempotency-key"), method="POST", template=template)
+        if (request.query_params or request.headers.get("content-encoding")
+                or request.headers.get("content-type", "").lower() != "application/octet-stream"):
+            raise HttpRefusal(
+                400, "invalid_params", "binary content type and no query parameters required"
+            )
+        filename = request.headers.get("x-heph-filename", "")
+        category = request.headers.get("x-heph-kind", "")
+        units = request.headers.get("x-heph-units")
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", filename, re.ASCII)
+                or ".." in filename or category not in ("reference", "import")
+                or (units is not None and units not in ("mm", "cm", "m", "in"))):
+            raise HttpRefusal(400, "invalid_params", "invalid filename, category or units")
+        declared = request.headers.get("content-length")
+        if declared is not None:
+            try:
+                length = int(declared)
+            except ValueError as exc:
+                raise HttpRefusal(400, "invalid_params", "invalid length") from exc
+            if length < 0 or length > FILE_MAX_BYTES:
+                raise HttpRefusal(413, "request_too_large", "file exceeds 8388608-byte ceiling")
+        if file_admission_lock.locked():
+            raise HttpRefusal(409, "conflict", "file admission already in progress")
+        async with file_admission_lock:
+            chunks: list[bytes] = []
+            total = 0
+            try:
+                async for chunk in request.stream():
+                    total += len(chunk)
+                    if total > FILE_MAX_BYTES:
+                        raise HttpRefusal(
+                            413, "request_too_large", "file exceeds 8388608-byte ceiling"
+                        )
+                    chunks.append(chunk)
+            except ClientDisconnect as exc:
+                raise HttpRefusal(400, "invalid_params", "file transfer interrupted") from exc
+            data = b"".join(chunks)
+            if not data:
+                raise HttpRefusal(400, "invalid_params", "empty file")
+            digest = sha256(data).hexdigest()
+            body = {
+                "name": filename, "category": category, "units": units,
+                "sha256": f"sha256:{digest}",
+            }
+
+            def operation() -> dict[str, Any]:
+                try:
+                    return admit_file(
+                        runtime.layout, runtime.store, filename=filename,
+                        category=category, data=data, units=units,
+                    )
+                except AdmissionConflict as exc:
+                    raise HttpRefusal(409, "conflict", str(exc)) from exc
+                except AdmissionRefusal as exc:
+                    raise HttpRefusal(400, "invalid_params", str(exc)) from exc
+                except HephaestusError as exc:
+                    raise HttpRefusal(
+                        400, "invalid_params", "file content refused by core"
+                    ) from exc
+
+            return await api.keyed_non_tool(
+                request, template=template, body=body, operation=operation
+            )
+
     # -- read routes -------------------------------------------------------
 
     async def get_project(_: Request) -> Response:
@@ -964,20 +1071,92 @@ def build_app(runtime: WorkspaceRuntime) -> Starlette:
         # freshness comparison (audit-2026-09-04 B-5) costs one script hash on
         # top of the record read, which is what buys the route the right to say
         # `stale` instead of letting `current` be read as "up to date".
-        def _read() -> tuple[BuildResult | None, BuildFreshness | None, BuildResult | None]:
-            current = runtime.cad.current_build(part)
+        def _read() -> tuple[BuildResult | None, BuildFreshness | None, BuildResult | None, str | None]:
+            from hephaestus.http.scan_identity import scan_build_snapshot
+            current, freshness, identity = scan_build_snapshot(runtime, part)
             failure = runtime.cad.last_failure_build(part)
             if current is None:
-                return failure, None, None
-            freshness = runtime.cad.build_freshness(part)
-            return current, freshness, _failure_of_the_live_script(current, failure, freshness)
+                return failure, None, None, None
+            return current, freshness, _failure_of_the_live_script(current, failure, freshness), identity
 
-        result, freshness, failure = await asyncio.to_thread(_read)
-        return JSONResponse(build_projection(result, freshness, last_failure=failure))
+        result, freshness, failure, identity = await asyncio.to_thread(_read)
+        return JSONResponse({**build_projection(result, freshness, last_failure=failure),
+                             "build_input_identity": identity}, headers={"Cache-Control": "no-store"})
 
     async def get_properties(request: Request) -> Response:
         part = _part(request, runtime)
         return JSONResponse(await asyncio.to_thread(part_properties, runtime, part))
+
+    async def get_scan_comparison(request: Request) -> Response:
+        """Explicit read-only sampled scan comparison, never an automatic build/check.
+
+        The core comparator is the same authority as `heph scan check` and the
+        compare_to_scan tool. Both operands and build freshness are rechecked
+        after the bounded measurement: a late response cannot certify an edit.
+        This route supports only an operator-declared as-posed STL mesh; a
+        reflection belongs in authored geometry, not a rigid pose transform.
+        """
+        part = _part(request, runtime)
+        query = request.query_params
+        if (set(query) not in ({"scan", "units", "orientation"}, {"scan", "units", "orientation", "build_input_identity"})
+                or any(len(query.getlist(key)) != 1 for key in query)):
+            raise HttpRefusal(400, "scan_declaration_required", "declare scan, units and orientation explicitly")
+        scan, units, orientation = (query[key] for key in ("scan", "units", "orientation"))
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.stl", scan, re.ASCII)
+                or ".." in scan or units not in ("mm", "cm", "m", "in")
+                or orientation != "as_posed_declared"):
+            raise HttpRefusal(400, "scan_declaration_required", "STL filename, units and declared as-posed orientation are required; no inferred alignment")
+
+        def measure() -> dict[str, Any]:
+            from hephaestus.core.cli_import import AdmissionIndex
+            from hephaestus.core.project_store.publication import Publisher
+            from hephaestus.core.scan_compare import ProjectScanComparer
+
+            from hephaestus.http.scan_identity import comparison_contract, scan_build_snapshot
+
+            def current():
+                build, freshness, identity = scan_build_snapshot(runtime, part)
+                if build is None or freshness is None or not freshness.fresh or build.artifact_ref is None:
+                    raise HttpRefusal(409, "scan_build_unverified", "part build is missing or stale; explicitly rebuild")
+                return build, identity
+
+            before, identity = current()
+            if query.get("build_input_identity", identity) != identity:
+                raise HttpRefusal(409, "scan_inputs_changed", "requested build lease is no longer current; compare explicitly")
+            admission = AdmissionIndex(runtime.layout, runtime.store).get(scan)
+            if admission is None or admission.units != units:
+                raise HttpRefusal(400, "scan_units_mismatch", "scan units must match the registered declaration; no scale inference")
+            frozen_import = before.input_hashes.imports.get(scan)
+            if frozen_import is None:
+                raise HttpRefusal(400, "scan_not_build_input", "scan must be an explicitly declared input of the built part")
+            if admission.sha256 != frozen_import:
+                raise HttpRefusal(409, "scan_admission_mismatch", "built scan bytes differ from the admitted mesh; explicitly admit and compare again")
+            try:
+                comparison = ProjectScanComparer(runtime.layout, runtime.store).compare(
+                    part, f"scan:{scan}", units=units, align="as_posed", build=before
+                )
+            except Exception as exc:
+                # Refusals from the core engine retain their stable vocabulary;
+                # unexpected faults are not converted into a successful record.
+                from hephaestus.core.scan_compare import ScanRefusal, ScanTimeout
+                from hephaestus.geom.compare import ScanCompareError
+                if isinstance(exc, (ScanRefusal, ScanTimeout, ScanCompareError)):
+                    raise HttpRefusal(400, getattr(exc, "reason", "scan_timeout"), str(exc)) from exc
+                raise
+            after, after_identity = current()
+            if (identity != after_identity or before.artifact_ref != after.artifact_ref or
+                    before.input_hashes != after.input_hashes or
+                    AdmissionIndex(runtime.layout, runtime.store).get(scan) != admission or
+                    comparison.part_artifact_ref != after.artifact_ref or
+                    comparison.scan.sha256 != frozen_import or
+                    Publisher(runtime.layout, runtime.store).parts.read_import(scan, kind="mesh").content_hash != comparison.scan.sha256):
+                raise HttpRefusal(409, "scan_inputs_changed", "scan, authored source or build changed during comparison; recheck explicitly")
+            return {**comparison.to_json(), **comparison_contract(comparison, identity, orientation),
+                    "orientation_declaration": orientation,
+                    "build_inputs": before.input_hashes.to_json(),
+                    "scope": "Sampled cosmetic/research shape similarity only; not clinical fit, continuous surface, load-bearing or manufacturing safety"}
+
+        return JSONResponse(await asyncio.to_thread(measure), headers={"Cache-Control": "no-store"})
 
     async def get_part_checks(request: Request) -> Response:
         # §2.3: "the shared `heph check --json` serializer" — the SAME document
@@ -992,9 +1171,20 @@ def build_app(runtime: WorkspaceRuntime) -> Starlette:
         body["part"] = part
         return JSONResponse(body)
 
+    async def get_check_inputs(_: Request) -> Response:
+        inputs = await asyncio.to_thread(project_check_inputs, runtime.layout, runtime.store)
+        return JSONResponse({"identity": inputs.identity, "fresh": inputs.fresh})
+
     async def get_checks(_: Request) -> Response:
         report = await asyncio.to_thread(project_checks, runtime)
         return JSONResponse(checks_projection(report))
+
+    async def get_cam_status(_: Request) -> Response:
+        # Read a recorded full native projection only. Ordinary project checks
+        # are separate; GET must not dispatch check_program or publish evidence.
+        return JSONResponse(
+            await asyncio.to_thread(cam_status_projection, runtime.layout, runtime.store)
+        )
 
     async def get_params(request: Request) -> Response:
         part = _part(request, runtime)
@@ -1103,6 +1293,91 @@ def build_app(runtime: WorkspaceRuntime) -> Starlette:
         # The total is computed here because §1 puts numbers on the server side.
         part = _part(request, runtime)
         return JSONResponse(await asyncio.to_thread(exports_projection, runtime.store, part))
+
+    def physical():
+        from hephaestus.core.physical_assembly import PhysicalAssembly
+        return PhysicalAssembly(runtime.layout, runtime.store)
+
+    async def get_physical(_: Request) -> Response:
+        # No evaluation, tessellation, build, selection mint or publication on GET.
+        current = await asyncio.to_thread(lambda: physical().current())
+        return JSONResponse({"status": "ok", "state": "not_evaluated" if current is None else
+            ("stale" if current["stale"] else "current"), "current": current},
+            headers={"Cache-Control": "no-store"})
+
+    async def post_physical_check(request: Request) -> Response:
+        body = await _json_body(request)
+        def capture() -> dict[str, Any]:
+            if body:
+                raise HttpRefusal(400, "invalid_params", "physical check takes an empty body")
+            return {"status": "ok", **physical().capture()}
+        # Reserve before the effect; a receipt gap is persistent non-reexecuting UNKNOWN.
+        # Validate intent through the key ladder first so changed-body replay is 409.
+        return await api.keyed_non_tool(request, template="/assembly/physical/check",
+            body=body, operation=capture, reserve_capture=True)
+
+    async def get_physical_exports(_: Request) -> Response:
+        def project() -> dict[str, Any]:
+            history = exports_projection(runtime.store, "physical_assembly")
+            current = physical().current()
+            for row in history["exports"]:
+                snapshot_ref = row["extra"].get("snapshot_ref")
+                row["historical"] = (bool(row.get("historical"))
+                    or bool(row["extra"].get("historical_at_commit"))
+                    or bool(row["extra"].get("historical"))
+                    or current is None or bool(current["stale"])
+                    or current["artifact_ref"] != snapshot_ref)
+                row["snapshot_ref"] = snapshot_ref
+            return history
+        return JSONResponse(await asyncio.to_thread(project), headers={"Cache-Control": "no-store"})
+
+    async def get_physical_snapshot(request: Request) -> Response:
+        # A pinned historical source must be a committed package in THIS project
+        # (or the current pointer), never an arbitrary content-addressed blob.
+        from hephaestus.core.physical_assembly import KIND
+        from hephaestus.core.project_store.store import blob_hash_of_ref
+        ref = str(request.path_params["ref"])
+        current = await asyncio.to_thread(lambda: physical().current())
+        def snapshot() -> dict[str, Any]:
+            history = exports_projection(runtime.store, "physical_assembly")
+            allowed = (current is not None and current["artifact_ref"] == ref) or any(
+                row["extra"].get("snapshot_ref") == ref and row["source_artifact_ref"] == ref
+                for row in history["exports"])
+            if not allowed or not ref.startswith(f"artifact:{KIND}:sha256:"):
+                raise HttpRefusal(404, "unknown_artifact", "no physical snapshot in this project")
+            import json
+            frozen = json.loads(runtime.store.blobs.get(blob_hash_of_ref(ref)))
+            return {"status": "ok", "artifact_ref": ref, "snapshot": frozen,
+                "historical": current is None or current["artifact_ref"] != ref or bool(current["stale"])}
+        return JSONResponse(await asyncio.to_thread(snapshot), headers={"Cache-Control": "no-store"})
+
+    async def post_physical_export(request: Request) -> Response:
+        body = await _json_body(request)
+        if set(body) - {"artifact_ref"} or ("artifact_ref" in body and not isinstance(body["artifact_ref"], str)):
+            raise HttpRefusal(400, "invalid_params", "only an optional physical snapshot artifact_ref is accepted")
+        key = require_key(request.headers.get("idempotency-key"), method="POST",
+            template="/assembly/physical/export")
+        session = runtime.dispatch_principal().session_id
+        op_id = f"{session}|rest-nontool:/assembly/physical/export:{key}|0|rest"
+        def export() -> dict[str, Any]:
+            from hephaestus.agent_bridge.cad_ops import CadOpError
+            try:
+                return {"status": "ok", **runtime.cad.export_physical_assembly(
+                    artifact_ref=body.get("artifact_ref"), target=None, op_id=op_id)}
+            except CadOpError as exc:
+                raise HttpRefusal(status_for_reason(exc.reason), exc.reason, exc.message,
+                    data=exc.data) from exc
+        # The export WAL, not a cached REST response, is the committed-outcome
+        # authority: WAL replay recomputes `historical` after source movement.
+        # Keep the ordinary REST key ladder for first-sight/mismatch/expiry,
+        # but never cache a historical:false receipt as a permanent fact.
+        template = "/assembly/physical/export"
+        digest = rest_payload_hash(
+            project=str(runtime.root), method="POST", template=template, body=body
+        )
+        await asyncio.to_thread(runtime.ledger.begin, op_id, digest, key=key)
+        result = await asyncio.to_thread(export)
+        return JSONResponse(_result_body(result))
 
     async def get_export_bytes(request: Request) -> Response:
         # §22.3's third route, with its own authorization argument. The two
@@ -2032,6 +2307,12 @@ def build_app(runtime: WorkspaceRuntime) -> Starlette:
         include_events = body.get("include_events", True)
         if not isinstance(include_events, bool):
             raise HttpRefusal(400, "invalid_params", "include_events must be a boolean")
+        try:
+            turn_interaction = interaction_mode(body.get("interaction_mode", DEFAULT_INTERACTION_MODE))
+            turn_dfm = dfm_mode(body.get("dfm_mode", DEFAULT_DFM_MODE))
+            turn_thinking = thinking_level(body.get("thinking_level", DEFAULT_THINKING_LEVEL))
+        except ValueError as exc:
+            raise HttpRefusal(400, "invalid_params", str(exc)) from exc
         # §7A.3/§7A.4/§19.22 — the one optional member this route gained.
         #
         # THE INVARIANT, and it is the reason the block travels beside `text`
@@ -2062,6 +2343,9 @@ def build_app(runtime: WorkspaceRuntime) -> Starlette:
                         context=block,
                         include_events=include_events,
                         expected_model_revision=expected,
+                        interaction_mode=turn_interaction,
+                        dfm_mode=turn_dfm,
+                        thinking_level=turn_thinking,
                     ),
                     # The block ACTUALLY SENT, echoed — §7A.3 makes
                     # `/context/preview` advisory precisely because this is the
@@ -2168,9 +2452,17 @@ def build_app(runtime: WorkspaceRuntime) -> Starlette:
         ("GET", "/parts/{part}/build"): get_build,
         ("GET", "/parts/{part}/properties"): get_properties,
         ("GET", "/parts/{part}/checks"): get_part_checks,
+        ("GET", "/parts/{part}/scan-comparison"): get_scan_comparison,
         ("GET", "/parts/{part}/params"): get_params,
         ("GET", "/parts/{part}/dfm"): get_dfm,
         ("GET", "/checks"): get_checks,
+        ("GET", "/checks/inputs"): get_check_inputs,
+        ("GET", "/cam/status"): get_cam_status,
+        ("GET", "/assembly/physical"): get_physical,
+        ("GET", "/assembly/physical/exports"): get_physical_exports,
+        ("GET", "/assembly/physical/snapshots/{ref}"): get_physical_snapshot,
+        ("POST", "/assembly/physical/check"): post_physical_check,
+        ("POST", "/assembly/physical/export"): post_physical_export,
         ("GET", "/artifacts/{ref}/meta"): get_artifact_meta,
         ("GET", "/artifacts/{ref}/text"): get_artifact_text,
         ("GET", "/artifacts/{ref}/bytes"): get_artifact_bytes,
@@ -2189,6 +2481,7 @@ def build_app(runtime: WorkspaceRuntime) -> Starlette:
         ("POST", "/parts/{part}/build"): post_build,
         ("POST", "/parts/{part}/dfm"): post_dfm,
         ("POST", "/project/config/dfm"): post_project_config_dfm,
+        ("POST", "/files"): post_file,
         ("POST", "/git/tag"): post_git_tag,
         ("POST", "/providers/attach"): post_providers_attach,
         ("GET", "/providers"): get_providers,

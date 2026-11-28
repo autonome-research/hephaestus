@@ -615,13 +615,22 @@ def _mark_shape(mark: Mark) -> object:
     return Polyline(*[(x, y, 0.0) for x, y in points])
 
 
-def _export_bytes(shape: object, fmt: str, scratch: Path, *, marks: Sequence[Mark] = ()) -> bytes:
+def _export_bytes(
+    shape: object,
+    fmt: str,
+    scratch: Path,
+    *,
+    marks: Sequence[Mark] = (),
+    label: str | None = None,
+    solid_names: Sequence[str] = (),
+) -> bytes:
     """Render one export format's bytes from a reloaded BRep shape.
 
     build123d's exporter signatures are generic over an unparameterized ``Shape``,
     so the interop surface is deliberately confined to this function's explicitly
     ``Any``-typed locals rather than leaking partially-unknown types outward.
-    STEP / STL / GLB come from ``exporters3d``; DXF / SVG project the solid with
+    STEP / STL come from ``exporters3d``; GLB uses the shared renderer world
+    tessellation with a single metres/Y-up conversion. DXF / SVG project the solid with
     the hidden-line ``Drawing`` first (``as_built`` = the +Z profile), the DXF
     onto the cut-file layers. 3MF is not written here — it is per *labelled
     solid* and therefore needs the build result, so ``ExportOps`` writes it.
@@ -637,7 +646,24 @@ def _export_bytes(shape: object, fmt: str, scratch: Path, *, marks: Sequence[Mar
     elif fmt == "stl":
         e3.export_stl(typed, target, ascii_format=False)
     elif fmt == "gltf":
-        e3.export_gltf(typed, target, binary=True)
+        from hephaestus.core.render.gltf import export_interchange_gltf
+
+        # BRep loses authored names, not world placement. Keep the addressed
+        # part identity without replaying its location or recentering its mesh.
+        count = len(typed.solids())
+        labels = (
+            {
+                i: f"{label}/{solid_names[i]}"
+                if len(solid_names) == count
+                else label
+                if count == 1
+                else f"{label}/solid_{i}"
+                for i in range(count)
+            }
+            if label is not None
+            else None
+        )
+        return export_interchange_gltf(typed, labels=labels)
     elif fmt == "dxf":
         _as_built_dxf(typed, marks, target)
     elif fmt == "svg":
@@ -720,6 +746,20 @@ class ExportOps(FrozenMetadataOps):
         op_id: str,
     ) -> dict[str, Any]:
         """The §7 export contract: frozen source, create-only target, pinned root."""
+        if name == "physical_assembly":
+            if (
+                layout != "as_built"
+                or fmt not in ("step", "gltf")
+                or blank is not None
+                or kerf_mm is not None
+            ):
+                raise CadOpError(
+                    "invalid_params",
+                    "physical_assembly exports one frozen rack package (step/gltf)",
+                )
+            return self.export_physical_assembly(
+                artifact_ref=artifact_ref, target=target, op_id=op_id
+            )
         if layout not in ("as_built", "nested_sheet"):
             raise CadOpError("invalid_params", f"unsupported export layout {layout!r}")
         if layout == "nested_sheet" and fmt not in ("dxf", "svg"):
@@ -777,7 +817,17 @@ class ExportOps(FrozenMetadataOps):
                 data = self._three_mf_bytes(name, source_ref, shape, result, Path(scratch))
             else:
                 marks = _shape_marks(nominal, tags) if fmt == "dxf" else ()
-                data = _export_bytes(shape, fmt, Path(scratch), marks=marks)
+                names = (
+                    solid_labels(result, len(cast("Any", shape).solids())) if fmt == "gltf" else ()
+                )
+                data = _export_bytes(
+                    shape,
+                    fmt,
+                    Path(scratch),
+                    marks=marks,
+                    label=name,
+                    solid_names=names,
+                )
         return self._commit_export(
             op_id=op_id,
             part=name,
@@ -787,6 +837,67 @@ class ExportOps(FrozenMetadataOps):
             stem=name,
             extra={} if kerf is None else {"kerf": kerf.to_json()},
         ).to_result()
+
+    def export_physical_assembly(
+        self,
+        *,
+        artifact_ref: str | None,
+        target: str | None,
+        op_id: str,
+    ) -> dict[str, Any]:
+        """Existing export WAL/create-only/GC path for a whole physical census.
+
+        The ordinary export_part tool addresses this package as name
+        ``physical_assembly`` with format ``step`` or ``gltf``. The response
+        lists all five independently identifiable files, never per-part BOM.
+        """
+        from hephaestus.core.physical_assembly import KIND, PhysicalAssembly
+
+        rack = PhysicalAssembly(self._layout, self._store)
+        if "physical_assembly" in self._layout.part_names():
+            raise CadOpError("invalid_source", "physical_assembly is reserved for the rack export")
+        if artifact_ref is not None and not artifact_ref.startswith(f"artifact:{KIND}:sha256:"):
+            raise CadOpError("invalid_source", "assembly source must be a physical snapshot")
+
+        def produce(ref: str, _scratch: Path) -> tuple[Sequence[ExportOutput], Mapping[str, Any]]:
+            snapshot = json.loads(self._store.blobs.get(blob_hash_of_ref(ref)))
+            data = rack.files(snapshot)
+            current = rack.current()
+            historical = current is None or current["artifact_ref"] != ref or bool(current["stale"])
+            if artifact_ref is None and historical:
+                raise CadOpError(
+                    "stale_source",
+                    "physical inputs moved during export; no current package published",
+                )
+            return tuple(ExportOutput(suffix, value) for suffix, value in data.items()), {
+                "rack_id": snapshot["rack_id"],
+                "bom": snapshot["bom"],
+                "snapshot_ref": ref,
+                "historical": artifact_ref is not None,
+            }
+
+        result = self.wal_export(
+            op_id=op_id,
+            part="physical_assembly",
+            operation="physical_assembly",
+            variant="package",
+            payload={},
+            artifact_ref=artifact_ref,
+            target=target,
+            stem="rack",
+            produce=produce,
+        )
+        # A committed retry may outlive its source. Its bytes and WAL are still
+        # immutable, but its original current flag is not a permanent lease.
+        current = rack.current()
+        result["historical_at_commit"] = result["historical"]
+        result["historical"] = (
+            artifact_ref is not None
+            or current is None
+            or current["artifact_ref"] != result["snapshot_ref"]
+            or bool(current["stale"])
+        )
+        return result
 
     # -- the reusable §7 contract ------------------------------------------
 
@@ -846,6 +957,7 @@ class ExportOps(FrozenMetadataOps):
             target=target,
             stem=stem,
             extra=extra,
+            current_physical=operation == "physical_assembly" and artifact_ref is None,
         ).to_result()
 
     def _begin_export(
@@ -890,6 +1002,69 @@ class ExportOps(FrozenMetadataOps):
         target: str | None,
         stem: str,
         extra: Mapping[str, Any] | None = None,
+        current_physical: bool = False,
+    ) -> ExportCommit:
+        """Linearize current physical exports with all normal input writers.
+
+        Geometry production is outside this lease. Validation, all five installs,
+        and the COMMITTED WAL transition are inside it; no post-hoc repair.
+        """
+        from contextlib import nullcontext
+
+        from hephaestus.core.physical_assembly import PhysicalAssembly
+        from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager
+
+        boundary = (
+            LockManager(self._store).holding(PROJECT_CONFIG_LOCK)
+            if part == "physical_assembly"
+            else nullcontext()
+        )
+        created: list[PurePosixPath] = []
+        with boundary:
+            try:
+                if current_physical:
+                    current = PhysicalAssembly(self._layout, self._store).current()
+                    if current is None or current["artifact_ref"] != source_ref or current["stale"]:
+                        raise CadOpError(
+                            "stale_source", "physical inputs moved before export commit"
+                        )
+                return self._install_export(
+                    op_id=op_id,
+                    part=part,
+                    source_ref=source_ref,
+                    outputs=outputs,
+                    target=target,
+                    stem=stem,
+                    extra=extra,
+                    created=created,
+                )
+            except BaseException:
+                # Once WAL commit wins, an interrupted response cannot roll back
+                # the durable package. A retry replays that committed result.
+                row = self._export_row(op_id)
+                if row is not None and row["state"] == "COMMITTED":
+                    raise
+                for rel in created:
+                    (self._layout.exports_dir / rel.as_posix()).unlink(missing_ok=True)
+                with self._store.db.transaction() as conn:
+                    conn.execute(
+                        f"UPDATE {_EXPORTS_TABLE} SET state = 'FAILED' WHERE op_id = ? "
+                        "AND state != 'COMMITTED'",
+                        (op_id,),
+                    )
+                raise
+
+    def _install_export(
+        self,
+        *,
+        op_id: str,
+        part: str,
+        source_ref: str,
+        outputs: Sequence[ExportOutput],
+        target: str | None,
+        stem: str,
+        extra: Mapping[str, Any] | None,
+        created: list[PurePosixPath],
     ) -> ExportCommit:
         """Install every output create-only, pin it, and mark the row committed.
 
@@ -898,7 +1073,6 @@ class ExportOps(FrozenMetadataOps):
         never leaves half a deliverable behind to block its own retry.
         """
         rels = _output_paths(outputs, target=target, stem=stem)
-        created: list[PurePosixPath] = []
         try:
             for rel, output in zip(rels, outputs, strict=True):
                 _create_confined(self._layout.exports_dir, rel, output.data)
@@ -1196,6 +1370,23 @@ class ExportOps(FrozenMetadataOps):
 
     def _freeze_export_source(self, name: str, artifact_ref: str | None) -> str:
         """Resolve (and authorize) the immutable source the export freezes."""
+        if name == "physical_assembly":
+            from hephaestus.core.physical_assembly import KIND, PhysicalAssembly
+
+            rack = PhysicalAssembly(self._layout, self._store)
+            if artifact_ref is None:
+                current = rack.current()
+                if current is None or current["stale"]:
+                    raise CadOpError(
+                        "stale_source",
+                        "physical assembly not captured or inputs stale; reconcile/check",
+                    )
+                return str(current["artifact_ref"])
+            if not artifact_ref.startswith(f"artifact:{KIND}:sha256:") or not self._store.blobs.has(
+                blob_hash_of_ref(artifact_ref)
+            ):
+                raise CadOpError("invalid_source", "physical assembly snapshot not stored")
+            return artifact_ref
         publisher = self._publisher()
         if artifact_ref is None:
             stale = publisher.projections.state().stale
@@ -1225,6 +1416,8 @@ class ExportOps(FrozenMetadataOps):
         return artifact_ref
 
     def _source_input_hashes(self, name: str, source_ref: str) -> dict[str, Any]:
+        if name == "physical_assembly":
+            return dict(json.loads(self._store.blobs.get(blob_hash_of_ref(source_ref)))["inputs"])
         result = self._publisher().current_result(name)
         if result is not None and result.artifact_ref == source_ref:
             return dict(result.input_hashes.to_json())

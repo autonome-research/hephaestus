@@ -64,15 +64,19 @@ import styles from "./ArtifactPin.module.css";
 export interface ArtifactPinProps {
   /** The open part's build, whose `artifact_ref` is what the server calls current. */
   readonly build: BuildDocument | undefined;
+  /** Only a recent successful live build read may paint a current-green mark. */
+  readonly freshnessVerified?: boolean;
 }
 
-export function ArtifactPin({ build }: ArtifactPinProps): React.JSX.Element {
+export function ArtifactPin({ build, freshnessVerified = true }: ArtifactPinProps): React.JSX.Element {
   const ref = useWorkspace((s) => s.artifact_ref);
   const mode = useWorkspace((s) => s.pin_mode);
   const selected = useWorkspace((s) => s.part);
   const held = mode === "pinned";
   const currentRef = build?.artifact_ref ?? null;
-  const state = buildState(build);
+  const observedState = buildState(build);
+  const unverified = observedState === "current" && !freshnessVerified;
+  const state = unverified ? null : observedState;
   // READ, not remembered (J-web-viewport-5). `useHeldPart` asks the artifact
   // metadata route which part this reference was minted for and falls back to
   // the store's private field only while the projection does not name it — so
@@ -88,7 +92,7 @@ export function ArtifactPin({ build }: ArtifactPinProps): React.JSX.Element {
       className={styles["pin"]}
       data-pin-mode={mode}
       data-testid="artifact-pin"
-      {...(state === null ? {} : { "data-build-state": state })}
+      {...(unverified ? { "data-build-state": "unverified" } : state === null ? {} : { "data-build-state": state })}
       {...(heldFrom !== null && selected !== null && heldFrom !== selected
         ? { "data-pin-from": heldFrom }
         : {})}
@@ -131,7 +135,9 @@ export function ArtifactPin({ build }: ArtifactPinProps): React.JSX.Element {
           and `build.current` as 1px facts. Skipping the component entirely on
           the held path is what the first cut of this chip did, and it unmounted
           both fields on exactly the G5.5/G5.6 path they exist for. */}
-      {state !== null ? (
+      {unverified ? (
+        <span className={styles["absent"]} data-build-unverified="">Build freshness unverified</span>
+      ) : state !== null ? (
         <BuildStateBadge build={build} clipped={held} compact />
       ) : ref === null && !held ? (
         // No ref, no build document, and not held: the workspace has nothing to
@@ -139,11 +145,11 @@ export function ArtifactPin({ build }: ArtifactPinProps): React.JSX.Element {
         <span className={styles["absent"]}>{copy.absent.unavailable}</span>
       ) : null}
       {held ? (
-        followBlocked ? (
+        followBlocked || !freshnessVerified ? (
           <Button
             variant="secondary"
             disabled
-            reason={copy.header.followUnavailable(selected)}
+            reason={!freshnessVerified ? "Build freshness unverified; cannot follow" : copy.header.followUnavailable(selected)}
             data-pin-action="follow"
           >
             {copy.header.followCurrent}

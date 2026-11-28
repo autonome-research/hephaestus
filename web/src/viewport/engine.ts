@@ -46,6 +46,7 @@ import {
   OrthographicCamera,
   PerspectiveCamera,
   Plane,
+  Raycaster,
   SRGBColorSpace,
   Scene,
   Vector2,
@@ -94,6 +95,19 @@ export class NoWebglError extends Error {
 export interface ViewportEngineOptions {
   /** Called when a free orbit settles, with the nearest nameable camera (§5.5). */
   readonly onCameraSettled: (viewName: string) => void;
+}
+
+export interface CameraSnapshot {
+  readonly eye: readonly [number, number, number];
+  readonly target: readonly [number, number, number];
+  readonly up: readonly [number, number, number];
+  readonly zoom: number;
+  readonly scale: number;
+  readonly fit: boolean;
+  readonly projection: "orthographic" | "perspective";
+  readonly size: readonly [number, number];
+  readonly frustum: { readonly left: number; readonly right: number;
+    readonly top: number; readonly bottom: number } | null;
 }
 
 export class ViewportEngine {
@@ -240,9 +254,11 @@ export class ViewportEngine {
     this.controls.addEventListener("start", this.holdCamera);
   }
 
-  /** Replace the scene's geometry with the meshes of `bytes`. */
-  async load(bytes: ArrayBuffer, geometry: GlbGeometry): Promise<SolidIndex> {
+  /** Parse before mutating; only the still-owned artifact may replace geometry. */
+  async load(bytes: ArrayBuffer, geometry: GlbGeometry,
+    ownsLoad: () => boolean = () => true): Promise<SolidIndex | null> {
     const gltf: GLTF = await new GLTFLoader().parseAsync(bytes, "");
+    if (!ownsLoad()) return null;
     this.clearRoot();
     // §3.11.2 and §3.11.4, and BEFORE the index is built rather than after: the
     // silhouettes become children of the meshes, and `indexSolidNodes` reads the
@@ -275,6 +291,30 @@ export class ViewportEngine {
     return this.index;
   }
 
+  /** Read-only screen-space hit for a frozen rack mesh; no per-part resolver. */
+  pickSolid(clientX: number, clientY: number): number | null {
+    if (this.index === null) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
+    const ray = new Raycaster();
+    ray.setFromCamera(new Vector2(
+      2 * (clientX - rect.left) / rect.width - 1,
+      1 - 2 * (clientY - rect.top) / rect.height,
+    ), this.camera);
+    const hits = ray.intersectObjects(this.index.nodes.map(node => node.object), true);
+    for (const hit of hits) {
+      for (const node of this.index.nodes) {
+        let object = hit.object;
+        while (object !== this.root) {
+          if (object === node.object) return node.solid.solid_index;
+          if (object.parent === null) break;
+          object = object.parent;
+        }
+      }
+    }
+    return null;
+  }
+
   /**
    * The **plain** scene bbox as plain numbers, or `null` before a load.
    *
@@ -303,20 +343,31 @@ export class ViewportEngine {
    * when explode engages or disengages — never between two non-zero `t` values,
    * so no drag re-fits the camera.
    */
-  frame(view: string, exploded: boolean): void {
-    const bounds = exploded ? this.explodedBounds : this.bounds;
+  frame(view: string, exploded: boolean, { preserveCamera = false } = {}): void {
+    // Retry refreshes bounds, not navigation; live fit/gesture intent wins.
+    const intent = preserveCamera && this.fit !== null ? this.fit : { view, exploded };
+    const bounds = intent.exploded ? this.explodedBounds : this.bounds;
     if (bounds === null || bounds.isEmpty()) return;
-    const framing = framingFor(bounds, view, this.aspect());
+    const framing = framingFor(bounds, intent.view, this.aspect());
     if (framing === null) return;
-    // An explicit view/Fit supersedes any sub-pixel inertia from the previous
-    // gesture. Finish it against the old pose before writing the new framing.
-    this.flushControlsDamping();
     this.framing = framing;
-    this.fit = { view, exploded };
-    this.applyCurrentFraming(framing);
-    this.controls.target.set(framing.target[0], framing.target[1], framing.target[2]);
-    this.alignControlsUp();
-    this.controls.update();
+    if (preserveCamera) {
+      if (this.ortho) {
+        const depth = bounds.getCenter(new Vector3()).sub(this.camera.position)
+          .dot(this.camera.getWorldDirection(new Vector3()));
+        const radius = bounds.getSize(new Vector3()).length() / 2;
+        this.orthoCamera.near = Math.max(depth - radius - 1, 0.01);
+        this.orthoCamera.far = Math.max(this.orthoCamera.near + 1, depth + radius + 1);
+        this.orthoCamera.updateProjectionMatrix();
+      }
+    } else {
+      this.flushControlsDamping();
+      this.fit = { view, exploded };
+      this.applyCurrentFraming(framing);
+      this.controls.target.set(framing.target[0], framing.target[1], framing.target[2]);
+      this.alignControlsUp();
+      this.controls.update();
+    }
     // §3.11.5's grid is stepped off the span this framing just fixed — the same
     // number `GridReadout` prints — so it is rebuilt exactly when that number
     // changes and at no other time. §5.2's "framed once and held" therefore
@@ -492,7 +543,14 @@ export class ViewportEngine {
       // fov — the two chased each other until the fov saturated at 180° and
       // `scale()` returned 2.8e7. A perspective camera is re-fitted by
       // re-applying the framing, which is the line below.
-      if (!this.ortho) applyPerspectiveFraming(this.perspCamera, fitted);
+      if (!this.ortho) {
+        applyPerspectiveFraming(this.perspCamera, {
+          ...fitted,
+          eye: this.perspCamera.position.toArray(),
+          target: this.controls.target.toArray(),
+          up: this.perspCamera.up.toArray(),
+        });
+      }
       this.rebuildGrid();
     }
     // Held mode keeps the actual vertical extent/zoom, not an old fit's scale.
@@ -600,12 +658,20 @@ export class ViewportEngine {
   }
 
   /** Read-only camera evidence for the existing packaged browser harness. */
-  cameraSnapshot() {
+  cameraSnapshot(): CameraSnapshot {
+    const eye = this.camera.position;
+    const target = this.controls.target;
+    const up = this.camera.up;
+    const size = this.renderer.getSize(new Vector2());
     return {
-      eye: this.camera.position.toArray(), target: this.controls.target.toArray(),
-      up: this.camera.up.toArray(), zoom: this.camera.zoom, scale: this.scale(),
+      eye: [eye.x, eye.y, eye.z], target: [target.x, target.y, target.z],
+      up: [up.x, up.y, up.z], zoom: this.camera.zoom, scale: this.scale(),
       fit: this.fit !== null, projection: this.ortho ? "orthographic" : "perspective",
-      size: this.renderer.getSize(new Vector2()).toArray(),
+      size: [size.x, size.y],
+      frustum: this.camera === this.orthoCamera ? {
+        left: this.orthoCamera.left, right: this.orthoCamera.right,
+        top: this.orthoCamera.top, bottom: this.orthoCamera.bottom,
+      } : null,
     };
   }
 

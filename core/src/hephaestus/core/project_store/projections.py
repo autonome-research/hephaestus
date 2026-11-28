@@ -1048,7 +1048,9 @@ class Projections:
             from hephaestus.core.project_store.cam_snapshot import capture
 
             if any(ledger.state().blob for ledger in CamState(self._layout, self._store).ledgers()):
-                cam_inputs, _states, _registries = capture(self._layout, self._store)
+                cam_inputs, _states, _registries = capture(
+                    self._layout, self._store, native_strict=True
+                )
                 manifest["cam_inputs"] = cam_inputs
         blob = self._store.blobs.put(canonical_json(manifest).encode("utf-8"))
         if cam_inputs is not None:

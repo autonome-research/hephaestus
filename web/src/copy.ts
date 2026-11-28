@@ -428,6 +428,7 @@ export const copy = {
 
   /** §5. The viewport, its overlays, and every named absence it can reach. */
   viewport: {
+    retry: "Retry geometry",
     label: "Geometry",
     /**
      * §3.3's principle 5: every viewport state is a composed state with a
@@ -765,6 +766,83 @@ export const copy = {
     },
     scope:
       "These are the project's checks, measured across every part with a current build. A part-scope check inside a script is reported with its build.",
+  },
+
+  /**
+   * Recorded CAM projection (`GET /cam/status`), a subsection of the inspector
+   * kept strictly separate from the ordinary CHECKS badges above. The route is
+   * read-only historical sampled evidence and can NEVER report a current
+   * verified clean result, so none of these five statuses is green and none of
+   * this copy may read as manufacturing safety. No run/retry control exists
+   * here: this endpoint has no supported initiation route in this slice.
+   */
+  cam: {
+    heading: "CAM status (recorded)",
+    scope: "Recorded sampled CAM evidence; not manufacturing certification.",
+    historical:
+      "This is historical recorded evidence. The web cannot verify the native toolchain on a read, so a clean-looking historical record is still not a current verified result.",
+    staleNote:
+      "Inputs changed after this evidence was recorded; the facts below are historical, not current.",
+    notCheckedTitle: "Not checked",
+    notChecked:
+      "No CAM evaluation is recorded for this project. That is the absence of evidence, not a clean result.",
+    status: {
+      not_checked: "not checked",
+      unknown: "unknown",
+      stale: "stale",
+      refused: "refused",
+      partial: "partial",
+    } as Readonly<Record<string, string>>,
+    statusExplain: {
+      not_checked:
+        "No evaluation reached this setup. Nothing about it is known and this is not a pass.",
+      unknown:
+        "The recorded evidence cannot be verified by a web read, so its present state is unknown — even where historical measurements look clean.",
+      stale: "A captured input changed after this evidence was recorded.",
+      refused: "The recorded run declined to produce a result, for the reason shown.",
+      partial: "The recorded evidence is incomplete; what is missing is named, not passed over.",
+    } as Readonly<Record<string, string>>,
+    reason: "Reason",
+    measurementState: "Recorded measurement state",
+    staleInputs: "Changed inputs",
+    setup: "Setup",
+    sourceArtifact: "Source artifact",
+    programDigest: "Program digest (SHA-256)",
+    nativeToolchain: "Recorded native toolchain hash (not verified live)",
+    epoch: "Recorded input epoch",
+    epochConfig: "Config",
+    epochRegistries: "Registries",
+    epochDeclarations: "Declaration digests",
+    epochGenerations: "Generations",
+    epochParts: "Part artifacts",
+    declaration: "Captured setup declaration",
+    declarationAssumed: "Declaration was assumed, not fully declared",
+    stock: "Stock",
+    fixture: "Fixture",
+    fixtureMembers: "Fixture members",
+    wcs: "Work coordinate system",
+    spindleAxis: "Spindle axis",
+    tolerances: "Declared budgets",
+    operations: "Operations",
+    operationColumns: "op · tool · moves · samples",
+    coverage: "Coverage (sampled)",
+    coverageCovered: "Covered feature/operation identities",
+    coverageUncovered: "Uncovered",
+    coverageOcclusions: "Occlusions",
+    roundTrip: "Program round-trip",
+    simulation: "Simulation (sampled)",
+    budgets: "Declared simulation budgets",
+    collision: "Collision (sampled, declared scene only)",
+    collisionScene: "Declared scene",
+    collisionChecked: "Checked bodies",
+    collisionNotChecked: "Explicitly not checked",
+    collisionEvents: "Collision events at samples",
+    refusalReasons: "Recorded refusal reasons",
+    findingReasons: "Recorded finding reasons",
+    verdict: "verdict",
+    provenance: "Provenance",
+    unavailable: "unavailable",
+    none: "none recorded",
   },
 
   /** §6.4: findings, descriptors, and the two DFM controls kept apart. */
@@ -1178,6 +1256,7 @@ export const copy = {
     historyTruncated:
       "Stopped after the page limit for one reopen; this transcript is longer than what is shown.",
     historyFailed: "The recorded transcript could not be read.",
+    historyRetry: "Retry history read",
     /*
      * `historyFailedShort` is REMOVED (§7A.10(e)(2), amended 2026-09-01). It
      * was a duplicate of `historyFailed` byte for byte and its only reader was
@@ -1606,7 +1685,11 @@ export const copy = {
         "This server has no agent runtime attached, so there is nobody to send this to.",
       run_in_flight:
         "A task is active. This draft is not sent or queued. Wait for it to finish, or use Stop.",
-      no_session: "No session is selected, so this message has nowhere to go.",
+      no_session: "No session is selected; Send will create a session.",
+      history_unavailable: "Recorded history is unavailable. Retry the read before sending; draft kept.",
+      runtime_unavailable: "Runtime unavailable. Draft kept; sending is blocked.",
+      unknown_session: "This session is unknown to the server. Draft kept; select another session.",
+      images_unsupported: "Images are held locally, not sent. Remove them before sending.",
     },
     /**
      * `run_in_flight` disables SEND, never the text box.
@@ -1696,6 +1779,7 @@ export const copy = {
     attachImage: "Attach an image",
     attachImageWhy:
       "Send a photo, a screenshot or a sketch with this message, by picking a file or pasting one into the box.",
+    imagesHeld: "Images are held only in this conversation. Remove them before sending; they are not uploaded.",
     attachedImages: (count: number): string =>
       count === 1 ? "1 image attached" : `${String(count)} images attached`,
     removeImage: (name: string): string => `Remove ${name}`,
@@ -1715,9 +1799,15 @@ export const copy = {
     contextButton: "Context",
     contextSources: (count: number): string => count === 1 ? "1 context source" : `${count} context sources`,
     effort: "Effort",
+    effortOff: "Off",
+    effortMinimal: "Minimal",
     effortLow: "Low",
     effortMedium: "Medium",
     effortHigh: "High",
+    effortExtraHigh: "Extra high",
+    effortMax: "Maximum",
+    effortEffective: "effective",
+    effortRequested: "requested",
     stopTurn: "Stop current turn",
     sendMessage: "Send message",
     dfmAutoRun: "DFM auto-run",

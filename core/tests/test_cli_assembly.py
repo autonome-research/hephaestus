@@ -176,9 +176,9 @@ class TestExitCodesAndStaleness:
         build_part(Publisher(layout, store), layout, "pin")
         store.close()
 
-        assert run(layout.root, monkeypatch, "assembly") == 0
+        assert run(layout.root, monkeypatch, "assembly") == 1
         out = capsys.readouterr().out
-        assert "stale: pin rebuilt since this status was measured" in out
+        assert "stale: pin source/build/constraints changed since this status was measured" in out
 
         assert run(layout.root, monkeypatch, "assembly", "check") == 1
         rechecked = capsys.readouterr().out

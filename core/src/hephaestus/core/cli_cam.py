@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from hephaestus.core.cli_errors import (
+    CliUsageError,
     ensure_writable_dir,
     guard,
     project_root_or_refuse,
@@ -224,18 +225,44 @@ def format_program_status(status: Mapping[str, Any]) -> str:
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
-    """``heph cam check [setups]`` — simulate and verify; writes nothing."""
+    """``heph cam check [setups]`` — simulate and verify; writes nothing.
+
+    Census pre-check (CLI contract): the verb answers for DECLARED setups
+    only. A project with no active setups has nothing to check — it gets an
+    empty program list, not a phantom unresolvable row; an unknown requested
+    setup id is a usage error naming the id. Anything beyond the census —
+    actual simulation and verification — still routes whole through
+    ``check_program`` and its fail-closed execution authority; this pre-check
+    decides nothing about machining.
+    """
     from hephaestus.core.cam_check import check_program
+    from hephaestus.core.project_store.cam import CamState
     from hephaestus.core.project_store.layout import load_project, open_store
 
     root = project_root_or_refuse()
     layout = load_project(root)
     store = open_store(layout)
     try:
+        requested = cast("list[str]", args.setups) or None
+        active = sorted(entry.id for entry in CamState(layout, store).setups.state().active)
+        if requested is not None:
+            unknown = sorted(set(requested) - set(active))
+            if unknown:
+                raise CliUsageError(
+                    f"unknown setup {unknown[0]!r}; active setups: "
+                    f"{', '.join(active) or '(none declared)'}"
+                )
+        if not active:
+            payload: dict[str, Any] = {"status": "ok", "partial": False, "programs": []}
+            if bool(args.json):
+                print(json.dumps(payload, sort_keys=True))
+            else:
+                print("no CAM setups declared")
+            return 0
         statuses, partial = check_program(
             layout,
             store,
-            cast("list[str] | None", args.setups) or None,
+            requested,
         )
         from hephaestus.core.cam_epoch import current_programs
         from hephaestus.core.cam_status import program_blockers

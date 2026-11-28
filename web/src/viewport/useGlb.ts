@@ -21,7 +21,8 @@
 // selection bundle on demand, §5.1); refetching it on a window focus would be a
 // re-render of geometry that cannot have changed.
 
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useCallback } from "react";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { apiBytes, refSegment } from "../api/client";
 import { readGlbGeometry, type GlbGeometry } from "./glb";
 
@@ -60,9 +61,14 @@ async function fetchGlb(ref: string): Promise<LoadedGlb> {
   };
 }
 
+export type GlbQueryResult = UseQueryResult<LoadedGlb, Error> & {
+  readonly retryGlb: () => void;
+};
+
 /** The pinned build's GLB. Disabled until a ref is pinned. */
-export function useGlb(ref: string | null): UseQueryResult<LoadedGlb, Error> {
-  return useQuery({
+export function useGlb(ref: string | null): GlbQueryResult {
+  const queryClient = useQueryClient();
+  const query = useQuery({
     queryKey: glbKey(ref ?? ""),
     queryFn: () => fetchGlb(ref ?? ""),
     enabled: ref !== null,
@@ -70,4 +76,8 @@ export function useGlb(ref: string | null): UseQueryResult<LoadedGlb, Error> {
     gcTime: Infinity,
     retry: false,
   });
+  const retryGlb = useCallback(() => {
+    if (ref !== null) void queryClient.resetQueries({ queryKey: glbKey(ref), exact: true });
+  }, [queryClient, ref]);
+  return { ...query, retryGlb };
 }

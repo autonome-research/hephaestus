@@ -21,6 +21,7 @@ from typing import Any, Final, cast
 from hephaestus.core.errors import AddressingError, HephaestusError, ValidationError
 from hephaestus.core.executor.runner import UnpublishedBuild
 from hephaestus.core.params import Param, merge_overrides
+from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager
 from hephaestus.core.project_store.store import (
     SNAPSHOT_ARTIFACT_KIND,
 )
@@ -306,8 +307,9 @@ class ParamOps(CadOpsState):
         payload_hash = sha256_canonical_json(payload)
         outcome = self._store.opkeys.begin(op_id, payload_hash)
         if isinstance(outcome, PendingRecovery):
-            self._store.wal.recover(outcome.op_key)
-            outcome = self._store.opkeys.begin(op_id, payload_hash)
+            with LockManager(self._store).holding(PROJECT_CONFIG_LOCK):
+                self._store.wal.recover(outcome.op_key)
+                outcome = self._store.opkeys.begin(op_id, payload_hash)
         if isinstance(outcome, Replay):
             after = recorded_ref(outcome.response, "globals", "")
             return {
@@ -401,13 +403,20 @@ class ParamOps(CadOpsState):
             }
         raw = candidate.encode("utf-8")
         after_hash = sha256_bytes(raw)
-        journal_ref = self._journal_globals(op_id, path, live_hash, live, after_hash)
-        self._store.wal.execute(
-            outcome,
-            path,
-            raw,
-            intended_outcome=canonical_json({"globals": after_hash, "journal": journal_ref}),
-        )
+        with LockManager(self._store).holding(PROJECT_CONFIG_LOCK):
+            if not path.is_file() or sha256_bytes(path.read_bytes()) != live_hash:
+                self._store.wal.recover(abort)
+                raise CadOpError("conflict", "globals moved before publication")
+            if self.params.read("project", None).values != overrides:
+                self._store.wal.recover(abort)
+                raise CadOpError("conflict", "project overrides moved before globals publication")
+            journal_ref = self._journal_globals(op_id, path, live_hash, live, after_hash)
+            self._store.wal.execute(
+                outcome,
+                path,
+                raw,
+                intended_outcome=canonical_json({"globals": after_hash, "journal": journal_ref}),
+            )
         self._store.blobs.put(raw)
         # The audit revision advances to the projection the candidate evaluates to,
         # so exactly the consumers of changed hc names go stale.

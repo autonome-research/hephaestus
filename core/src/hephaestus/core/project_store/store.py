@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 from hephaestus.core.errors import AddressingError, ConflictError, ValidationError
 from hephaestus.core.project_store.layout import PARTS_DIRNAME, ProjectLayout
-from hephaestus.core.project_store.locks import LockManager, part_lock
+from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager, part_lock
 from opstore.types import JSONValue, OwnerId
 
 from opstore import (
@@ -376,8 +376,9 @@ class ProjectStore:
         path = self.layout.part_path(part)
         raw = content.encode("utf-8")
         after_hash = sha256_bytes(raw)
-        self.locks.acquire(part_lock(part))
-        try:
+        # Source bytes are consumed by whole-assembly freshness as well as builds.
+        # Acquire project before part; never invert the publication order.
+        with self.locks.holding(PROJECT_CONFIG_LOCK, part_lock(part)):
             payload: JSONValue = {
                 "kind": "part_write",
                 "part": part,
@@ -453,8 +454,6 @@ class ProjectStore:
                     attempted_ref=SNAPSHOT_REF_PREFIX + after_hash,
                 ) from exc
             return WriteOutcome(snapshot=self._register(part, path, raw), replayed=False)
-        finally:
-            self.locks.release(part_lock(part))
 
     def _journal_preimage(
         self,

@@ -270,8 +270,16 @@ def _check_solid_count(resolved: RenderSource, tessellated: int) -> None:
     """
     if resolved.result is None:
         return
-    declared = sum(max(entry.solids, 0) for entry in resolved.result.geometries)
-    if declared != tessellated:
+    # Unlabelled imports (e.g. a create-only mesh_to_solid seed) have no
+    # geometry-tree label rows, but their secure worker still records measured
+    # solid metrics. An empty label table is not a claim of zero solids.
+    rows = resolved.result.geometries
+    measured = resolved.result.metrics
+    declared = (
+        sum(max(entry.solids, 0) for entry in rows)
+        if rows else measured.solids if measured is not None else 0
+    )
+    if declared != tessellated or (measured is not None and measured.solids != tessellated):
         raise ValidationError(
             f"build result for {resolved.source_artifact_ref} declares {declared} solid(s) "
             f"but its stored BREP tessellates to {tessellated}",

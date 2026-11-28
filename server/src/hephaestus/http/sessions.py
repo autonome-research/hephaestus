@@ -45,6 +45,10 @@ from hephaestus.agent_bridge.model_selection import (
     ModelsDocument,
     SessionModelDocument,
 )
+from hephaestus.agent_bridge.turn_control import (
+    DEFAULT_DFM_MODE, DEFAULT_INTERACTION_MODE, DEFAULT_THINKING_LEVEL,
+    DfmMode, InteractionMode, ThinkingLevel,
+)
 from hephaestus.agent_bridge.session_edges import (
     THREAD_LINKED,
     THREAD_UNLINKED,
@@ -164,9 +168,12 @@ class SessionBackend(Protocol):
         on_event: Callable[[dict[str, Any]], None] | None = ...,
         timeout: float | None = ...,
         expected_model_revision: ModelRevision | None = ...,
+        interaction_mode: InteractionMode = ...,
+        dfm_mode: DfmMode = ...,
+        thinking_level: ThinkingLevel = ...,
     ) -> PromptResult: ...
 
-    def cancel(self, run_id: str) -> None: ...
+    def cancel(self, run_id: str) -> str | None: ...
 
     def history_page(
         self, session_id: str, cursor: str | None = ..., after: str | None = ...
@@ -809,6 +816,9 @@ class WorkspaceSessions:
         context: str | None = None,
         include_events: bool = True,
         expected_model_revision: ModelRevision | None = None,
+        interaction_mode: InteractionMode = DEFAULT_INTERACTION_MODE,
+        dfm_mode: DfmMode = DEFAULT_DFM_MODE,
+        thinking_level: ThinkingLevel = DEFAULT_THINKING_LEVEL,
     ) -> dict[str, Any]:
         """One prompt turn, blocking, projected onto the wire.
 
@@ -854,6 +864,9 @@ class WorkspaceSessions:
             context=context,
             answerer=self.questions.answerer(session_id),
             expected_model_revision=expected_model_revision,
+            interaction_mode=interaction_mode,
+            dfm_mode=dfm_mode,
+            thinking_level=thinking_level,
         )
         # What the turn EMITTED, not what survived: the backend's own buffer is
         # bounded by the same key (J-http-limits-4's memory half), so
@@ -873,6 +886,7 @@ class WorkspaceSessions:
             "session_id": session_id,
             "run_id": result.run_id,
             "run_status": result.status,
+            "effective_thinking_level": result.effective_thinking_level,
             "events": kept,
             # Named absences, both of them: a client that asked for no events
             # must be able to tell that from a turn that emitted none, and a
@@ -902,7 +916,7 @@ class WorkspaceSessions:
         disagree and only the sidecar-backed lane can see the truth.
         """
         try:
-            self.backend.cancel(run_id)
+            cam_cancel = self.backend.cancel(run_id)
         except NotFoundError as exc:
             raise HttpRefusal(
                 404,
@@ -911,12 +925,15 @@ class WorkspaceSessions:
                 data={"run_id": run_id},
             ) from exc
         abandoned = self.questions.abandon_run(run_id)
-        return {
+        result = {
             "status": "ok",
             "run_id": run_id,
             "session_id": self.backend.session_for_run(run_id),
             "abandoned_questions": abandoned,
         }
+        if isinstance(cam_cancel, str):
+            result["cam_publication"] = cam_cancel
+        return result
 
     def session_model(self, session_id: str) -> dict[str, Any]:
         # Existing sidecar/model reconciliation finishes OUTSIDE the short guard.

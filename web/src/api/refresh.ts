@@ -46,11 +46,12 @@ import type { PartsDocument } from "./types";
  * The keys §7A.11 enumerates, resolved for one part.
  *
  * Exported as data so the test asserts the **list** rather than the effect of
- * calling it: §7A.11 names nine keys, and a key quietly dropped from an
+ * calling it: §7A.11's nine keys plus the independent read-only CAM projection;
+ * a key quietly dropped from an
  * invalidation is a panel that quietly goes stale.
  *
  * `part === null` is the blank canvas — no part is selected, so the
- * part-scoped keys have no argument to resolve against. The three
+ * part-scoped keys have no argument to resolve against. The four
  * project-scoped keys still fire, and they are the ones that matter in exactly
  * that case: `keys.parts()` is how a part the agent has just created appears in
  * the tree.
@@ -60,6 +61,7 @@ export function refreshKeys(part: string | null): readonly (readonly unknown[])[
     keys.project(),
     keys.parts(),
     keys.gitStatus(),
+    keys.camStatus(),
   ];
   if (part === null) return projectScoped;
   return [

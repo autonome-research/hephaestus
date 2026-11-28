@@ -53,6 +53,29 @@ def test_agent_verb_is_registered_on_the_engine_cli() -> None:
     assert args.profile == "orchestrator"
 
 
+def test_bounded_cli_requires_exact_operator_effort_and_owned_manager(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "hephaestus.toml").write_text('[project]\nname = "offline"\n', encoding="utf-8")
+    source = tmp_path.parent / "offline-prompt.md"
+    source.write_text("offline only\n", encoding="utf-8")
+    try:
+        parser = build_parser()
+        args = parser.parse_args(["agent", "--project", str(tmp_path), "--session", "new-task",
+                                  "--bounded-prompt-file", str(source)])
+        assert args.func(args) == 2
+        assert "both --bounded-prompt-file and --bounded-thinking-level" in capsys.readouterr().err
+        args = parser.parse_args([
+            "agent", "--project", str(tmp_path), "--session", "new-task",
+            "--bounded-prompt-file", str(source), "--bounded-thinking-level", "medium",
+        ])
+        assert args.func(args) == 2
+        assert "owned heph-bounded-*.service" in capsys.readouterr().err
+        assert not (tmp_path / ".heph").exists()
+    finally:
+        source.unlink()
+
+
 def test_engine_verbs_still_parse_after_the_agent_hook() -> None:
     parser = build_parser()
     assert parser.parse_args(["build", "widget"]).command == "build"

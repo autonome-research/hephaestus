@@ -54,6 +54,7 @@ if TYPE_CHECKING:
     # stops a sixth hand-copied loop (``core/tests/test_bounded_pass.py``).
     from hephaestus.core.executor.bounded_pass import ChildConnection as Connection
     from hephaestus.core.project_store.layout import ProjectLayout
+    from hephaestus.core.types import BuildResult
 
     from opstore import OpStore
 
@@ -545,6 +546,7 @@ class ProjectScanComparer:
         declared_transform: list[float] | None = None,
         scratch: Path | None = None,
         timeout_s: float | None = None,
+        build: BuildResult | None = None,
     ) -> ScanComparison:
         """Compare ``part``'s current build against a ``scan:`` target (§6, §7.2)."""
         from hephaestus.geom.compare import SCAN_ALIGN_MODES, refuse_scan_principal
@@ -558,7 +560,7 @@ class ProjectScanComparer:
                 "'principal' is refused by name against a scan (MESH_INGEST.md §6.5)",
                 reason="invalid_align",
             )
-        shape, artifact_ref = self.part_operand(part, scratch)
+        shape, artifact_ref = self.part_operand(part, scratch, build=build)
         operand, blob, facts = self.scan_operand(path, units)
         record = bounded_scan_distance(
             shape,
@@ -586,12 +588,16 @@ class ProjectScanComparer:
             quality=quality,
         )
 
-    def part_operand(self, name: str, scratch: Path | None) -> tuple[object, str | None]:
+    def part_operand(self, name: str, scratch: Path | None, *, build: BuildResult | None = None) -> tuple[object, str | None]:
         """One part's current successful build artifact, as a shape plus its ref."""
         from hephaestus.core.executor.artifact_geometry import load_brep_shape
         from hephaestus.core.project_store.store import blob_hash_of_ref
 
-        result = self._publisher.current_result(name)
+        # An HTTP comparison can pin the acquired immutable build, avoiding a
+        # second current-pointer read between its lease and operand acquisition.
+        result = build if build is not None else self._publisher.current_result(name)
+        if result is not None and result.part != name:
+            raise ScanRefusal("pinned build belongs to another part", reason="scan_inputs_changed")
         if result is None or result.artifact_ref is None:
             raise AddressingError(
                 f"part {name!r} has no current successful build to compare against a scan",

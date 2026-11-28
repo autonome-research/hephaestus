@@ -50,6 +50,7 @@ from opstore.types import JSONValue, TerminalState
 
 from opstore import OpStore
 
+from . import turn_control
 from .admission import BridgeAdmission, bridge_store_config
 from .cad_ops import (
     CadOps,
@@ -241,6 +242,9 @@ class _Run:
     events_dropped: int = 0
     terminal: dict[str, Any] | None = None
     on_event: EventCallback | None = None
+    # Irrevocable CAM non-admission, even if recording a stop/terminal fails.
+    # Guarded by BridgeRuntime._lock; lifetime is exactly this existing run.
+    cam_revoked: bool = False
 
     def record(self, event: dict[str, Any]) -> None:
         """Append one event, counting what the bound pushes out."""
@@ -267,6 +271,7 @@ class PromptResult:
     terminal: dict[str, Any] | None
     #: Events the run's bounded buffer dropped before ``events`` was taken.
     events_dropped: int = 0
+    effective_thinking_level: turn_control.EffectiveThinkingLevel | None = None
 
     def kinds(self) -> list[str]:
         """The ordered event kinds (handy for shape assertions)."""
@@ -796,6 +801,7 @@ class BridgeRuntime:
         # cancel is a quiet no-op — the runtime it would cancel is gone.
         self._teardown_lock = threading.Lock()
         self._closed = False
+        self._closing = False
 
         agent_dir = agent_dir or (self._layout.store_root / "agent")
         # 0700, created private and tightened if it already exists looser.
@@ -869,6 +875,10 @@ class BridgeRuntime:
         #: Serializes the tools the contract declares ``sequential`` — see
         #: :meth:`_handle_tool_dispatch`.
         self._sequential_lock = threading.Lock()
+        # In-flight CAM tokens belong to the existing admitted run, not a second
+        # worker owner. Guard registration/cancel under the run binding lock.
+        self._cam_tokens: dict[str, Any] = {}
+        self._cam_committed: OrderedDict[str, bool] = OrderedDict()
         #: Invocation key → the prompt a delegation carried. The durable
         #: delegation row stores the prompt's *hash* only (payload bytes are
         #: never duplicated into the WAL), so the runner is handed the text
@@ -1379,6 +1389,12 @@ class BridgeRuntime:
 
     def close(self) -> None:
         """Graceful shutdown: close the sidecar (no orphan) and the opstore."""
+        with self._teardown_lock, self._lock:
+            # Latch before the snapshot: handlers queued in the supervisor may
+            # still enter after close() returns and the store has been closed.
+            self._closing = True
+            for run_id in self._runs.keys() | self._cam_tokens.keys():
+                self._revoke_cam_locked(run_id)
         try:
             self._sup.notify("cancel", {"run_id": "*"})
         finally:
@@ -1469,6 +1485,7 @@ class BridgeRuntime:
         session_id: str | None = None,
         resume: bool = False,
         model: ModelRef | None = None,
+        bounded_thinking_level: str | None = None,
     ) -> str:
         """Create (or resume) a sidecar session; record its principal for authz."""
         params: dict[str, Any] = {
@@ -1485,6 +1502,11 @@ class BridgeRuntime:
             raise ModelSelectionError("invalid_params")
         if model is not None:
             params["model"] = model_ref(model)
+        if bounded_thinking_level is not None:
+            if resume or bounded_thinking_level not in ("low", "medium", "high"):
+                raise ModelSelectionError("invalid_params")
+            params["bounded_task"] = True
+            params["bounded_thinking_level"] = bounded_thinking_level
         # Named creation/re-adoption reserves the same boundary as selection.
         if session_id is not None:
             with self._lock:
@@ -1850,6 +1872,9 @@ class BridgeRuntime:
         on_event: EventCallback | None = None,
         timeout: float | None = None,
         expected_model_revision: ModelRevision | None = None,
+        interaction_mode: turn_control.InteractionMode = turn_control.DEFAULT_INTERACTION_MODE,
+        dfm_mode: turn_control.DfmMode = turn_control.DEFAULT_DFM_MODE,
+        thinking_level: turn_control.ThinkingLevel = turn_control.DEFAULT_THINKING_LEVEL,
     ) -> PromptResult:
         """Run one prompt turn; stream normalized events; return its outcome.
 
@@ -1871,6 +1896,12 @@ class BridgeRuntime:
         the rung that exists to catch a design that does not meet its brief would
         be measuring the workspace's own context block.
         """
+        try:
+            interaction_mode = turn_control.interaction_mode(interaction_mode)
+            dfm_mode = turn_control.dfm_mode(dfm_mode)
+            thinking_level = turn_control.thinking_level(thinking_level)
+        except ValueError as exc:
+            raise ModelSelectionError("invalid_params", data={"message": str(exc)}) from exc
         if expected_model_revision is not None:
             expected_model_revision = revision(expected_model_revision)
         run_id = run_id or self.new_run_id()
@@ -1911,6 +1942,9 @@ class BridgeRuntime:
                 "session_id": session_id,
                 "run_id": run_id,
                 "prompt": text,
+                "interaction_mode": interaction_mode,
+                "dfm_mode": dfm_mode,
+                "thinking_level": thinking_level,
             }
             if expected_model_revision is not None:
                 params["expected_model_revision"] = expected_model_revision
@@ -1935,6 +1969,9 @@ class BridgeRuntime:
                 timeout=TURN_SECONDS if timeout is None else timeout,
             )
             status = str(result.get("status", "completed"))
+            effective_level = turn_control.effective_thinking_level(
+                result.get("effective_thinking_level")
+            )
         except SupervisorError as exc:
             awaiting_settlement = not exc.error or exc.error.get("code") in (
                 ErrorCode.TIMEOUT,
@@ -1993,6 +2030,7 @@ class BridgeRuntime:
             events=list(run.events),
             terminal=run.terminal,
             events_dropped=run.events_dropped,
+            effective_thinking_level=effective_level,
         )
 
     def _admit_turn(
@@ -2023,6 +2061,8 @@ class BridgeRuntime:
         (§2.1), a different fact with a different remedy.
         """
         with self._lock:
+            if self._closing:
+                raise DispatchError("session_busy", "runtime is closing")
             if run.session_id in self._model_operations:
                 raise self._model_refusal(run.session_id, "model_change_in_progress")
             state = self._model_states.get(run.session_id)
@@ -2052,17 +2092,35 @@ class BridgeRuntime:
         while len(self._run_sessions) > _RUN_SESSION_BINDINGS_MAX:
             self._run_sessions.popitem(last=False)
 
-    def cancel(self, run_id: str) -> None:
+    def _revoke_cam_locked(self, run_id: str) -> str:
+        """Fence future registration and stop its current owner; caller holds _lock.
+
+        Set the existing run's latch BEFORE fallible persistence. Missing run
+        membership already denies registration; no unbounded tombstones needed.
+        The token retains commit/cancel authority: a committed result stays so.
+        """
+        run = self._runs.get(run_id)
+        if run is not None:
+            run.cam_revoked = True
+        token = self._cam_tokens.get(run_id)
+        if token is not None:
+            return token.cancel()
+        return "already_committed" if run_id in self._cam_committed else "no_active_cam"
+
+    def cancel(self, run_id: str) -> str:
         """Request cancellation of a run (aborts only its stream + tool children).
 
         Safe to call from daemon threads at any time: after :meth:`close` it
         is a quiet no-op instead of a write through a closed store.
         """
         with self._teardown_lock:
-            if self._closed:
-                return
-            self._admission.request_cancel(run_id)
+            if self._closing or self._closed:
+                return "closed"
+            with self._lock:
+                cam_status = self._revoke_cam_locked(run_id)
+                accepted = self._admission.request_cancel(run_id)
         self._sup.notify("cancel", {"run_id": run_id})
+        return cam_status if accepted else "already_terminal"
 
     def history_page(
         self, session_id: str, cursor: str | None = None, after: str | None = None
@@ -2231,10 +2289,43 @@ class BridgeRuntime:
         # per-project guarantee is the store's CAS and the lease manager, not
         # this lock.
         decl = TOOLS_BY_NAME.get(str(params.get("tool", "")))
-        if decl is None or not decl.sequential:
-            return self._dispatcher.dispatch(principal, params)
-        with self._sequential_lock:
-            return self._dispatcher.dispatch(principal, params)
+        if decl is None or decl.name != "check_program":
+            if decl is None or not decl.sequential:
+                return self._dispatcher.dispatch(principal, params)
+            with self._sequential_lock:
+                return self._dispatcher.dispatch(principal, params)
+        from hephaestus.core.native_cam_cancel import CamCancellation, scoped
+        from opstore.types import AdmissionState
+
+        run_id = str(params.get("run_id", ""))
+        token = CamCancellation()
+        with self._lock:
+            if self._closing:
+                raise DispatchError("session_busy", "runtime is closing")
+            if run_id:
+                run = self._runs.get(run_id)
+                if self._run_sessions.get(run_id) != session_id or run is None:
+                    raise DispatchError("session_busy", "CAM tool run is not active")
+                if run_id in self._cam_tokens:
+                    raise DispatchError("session_busy", "CAM tool already active for run")
+                if run.cam_revoked or self._admission.get(run_id).state in (
+                    AdmissionState.CANCEL_REQUESTED, AdmissionState.TERMINAL
+                ):
+                    token.cancel()
+                # Read failures must not leak a token outside the finally below.
+                self._cam_tokens[run_id] = token
+        try:
+            with scoped(token), self._sequential_lock:
+                return self._dispatcher.dispatch(principal, params)
+        finally:
+            if run_id:
+                with self._lock:
+                    if self._cam_tokens.get(run_id) is token:
+                        del self._cam_tokens[run_id]
+                        if token.committed:
+                            self._cam_committed[run_id] = True
+                            while len(self._cam_committed) > _RUN_SESSION_BINDINGS_MAX:
+                                self._cam_committed.popitem(last=False)
 
     def _handle_ask_user(self, params: dict[str, Any]) -> Any:
         """Ask, then record the answer against the ledger (``VALIDATION.md`` §3).
@@ -2269,7 +2360,24 @@ class BridgeRuntime:
     def _on_notification(self, method: str, params: dict[str, Any]) -> None:
         # The pump owns the bounded client queues and the durable terminal
         # channel; the per-run buffers below serve the synchronous prompt caller.
+        if method == "terminal":
+            # Fence before the pump's durable write AND acknowledgement. Either
+            # can fail; neither failure may reauthorize a queued CAM callback.
+            with self._lock:
+                self._revoke_cam_locked(str(params.get("run_id", "")))
         self._pump.on_notification(method, params)
+        if method == "py.tool_cancel":
+            run_id = params.get("run_id")
+            session_id = params.get("session_id")
+            if isinstance(run_id, str) and isinstance(session_id, str):
+                with self._lock:
+                    bound = self._run_sessions.get(run_id) == session_id and (
+                        run_id in self._runs or run_id in self._cam_tokens
+                    )
+                    if bound:
+                        self._revoke_cam_locked(run_id)
+                        with contextlib.suppress(NotFoundError):
+                            self._admission.request_cancel(run_id)
         if method == "event":
             self._on_event(params)
         elif method == "terminal":
@@ -2318,6 +2426,8 @@ class BridgeRuntime:
 
     def _backpressure_cancel(self, run_id: str) -> None:
         """Pump callback: a client queue overflowed past coalescing — cancel the run."""
+        with self._lock:
+            self._revoke_cam_locked(run_id)
         self._sup.notify("cancel", {"run_id": run_id})
 
     def _on_process_loss(self, event: ProcessLossEvent) -> None:
@@ -2345,27 +2455,37 @@ class BridgeRuntime:
         followed by an ack that fails is a distinct state (the terminal exists,
         the slot is still held) that only the next start resolves.
         """
+        with self._lock:
+            # Fence every affected run before any fallible durable recovery.
+            # A failed read/write for one run must not abandon the other owners.
+            for run_id in event.tracked_run_ids:
+                self._revoke_cam_locked(run_id)
         for run_id in event.tracked_run_ids:
-            existing = self._admission.get_terminal(run_id)
-            if existing is not None:
-                continue
-            terminal_id = f"interrupted:{run_id}"
-            try:
-                self._admission.ingest_terminal(
-                    run_id,
-                    terminal_id,
-                    TerminalState.INTERRUPTED,
-                    {"reason": "interrupted"},
-                )
-            except (NotFoundError, TerminalConflictError):
-                continue
-            except Exception as exc:
-                self._record_recovery_fault(run_id, "terminal", exc, event)
-                continue
-            try:
-                self._admission.acknowledge(run_id, terminal_id)
-            except Exception as exc:
-                self._record_recovery_fault(run_id, "acknowledge", exc, event)
+            with self._lock:
+                try:
+                    existing = self._admission.get_terminal(run_id)
+                except Exception as exc:
+                    self._record_recovery_fault(run_id, "read", exc, event)
+                    continue
+                if existing is not None:
+                    continue
+                terminal_id = f"interrupted:{run_id}"
+                try:
+                    self._admission.ingest_terminal(
+                        run_id,
+                        terminal_id,
+                        TerminalState.INTERRUPTED,
+                        {"reason": "interrupted"},
+                    )
+                except (NotFoundError, TerminalConflictError):
+                    continue
+                except Exception as exc:
+                    self._record_recovery_fault(run_id, "terminal", exc, event)
+                    continue
+                try:
+                    self._admission.acknowledge(run_id, terminal_id)
+                except Exception as exc:
+                    self._record_recovery_fault(run_id, "acknowledge", exc, event)
 
     def _record_recovery_fault(
         self, run_id: str, stage: str, exc: BaseException, event: ProcessLossEvent

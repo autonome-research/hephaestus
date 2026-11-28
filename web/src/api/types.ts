@@ -23,6 +23,18 @@ export interface ProjectDocument {
   readonly capabilities?: { readonly secure_executor: boolean; readonly git: boolean };
 }
 
+/** POST /api/v1/files: registration receipt, NOT a successful geometry build. */
+export interface FileAdmissionResult {
+  readonly status: "ok";
+  readonly name: string;
+  readonly kind: "reference" | "step" | "mesh" | "points";
+  readonly sha256: string;
+  readonly bytes: number;
+  readonly identity: string;
+  readonly admitted: true;
+  readonly replayed?: true;
+}
+
 /** One row of `GET /api/v1/parts` — `list_parts_projection`. */
 export interface PartSummary {
   readonly name: string;
@@ -92,6 +104,8 @@ export interface StatementCheckpoint {
  * selection table — three plausible numbers exist and the gate names this one.
  */
 export interface BuildDocument {
+  /** Opaque server-authored complete input/publication/admission lease, not a mesh hash. */
+  readonly build_input_identity?: string | null;
   readonly status: "ok" | "error" | "not_built";
   readonly current: boolean;
   /**
@@ -464,6 +478,7 @@ export interface CheckResultDocument {
 
 /** The `heph check --json` document, served verbatim by the shared serializer. */
 export interface CheckReportDocument {
+  readonly input_identity?: string | null;
   readonly part: string;
   readonly check_set_generation: number;
   readonly check_bundle_ref: string;
@@ -601,4 +616,163 @@ export interface ResolvedSelection {
     readonly reason?: string;
   };
   readonly crop_artifact_ref: string | null;
+}
+
+/**
+ * `GET /api/v1/cam/status` — the read-only recorded CAM projection
+ * (`server/src/hephaestus/http/cam_projection.py`; backend API-CONTRACT.md).
+ *
+ * The route is deliberately WEAKER than the native check's publication
+ * authority: the web process cannot verify the native dependency closure, so an
+ * undrifted historical record reads `unknown`, NEVER a verified clean result.
+ * The vocabulary is closed at five and none of them is green. The client must
+ * not recalculate verdicts or numbers: every fact below is rendered with the
+ * server's own value and its `cam.*` source path.
+ *
+ * `measurement_state` is the historical persisted checked/unresolvable state,
+ * not a present-tense safety assertion.
+ */
+export type CamStatusValue = "not_checked" | "unknown" | "stale" | "refused" | "partial";
+
+/** The one scope string the route ever reports. */
+export type CamScope = "sampled_native_cam_not_manufacturing_certification";
+
+/** Captured stock/fixture/WCS declaration identity — never free-text provenance. */
+export interface CamSetupDeclaration {
+  readonly stock_id: string | null;
+  readonly fixture_id: string | null;
+  readonly wcs_id: string | null;
+  readonly spindle_axis: string | null;
+  readonly assumed: boolean | null;
+  readonly stock: {
+    readonly kind: string | null;
+    readonly material: string | null;
+    readonly origin_anchor: string | null;
+    readonly diameter_mm: number | null;
+    readonly height_mm: number | null;
+    readonly extents_mm: readonly (number | null)[] | null;
+  };
+  readonly tolerance: CamSimulationBudgets | null;
+  readonly wcs: {
+    readonly code: string | null;
+    readonly datum: string | null;
+    readonly z_zero: string | null;
+  };
+  readonly fixture_members: readonly {
+    readonly part: string | null;
+    readonly anchor: string | null;
+    readonly offset_mm: readonly (number | null)[] | null;
+  }[];
+}
+
+export interface CamEpoch {
+  readonly config_sha256: string | null;
+  readonly registries_sha256: string | null;
+  readonly declarations_sha256: Readonly<Record<string, string | null>>;
+  readonly generations: Readonly<Record<string, number | null>>;
+  readonly parts: Readonly<
+    Record<string, { readonly artifact_ref: string | null; readonly bundle_ref: string | null }>
+  >;
+}
+
+export interface CamOperation {
+  readonly op: string | null;
+  readonly tool: string | null;
+  readonly moves: number | null;
+  readonly samples: number | null;
+}
+
+export interface CamCoverageItem {
+  readonly tag: string | null;
+  readonly operation: string | null;
+  readonly reason: string | null;
+}
+
+export interface CamCoverage {
+  readonly verdict: string | null;
+  readonly covered: readonly CamCoverageItem[] | null;
+  readonly uncovered: readonly CamCoverageItem[] | null;
+  readonly occlusions: readonly CamCoverageItem[] | null;
+}
+
+export interface CamRoundTrip {
+  readonly verdict: string | null;
+  readonly moves: number | null;
+  readonly parsed_moves: number | null;
+}
+
+export interface CamSimulation {
+  readonly verdict: string | null;
+  readonly a_only_mm3: number | null;
+  readonly b_only_mm3: number | null;
+  readonly common_mm3: number | null;
+  readonly iou: number | null;
+  readonly max_deviation_mm: number | null;
+  readonly samples_evaluated: number | null;
+  readonly min_resolvable_mm3: number | null;
+}
+
+export interface CamSimulationBudgets {
+  readonly gouge_budget_mm3: number | null;
+  readonly rest_budget_mm3: number | null;
+  readonly rejects_mm3: number | null;
+  readonly max_deviation_mm: number | null;
+}
+
+export interface CamCollision {
+  readonly verdict: string | null;
+  readonly samples_evaluated: number | null;
+  readonly booleans_evaluated: number | null;
+  readonly potential_booleans: number | null;
+  readonly subsample: number | null;
+  readonly scene: readonly string[] | null;
+  readonly checked_bodies: readonly string[] | null;
+  readonly not_checked: readonly string[] | null;
+}
+
+export interface CamCollisionEvent {
+  readonly operation: string | null;
+  readonly body: string | null;
+  readonly scene_body: string | null;
+  readonly move: number | null;
+  readonly sample: number | null;
+  readonly overlap_mm3: number | null;
+}
+
+/**
+ * One serialized setup row. A row for a setup missing from the projection
+ * carries ONLY `setup`/`status`/`reason`/`measurement_state`/`stale_inputs`/
+ * `scope`, so every evidence field is optional; absent means absent, never an
+ * empty pass.
+ */
+export interface CamSetupRow {
+  readonly setup: string | null;
+  readonly status: CamStatusValue;
+  readonly reason: string | null;
+  readonly measurement_state: string | null;
+  readonly stale_inputs: readonly string[];
+  readonly scope: CamScope;
+  readonly setup_declaration?: CamSetupDeclaration | null;
+  readonly source_artifact_ref?: string | null;
+  readonly program_sha256?: string | null;
+  readonly native_toolchain?: string | null;
+  readonly epoch?: CamEpoch;
+  readonly operations?: readonly CamOperation[] | null;
+  readonly coverage?: CamCoverage | null;
+  readonly round_trip?: CamRoundTrip | null;
+  readonly simulation?: CamSimulation | null;
+  readonly simulation_budgets?: CamSimulationBudgets | null;
+  readonly collision?: CamCollision | null;
+  readonly collision_events?: readonly CamCollisionEvent[] | null;
+  readonly refusal_reasons?: readonly (string | null)[] | null;
+  readonly finding_reasons?: readonly (string | null)[] | null;
+}
+
+/** The route's whole answer. `unknown` with empty `setups` is NOT a success. */
+export interface CamStatusDocument {
+  readonly status: CamStatusValue;
+  readonly reason: string | null;
+  readonly partial: boolean;
+  readonly scope: CamScope;
+  readonly setups: readonly CamSetupRow[];
 }

@@ -24,6 +24,8 @@
 
 import http from "node:http";
 import path from "node:path";
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync } from "node:fs";
 import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
 import type { ApiKeyAuth, AuthPrompt } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -84,6 +86,8 @@ export interface PiNativeProviderSpec {
   readonly id: string;
   readonly kind: "pi_native";
   readonly models: readonly PiNativeModelSpec[];
+  /** Opt-in nonsecret Pi models.json overlay; never a credential or endpoint. */
+  readonly model_metadata?: { readonly path: string; readonly sha256: string; readonly provenance: string };
 }
 
 export type ProviderSpec = KeyedProviderSpec | PiNativeProviderSpec;
@@ -93,7 +97,8 @@ export type RuntimeConfigErrorCode =
   | "credential_not_allowlisted"
   | "provider_unknown"
   | "provider_not_authenticated"
-  | "model_unknown";
+  | "model_unknown"
+  | "model_metadata_invalid";
 
 export class RuntimeConfigError extends Error {
   readonly code: RuntimeConfigErrorCode;
@@ -143,6 +148,7 @@ export interface ProviderAvailability {
    * partial usability from becoming a silent fallback.
    */
   readonly unavailable_models?: readonly UnavailableProviderModel[];
+  readonly model_metadata?: { readonly sha256: string; readonly provenance: string };
 }
 
 /** What `createModelRuntime` now returns: the runtime and what verified. */
@@ -243,6 +249,44 @@ function apiForKind(kind: KeyedProviderSpec["kind"]): string {
   return kind === "anthropic" ? "anthropic-messages" : "openai-completions";
 }
 
+function validatedModelMetadata(providers: readonly ProviderSpec[]): PiNativeProviderSpec["model_metadata"] | undefined {
+  const declared = providers.filter((p): p is PiNativeProviderSpec => p.kind === "pi_native" && p.model_metadata !== undefined);
+  if (declared.length === 0) return undefined;
+  const provider = declared[0]!;
+  const meta = provider.model_metadata!;
+  const refuse = (): never => { throw new RuntimeConfigError("model_metadata_invalid", "openai-codex", "operator model metadata must be a pinned nonsecret openai-codex/gpt-6-sol Pi models.json declaration"); };
+  if (declared.length !== 1 || provider.id !== "openai-codex" || !provider.models.some(m => m.id === "gpt-6-sol")
+      || !path.isAbsolute(meta.path) || !/^[0-9a-f]{64}$/.test(meta.sha256)
+      || !/^[A-Za-z0-9._/-]{1,128}$/.test(meta.provenance)) refuse();
+  const stat = lstatSync(meta.path);
+  if (!stat.isFile() || (stat.mode & 0o077) !== 0 || stat.size > 16_384) refuse();
+  const bytes = readFileSync(meta.path);
+  if (createHash("sha256").update(bytes).digest("hex") !== meta.sha256) refuse();
+  let doc: unknown;
+  try { doc = JSON.parse(bytes.toString("utf8")); } catch { refuse(); }
+  const fields = (value: unknown, keys: readonly string[]): value is Record<string, unknown> =>
+    !!value && typeof value === "object" && !Array.isArray(value)
+    && Object.keys(value).every(key => keys.includes(key));
+  if (!fields(doc, ["providers"])) refuse();
+  const providersDoc = doc as Record<string, unknown>;
+  if (!fields(providersDoc.providers, ["openai-codex"])) refuse();
+  const def = (providersDoc.providers as Record<string, unknown>)["openai-codex"]; 
+  if (!fields(def, ["models"])) refuse();
+  const entry = def as Record<string, unknown>;
+  if (!Array.isArray(entry.models) || entry.models.length !== 1) refuse();
+  const model: unknown = (entry.models as unknown[])[0];
+  if (!fields(model, ["id", "name", "api", "reasoning", "input", "cost", "contextWindow", "maxTokens"])
+      || model.id !== "gpt-6-sol" || model.api !== "openai-codex-responses" || model.reasoning !== true
+      || typeof model.name !== "string" || !model.name || !Array.isArray(model.input)
+      || !model.input.includes("text") || !model.input.every((x: unknown) => x === "text" || x === "image")
+      || !Number.isSafeInteger(model.contextWindow) || (model.contextWindow as number) <= 0
+      || !Number.isSafeInteger(model.maxTokens) || (model.maxTokens as number) <= 0
+      || !fields(model.cost, ["input", "output", "cacheRead", "cacheWrite"])) refuse();
+  const cost = (model as Record<string, unknown>).cost as Record<string, unknown>;
+  if (!["input", "output", "cacheRead", "cacheWrite"].every(k => typeof cost[k] === "number" && Number.isFinite(cost[k]) && (cost[k] as number) >= 0)) refuse();
+  return meta;
+}
+
 /**
  * Build the app-owned ModelRuntime from a configure payload. Network model
  * discovery is disabled; only the providers explicitly listed are registered.
@@ -269,17 +313,17 @@ export async function createModelRuntime(
   config: RuntimeConfig,
   paths: RuntimePaths,
 ): Promise<ConfiguredRuntime> {
+  const overlay = validatedModelMetadata(config.providers);
   const runtime = await ModelRuntime.create({
     authPath: path.join(paths.agentDir, "auth.json"),
-    // Keep model definitions versioned with the integrity-checked sidecar. The
-    // discovery offer may have read model ids from another (newer) Pi's cache,
-    // but importing that cache's definitions would bypass this package boundary
-    // and can pair new metadata with old transports. Unknown discovered ids are
-    // therefore retained and reported per model below, not loaded as code/data
-    // for this runtime and not allowed to poison known declared models.
-    modelsPath: null,
+    // Bundled definitions by default. The only external overlay is an opt-in,
+    // hash-pinned, schema-restricted operator declaration for exact Codex Sol;
+    // ambient/global Pi model caches and unrelated endpoints are never read.
+    modelsPath: overlay?.path ?? null,
     allowModelNetwork: false,
   });
+  if (overlay && createHash("sha256").update(readFileSync(overlay.path)).digest("hex") !== overlay.sha256)
+    throw new RuntimeConfigError("model_metadata_invalid", "openai-codex", "metadata changed while configuring");
   const credentials = config.credentials ?? {};
   const runtimeKeys = config.runtimeKeys ?? {};
   const availability: ProviderAvailability[] = [];
@@ -293,6 +337,7 @@ export async function createModelRuntime(
           id: provider.id,
           available: true,
           ...(unavailableModels.length > 0 ? { unavailable_models: unavailableModels } : {}),
+          ...(provider.model_metadata ? { model_metadata: { sha256: provider.model_metadata.sha256, provenance: provider.model_metadata.provenance } } : {}),
         });
         continue;
       }
@@ -478,6 +523,7 @@ export interface FakeModelOptions {
   readonly modelId?: string;
   readonly contextWindow?: number;
   readonly maxTokens?: number;
+  readonly reasoning?: boolean;
   /** Response for tool-less requests (compaction/summarization). */
   readonly summarize?: (req: FakeRequestInfo) => string;
 }
@@ -511,6 +557,7 @@ export class FakeModel {
   private cursor = 0;
   private readonly contextWindow: number;
   private readonly maxTokens: number;
+  private readonly reasoning: boolean;
   private readonly summarize: (req: FakeRequestInfo) => string;
 
   private constructor(server: http.Server, port: number, script: FakeTurnResolver[], opts: FakeModelOptions) {
@@ -521,6 +568,7 @@ export class FakeModel {
     this.baseUrl = `http://127.0.0.1:${port}/v1`;
     this.contextWindow = opts.contextWindow ?? 128000;
     this.maxTokens = opts.maxTokens ?? 4096;
+    this.reasoning = opts.reasoning ?? false;
     this.summarize = opts.summarize ?? ((req) => summarizeDefault(req));
     this.script = script;
   }
@@ -559,7 +607,8 @@ export class FakeModel {
       name: "Hephaestus Fake Provider",
       baseUrl: this.baseUrl,
       models: [
-        { id: this.modelId, name: "Heph Fake Model", contextWindow: this.contextWindow, maxTokens: this.maxTokens },
+        { id: this.modelId, name: "Heph Fake Model", contextWindow: this.contextWindow,
+          maxTokens: this.maxTokens, reasoning: this.reasoning },
       ],
     };
   }

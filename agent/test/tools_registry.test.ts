@@ -52,6 +52,22 @@ describe("buildToolSet", () => {
     expect(byName.get("measure")!.description).toContain("Metric facade");
   });
 
+  it("forwards Pi's real tool AbortSignal to its run-bound CAM owner", async () => {
+    let answer!: (value: JsonValue) => void;
+    const request: RpcRequest = () => new Promise<JsonValue>((resolve) => { answer = resolve; });
+    const cancellations: string[] = [];
+    const proxy = new ToolProxy(request, (session, run) => cancellations.push(`${session}/${run}`));
+    const check = buildToolSet("orchestrator", { proxy, resolveContext: ctxFor })
+      .find((tool) => tool.name === "check_program")!;
+    const abort = new AbortController();
+    const pending = check.execute("cam-call", {}, abort.signal, undefined, {} as never);
+    await Promise.resolve();
+    abort.abort();
+    expect(cancellations).toEqual(["sess-1/run-1"]);
+    answer({ status: "ok", programs: [], partial: false });
+    await expect(pending).rejects.toThrow("Operation aborted");
+  });
+
   it("routes a tool call through the proxy with the resolved per-call context", async () => {
     const calls: { method: string; params: { [k: string]: JsonValue } }[] = [];
     const request: RpcRequest = async (method, params) => {

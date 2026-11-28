@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { RpcPeer, RpcError, ErrorCode, FRAME_VERSION } from "../src/rpc.js";
 import { FrameDecoder, encodeFrame, type JsonValue } from "../src/framing.js";
 
@@ -70,6 +70,24 @@ describe("RpcPeer request/response correlation", () => {
 });
 
 describe("RpcPeer guards", () => {
+  it("CAM timeout sends bound physical stop and holds the reply through cleanup grace", async () => {
+    vi.useFakeTimers();
+    try {
+      const sent: Array<{ [k: string]: JsonValue }> = [];
+      const peer = new RpcPeer((frame) => sent.push(frame));
+      const pending = peer.request("py.tool_dispatch", {
+        session_id: "s1", run_id: "r1", tool: "check_program",
+      }, 10);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sent[1]).toMatchObject({ method: "py.tool_cancel", params: { session_id: "s1", run_id: "r1" } });
+      expect(peer.pendingCount).toBe(1);
+      await peer.handleFrame(Buffer.from(JSON.stringify({ hv: FRAME_VERSION, jsonrpc: "2.0", id: 1, result: { status: "cancelled" } })));
+      await expect(pending).resolves.toEqual({ status: "cancelled" });
+      expect(peer.pendingCount).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("rejects with BUSY when the pending map is full", async () => {
     const dropped = new RpcPeer(() => {}, { maxPending: 1, defaultTimeoutMs: 0 });
     void dropped.request("slow.one"); // occupies the only slot, never resolves

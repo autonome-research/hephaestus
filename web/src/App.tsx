@@ -4,9 +4,9 @@
 // The app root: the query client, the token gate, and the one server→pin edge.
 
 import { useEffect, useState } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { MissingTokenError, WorkspaceError } from "./api/client";
-import { useBuild, useParts } from "./api/queries";
+import { keys, useBuild, useParts } from "./api/queries";
 import type { PartSummary } from "./api/types";
 import { subscribeToken, workspaceToken } from "./api/token";
 import { NoToken } from "./components/NoToken";
@@ -52,10 +52,18 @@ function useHeldToken(): string | null {
 function CurrentBuildObserver(): null {
   const part = useWorkspace((s) => s.part);
   const build = useBuild(part);
+  const client = useQueryClient();
   const ref = build.data?.artifact_ref ?? null;
   useEffect(() => {
     workspaceStore.observeCurrent(ref);
   }, [ref]);
+  // Even with Checks unmounted, an observed stale build retires cached passes.
+  // A later restoration of identical source/ref must rerun the read.
+  useEffect(() => {
+    if (part !== null && (build.data?.stale === true || build.isError)) {
+      client.removeQueries({ queryKey: keys.checks(part) });
+    }
+  }, [part, build.data?.stale, build.isError, client]);
   return null;
 }
 

@@ -288,6 +288,32 @@ class TestUnresolvableTaxonomy:
 
 
 class TestStaleness:
+    def test_source_only_edit_requires_rebuild_and_recheck_even_if_brep_is_equal(
+        self, project: tuple[ProjectLayout, OpStore]
+    ) -> None:
+        layout, store = project
+        _declare(store, layout, fit_entry())
+        evaluator = AssemblyEvaluator(layout, store)
+        first = evaluator.evaluate()
+        assert first.satisfied == ("c-pin-fit",)
+        previous_ref = first.artifact_refs["pin"]
+        source = layout.part_path("pin")
+        source.write_text(
+            source.read_text(encoding="utf-8") + "\n# source-only edit\n", encoding="utf-8"
+        )
+        projected = evaluator.projected()
+        assert projected is not None and projected.stale == ("pin",)
+        unchecked = evaluator.evaluate()
+        assert unchecked.unresolvable == ("c-pin-fit",)
+        assert _outcome(unchecked, "c-pin-fit").reason == "stale_build"
+        build_part(Publisher(layout, store), layout, "pin")
+        still_old = evaluator.projected()
+        assert still_old is not None and still_old.stale == ("pin",)
+        checked = evaluator.evaluate()
+        assert checked.satisfied == ("c-pin-fit",)
+        assert checked.artifact_refs["pin"] == previous_ref  # equal geometry, changed source
+        assert evaluator.projected() is not None and evaluator.projected().stale == ()
+
     def test_an_edit_that_breaks_a_fit_marks_the_projection_stale_and_flips_it(
         self, project: tuple[ProjectLayout, OpStore]
     ) -> None:

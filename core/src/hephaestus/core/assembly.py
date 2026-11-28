@@ -105,7 +105,7 @@ from hephaestus.core.project_store.store import blob_hash_of_ref
 from hephaestus.core.types import BuildResult
 from opstore.types import JSONValue
 
-from opstore import OpStore, canonical_json
+from opstore import OpStore, canonical_json, sha256_canonical_json
 
 if TYPE_CHECKING:
     # Runtime imports of the motion engine stay lazy (it needs the kernel and,
@@ -360,6 +360,9 @@ class AssemblyStatus:
     #: had no current build — recorded so the projection can tell later whether
     #: a rebuild invalidated this status.
     artifact_refs: Mapping[str, str] = field(default_factory=dict[str, str])
+    #: Fingerprints of ALL recorded build input legs, not the BRep bytes. A
+    #: same-geometry rebuild after a script edit must still stale this report.
+    input_refs: Mapping[str, str] = field(default_factory=dict[str, str])
     #: Parts whose current build has moved since this status was computed. Empty
     #: at evaluation time; publication fills it in.
     stale: tuple[str, ...] = ()
@@ -404,6 +407,7 @@ class AssemblyStatus:
             "artifact_refs": {
                 name: self.artifact_refs[name] for name in sorted(self.artifact_refs)
             },
+            "input_refs": {name: self.input_refs[name] for name in sorted(self.input_refs)},
             "stale": list(self.stale),
             "counts": cast("JSONValue", self.counts),
             "blocking": list(self.blocking()),
@@ -434,7 +438,19 @@ class AssemblyStatus:
             stale = tuple(
                 item for item in cast("list[JSONValue]", stale_raw) if isinstance(item, str)
             )
-        return cls(generation=generation, constraints=outcomes, artifact_refs=refs, stale=stale)
+        raw_inputs = data.get("input_refs", {})
+        inputs = (
+            {name: value for name, value in raw_inputs.items() if isinstance(value, str)}
+            if isinstance(raw_inputs, dict)
+            else {}
+        )
+        return cls(
+            generation=generation,
+            constraints=outcomes,
+            artifact_refs=refs,
+            input_refs=inputs,
+            stale=stale,
+        )
 
 
 # --------------------------------------------------------------------------
@@ -601,6 +617,14 @@ class AssemblyEvaluator:
         ``None`` means *never evaluated* — which is not the same as "nothing to
         check", and the CLI says so rather than printing an empty table.
         """
+        if (self.layout.root / "assembly.json").exists():
+            from hephaestus.core.physical_assembly import PhysicalAssembly
+
+            physical = PhysicalAssembly(self.layout, self._store).current()
+            if physical is None:
+                return None
+            status = AssemblyStatus.from_json(physical["snapshot"]["checks"])
+            return dataclasses.replace(status, stale=tuple(physical["stale"]))
         projection = self._publisher.projections.state().assembly
         if projection is None:
             return None
@@ -611,7 +635,29 @@ class AssemblyEvaluator:
         if not isinstance(raw, dict):  # pragma: no cover - our own canonical JSON
             return None
         status = AssemblyStatus.from_json(cast("Mapping[str, JSONValue]", raw))
-        return dataclasses.replace(status, stale=tuple(projection.stale))
+        # Publication tracks artifact moves; live filesystem source edits do
+        # not flip a pointer, and equal-geometry rebuilds can retain its ref.
+        # Bind the status to the consumed build-input identity AND check those
+        # recorded inputs against live source/import/config. Older projections
+        # missing input_refs fail closed rather than inheriting a green lease.
+        stale = set(projection.stale)
+        for part, artifact_ref in status.artifact_refs.items():
+            current = self._publisher.current_result(part)
+            freshness = self._publisher.freshness(part)
+            if (
+                current is None
+                or current.artifact_ref != artifact_ref
+                or not status.input_refs.get(part)
+                or sha256_canonical_json(current.input_hashes.to_json()) != status.input_refs[part]
+                or freshness is None
+                or not freshness.fresh
+            ):
+                stale.add(part)
+        if self.constraints.state().generation != status.generation:
+            # Constraints can change without a build; a generation mismatch is
+            # never a fresh report even when every anchored part is unchanged.
+            stale.add("constraints")
+        return dataclasses.replace(status, stale=tuple(sorted(stale)))
 
     def projected_ref(self) -> str | None:
         """``artifact:assembly-status:sha256:…`` of the projected status, if any.
@@ -620,6 +666,11 @@ class AssemblyEvaluator:
         finding or a bench score can cite the exact measurement it read rather
         than "the assembly status at the time".
         """
+        if (self.layout.root / "assembly.json").exists():
+            from hephaestus.core.physical_assembly import PhysicalAssembly
+
+            physical = PhysicalAssembly(self.layout, self._store).current()
+            return None if physical is None else str(physical["artifact_ref"])
         projection = self._publisher.projections.state().assembly
         if projection is None:
             return None
@@ -633,6 +684,7 @@ class AssemblyEvaluator:
         *,
         record: bool = True,
         scratch: Path | None = None,
+        transforms: Mapping[str, Any] | None = None,
     ) -> AssemblyStatus:
         """Evaluate now (``ASSEMBLY.md`` §2: status is recomputed on demand).
 
@@ -651,19 +703,23 @@ class AssemblyEvaluator:
         state = self.constraints.state()
         entries = _select(state, ids)
         if scratch is not None:
-            status = self._evaluate_in(entries, state.generation, scratch)
+            status = self._evaluate_in(entries, state.generation, scratch, transforms)
         else:
             self.layout.store_root.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(
                 prefix="heph-assembly-", dir=self.layout.store_root
             ) as tmp:
-                status = self._evaluate_in(entries, state.generation, Path(tmp))
+                status = self._evaluate_in(entries, state.generation, Path(tmp), transforms)
         if record and ids is None:
             self._project(status)
         return status
 
     def _evaluate_in(
-        self, entries: Sequence[ConstraintEntry], generation: int, scratch: Path
+        self,
+        entries: Sequence[ConstraintEntry],
+        generation: int,
+        scratch: Path,
+        transforms: Mapping[str, Any] | None = None,
     ) -> AssemblyStatus:
         resolver = AnchorResolver(self.layout, self._store, self._publisher, scratch)
         posed: MotionResolution | None = None
@@ -675,11 +731,26 @@ class AssemblyEvaluator:
             from hephaestus.core.motion import motion_resolution
 
             posed = motion_resolution(self.layout, self._store, resolver)
-        outcomes = [self._evaluate_one(entry, resolver, posed) for entry in entries]
+        outcomes = [self._evaluate_one(entry, resolver, posed, transforms) for entry in entries]
+        refs = resolver.artifact_refs()
+        # Include anchors refused *before* loading geometry (stale builds) so
+        # their next rebuild and their consumed input identities stay visible.
+        for entry in entries:
+            for anchor in entry.anchors:
+                if anchor.part not in refs:
+                    current = self._publisher.current_result(anchor.part)
+                    refs[anchor.part] = (
+                        current.artifact_ref if current and current.artifact_ref else ""
+                    )
         return AssemblyStatus(
             generation=generation,
             constraints=tuple(outcomes),
-            artifact_refs=resolver.artifact_refs(),
+            artifact_refs=refs,
+            input_refs={
+                part: sha256_canonical_json(result.input_hashes.to_json())
+                for part in refs
+                if (result := self._publisher.current_result(part)) is not None
+            },
         )
 
     def _evaluate_one(
@@ -687,10 +758,39 @@ class AssemblyEvaluator:
         entry: ConstraintEntry,
         resolver: AnchorResolver,
         posed: MotionResolution | None,
+        transforms: Mapping[str, Any] | None = None,
     ) -> ConstraintOutcome:
+        # The geometry resolver intentionally permits immutable historical
+        # builds for other consumers. An *ordinary current assembly check* may
+        # not call those stale bytes a measurement of the edited design.
+        for anchor in entry.anchors:
+            result = self._publisher.current_result(anchor.part)
+            if result is None:
+                continue  # the resolver reports missing_part/no_current_build
+            freshness = self._publisher.freshness(anchor.part)
+            if freshness is None or not freshness.fresh:
+                refs = [
+                    AnchorRef(anchor=a.text, part=a.part, selector=a.selector)
+                    for a in entry.anchors
+                ]
+                return _unresolvable(
+                    entry,
+                    refs,
+                    "stale_build",
+                    f"part {anchor.part!r} has stale/unverified build inputs; explicitly rebuild",
+                )
         refs, shapes, failed = self._resolve_pair(entry, resolver)
         if failed is not None:
             return failed
+        if transforms:
+            from hephaestus.geom.kinematics import transformed_shape
+
+            for index, anchor in enumerate(entry.anchors):
+                if anchor.part not in transforms:
+                    return _unresolvable(
+                        entry, refs, "missing_part", f"no instance placement for {anchor.part}"
+                    )
+                shapes[index] = transformed_shape(shapes[index], transforms[anchor.part])
         if entry.poses:
             assert posed is not None  # _evaluate_in resolves motion when any entry binds
             return self._measure_posed(entry, refs, shapes[0], shapes[1], posed)

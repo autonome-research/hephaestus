@@ -43,6 +43,7 @@ import binascii
 import json
 import os
 import signal
+import subprocess
 import sys
 import threading
 from collections.abc import Callable
@@ -368,6 +369,44 @@ def _resolve_selection(text: str, options: list[str], *, multi: bool, allow_free
 # the verb
 
 
+def _require_bounded_unit() -> None:
+    """Refuse unowned bounded launches: the manager is the 600s outer authority.
+
+    systemd-run --user creates the owned control group; we do not signal numeric
+    PIDs or supervise another process tree. Application cancellation is separate.
+    """
+    try:
+        cgroup = Path("/proc/self/cgroup").read_text(encoding="utf-8")
+        units = [line.split(":", 2)[2].rsplit("/", 1)[-1] for line in cgroup.splitlines()
+                 if line.startswith("0::")]
+        unit = next(u for u in units if u.startswith("heph-bounded-") and u.endswith(".service"))
+        result = subprocess.run(
+            ["systemctl", "--user", "show", unit,
+             "-p", "RuntimeMaxUSec", "-p", "TimeoutStopUSec", "-p", "KillMode",
+             "-p", "UMask", "-p", "MemoryMax", "-p", "MemorySwapMax",
+             "-p", "TasksMax", "-p", "CPUQuotaPerSecUSec"],
+            capture_output=True, text=True, timeout=5, check=True,
+            env={"PATH": "/usr/bin:/bin", "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}",
+                 "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{os.getuid()}/bus"},
+        )
+        props = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        if not (props.get("RuntimeMaxUSec") == "9min"
+                and props.get("TimeoutStopUSec") == "1min"
+                and props.get("KillMode") == "control-group"
+                and props.get("UMask") == "0077"
+                and props.get("MemorySwapMax") == "0"
+                and props.get("MemoryMax") in ("1073741824", "4294967296")
+                and props.get("TasksMax") in ("256", "1024")
+                and props.get("CPUQuotaPerSecUSec") == "2s"):
+            raise ValueError("bounded unit limits differ")
+    except (OSError, ValueError, StopIteration, subprocess.SubprocessError) as exc:
+        raise CliUsageError(
+            "bounded task requires an owned heph-bounded-*.service unit with "
+            "RuntimeMaxSec=540 TimeoutStopSec=60 KillMode=control-group "
+            "UMask=0077 MemoryMax=1G|4G MemorySwapMax=0 TasksMax=256|1024 CPUQuota=200%"
+        ) from exc
+
+
 def _cmd_agent(args: argparse.Namespace) -> int:
     explicit = cast("str | None", args.project)
     start = Path(explicit or Path.cwd()).expanduser()
@@ -385,6 +424,25 @@ def _cmd_agent(args: argparse.Namespace) -> int:
     # `except Exception` this replaces reported an unrelated bug as "not a
     # Hephaestus project" (ledger J-cli-robustness-22).
     project_root = project_root_or_refuse(start)
+    bounded_file = cast("str | None", args.bounded_prompt_file)
+    bounded_level = cast("str | None", args.bounded_thinking_level)
+    if (bounded_file is None) != (bounded_level is None):
+        raise CliUsageError(
+            "bounded task needs both --bounded-prompt-file and --bounded-thinking-level"
+        )
+    if bounded_file is not None and (args.resume or args.session is None):
+        raise CliUsageError("bounded task needs a fresh explicit --session and cannot resume")
+    if bounded_file is not None:
+        prompt_source = Path(bounded_file).expanduser().resolve()
+        if (
+            prompt_source.is_relative_to(project_root)
+            or not prompt_source.is_file()
+            or prompt_source.stat().st_size > 32_768
+        ):
+            raise CliUsageError(
+                "bounded prompt must be an existing <=32KiB file outside the project"
+            )
+        _require_bounded_unit()
 
     # Deferred to the handler (ledger J-cli-startup-1) and placed *after* the
     # project resolve on purpose: "not a Hephaestus project" is the answer for
@@ -418,6 +476,10 @@ def _cmd_agent(args: argparse.Namespace) -> int:
         print(f"heph: {exc.code}: {exc.message}", file=sys.stderr)
         return 1
     if client is not None:
+        if bounded_file is not None:
+            raise CliUsageError(
+                "bounded task refuses client mode: the owning server cannot adopt this policy"
+            )
         return _cmd_agent_client(args, project_root, client)
 
     config_path = resolve_config_path(project_root, cast("str | None", args.providers))
@@ -493,10 +555,22 @@ def _cmd_agent(args: argparse.Namespace) -> int:
             part=cast("str | None", args.part),
             session_id=session_name,
             resume=resume,
+            **({"model": {"provider_id": "openai-codex", "model_id": "gpt-6-sol"},
+                "bounded_thinking_level": bounded_level} if bounded_file is not None else {}),
         )
         print(f"heph agent · project {project_root} · session {session_id} ({profile})")
-        print("type a prompt, or Ctrl-D to leave; Ctrl-C cancels the running turn.")
-        exit_code = _repl(runtime, session_id, console)
+        if bounded_file is not None:
+            # The prompt is operator-owned outside the project, never copied
+            # into its reference/tool tree. The exact model was pinned above.
+            prompt = prompt_source.read_text(encoding="utf-8")
+            result = runtime.prompt(session_id, prompt, run_id=runtime.new_run_id(),
+                                    on_event=console.on_event, answerer=answerer,
+                                    thinking_level=bounded_level, timeout=600)
+            console.finish(result)
+            exit_code = 0 if result.status == "completed" else 1
+        else:
+            print("type a prompt, or Ctrl-D to leave; Ctrl-C cancels the running turn.")
+            exit_code = _repl(runtime, session_id, console)
     except SupervisorError as exc:
         # `--resume` naming a transcript this project does not hold is an
         # ORDINARY operator mistake (a typo, a session from another project, one
@@ -709,6 +783,13 @@ def add_subparsers(
     agent.add_argument(
         "--providers", default=None, metavar="FILE", help="provider config JSON path"
     )
+    agent.add_argument(
+        "--bounded-prompt-file", default=None, metavar="FILE",
+        help="one exact openai-codex/gpt-6-sol task (requires owned 540+60s unit)",
+    )
+    agent.add_argument("--bounded-thinking-level", default=None,
+                       choices=["low", "medium", "high"],
+                       help="explicit operator-configured effort for bounded task; no default")
     # Ledger J-agent-wiring-4. `heph build` has carried this flag since Stage 0;
     # `heph agent` — the one verb that runs MODEL-authored part scripts — ran
     # unsandboxed with no flag at all, because `CadOpsState` defaulted to the

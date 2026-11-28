@@ -45,9 +45,12 @@ import {
   type InspectorTab,
 } from "../../state/workspace";
 import { TabBar, tabControlId, useShell } from "../../system";
+import { CamStatusPanel } from "../inspector/CamStatusPanel";
 import { ChecksPanel } from "../inspector/ChecksPanel";
 import { DfmPanel, type DescriptorIntent } from "../inspector/DfmPanel";
 import { ExportPanel } from "../inspector/ExportPanel";
+import { FileAdmissionPanel } from "../inspector/FileAdmissionPanel";
+import { ScanComparisonPanel } from "../inspector/ScanComparisonPanel";
 import { PropertiesPanel } from "../inspector/PropertiesPanel";
 import { ProvenancePanel } from "../inspector/ProvenancePanel";
 import { ResultsPanel } from "../inspector/ResultsPanel";
@@ -57,7 +60,7 @@ import { useHeldPart } from "../../state/heldPart";
 import { pinSplit } from "../../state/pinSplit";
 import styles from "./Inspector.module.css";
 
-export function Inspector(): React.JSX.Element {
+export function Inspector({ rackMode = false }: { rackMode?: boolean }): React.JSX.Element {
   const stageTab = useWorkspace((s) => s.stage_tab);
   const requested = useWorkspace((s) => s.inspector_tab);
   // The side panel's Geometry disclosure is the third place this readout can
@@ -72,7 +75,9 @@ export function Inspector(): React.JSX.Element {
   // §4.1's held-pin marking, the selection half (J-web-viewport-9).
   const part = useWorkspace((s) => s.part);
   const pinMode = useWorkspace((s) => s.pin_mode);
-  const split = pinSplit(pinMode, useHeldPart(), part);
+  const heldPart = useHeldPart();
+  const artifactRef = useWorkspace((s) => s.artifact_ref);
+  const split = pinSplit(pinMode, heldPart, part);
 
   return (
     <section
@@ -133,6 +138,10 @@ export function Inspector(): React.JSX.Element {
           says which part it is showing, in words. */}
       {!open ? null : (
         <div data-pin-split-slot="inspector">
+          {rackMode && <p data-inspector-scope="part"><strong>
+            {tab === "export" ? `PART export · ${heldPart ?? part ?? "none"}` : `Selected PART · ${part ?? "none"}`}
+          </strong>{" · "}{tab === "export" ? `source: ${artifactRef ?? "no held build"}` : "source: part rail selection"}
+            {" · Not whole-rack results. Assembly checks and BOM are in the Physical rack panel above."}</p>}
           <PinSplitMarker split={split} region="inspector" />
         </div>
       )}
@@ -149,9 +158,22 @@ export function Inspector(): React.JSX.Element {
         {tab === "results" ? (
           <ResultsPanel />
         ) : tab === "properties" ? (
-          <PropertiesPanel />
+          <>
+            <PropertiesPanel />
+            {/* The provenance tab is intentionally absent from the visible strip.
+                Keep operator file admission reachable via the ordinary Properties tab. */}
+            <FileAdmissionPanel />
+          </>
         ) : tab === "checks" ? (
-          <ChecksPanel />
+          <>
+            <ScanComparisonPanel />
+            <ChecksPanel />
+            {/* Recorded CAM projection: strictly separate from the ordinary
+                CHECKS badges above, read-only, never green (backend
+                API-CONTRACT.md). No run control: this slice has no supported
+                initiation route. */}
+            <CamStatusPanel />
+          </>
         ) : tab === "provenance" ? (
           <ProvenancePanel intent={intent} />
         ) : tab === "export" ? (

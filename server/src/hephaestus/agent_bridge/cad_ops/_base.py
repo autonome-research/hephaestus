@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Generator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from hephaestus.core.checks.engine import CheckSet
 from hephaestus.core.checks.facade import GeometrySource
@@ -33,6 +33,7 @@ from hephaestus.core.executor.imports import ImportPayload
 from hephaestus.core.executor.runner import BuildRequest, UnpublishedBuild, run_build
 from hephaestus.core.executor.sandbox.base import ExecBackend
 from hephaestus.core.project_store.layout import ProjectLayout
+from hephaestus.core.project_store.locks import PROJECT_CONFIG_LOCK, LockManager
 from hephaestus.core.project_store.projections import PROJECT_SNAPSHOT_REF_PREFIX
 from hephaestus.core.project_store.publication import Publisher
 from hephaestus.core.project_store.store import (
@@ -48,8 +49,10 @@ from hephaestus.core.registry import TEXT_MAX_BYTES, TEXT_MAX_LINES, RegistrySet
 # the two limits but not the pager itself; importing the defining module is
 # the honest form until that package chooses to widen its own surface.
 from hephaestus.core.registry._reference import Page, paginate
-from hephaestus.core.render.inspect import RenderProject
 from opstore.types import JSONValue
+
+if TYPE_CHECKING:
+    from hephaestus.core.render.inspect import RenderProject
 
 from opstore import (
     Fresh,
@@ -278,6 +281,20 @@ class ParamStore:
         Raises :class:`ParamConflict` when ``expected_state_hash`` is stale
         (nothing is written). Idempotent on ``op_id``.
         """
+        with LockManager(self._store).holding(PROJECT_CONFIG_LOCK):
+            return self._write_locked(
+                scope, name, values, expected_state_hash=expected_state_hash, op_id=op_id
+            )
+
+    def _write_locked(
+        self,
+        scope: str,
+        name: str | None,
+        values: Mapping[str, int | float],
+        *,
+        expected_state_hash: str,
+        op_id: str,
+    ) -> tuple[ParamState, str]:
         pointer = params_pointer(scope, name)
         current = self.read(scope, name)
         document = _override_document(values)
@@ -674,6 +691,8 @@ class CadOpsState:
         return Publisher(self._layout, self._store)
 
     def _render_project(self) -> RenderProject:
+        from hephaestus.core.render.inspect import RenderProject
+
         return RenderProject(layout=self._layout, store=self._store)
 
     def _check_set(self) -> CheckSet:

@@ -72,6 +72,20 @@ class TestScaffold:
         assert manifest["project"]["name"] == "fresh"
 
 
+    def test_empty_init_has_no_solution_and_retains_default(self, tmp_path: Path) -> None:
+        empty = tmp_path / "empty"
+        assert main(["init", "--empty", str(empty)]) == 0
+        assert (empty / "hephaestus.toml").is_file()
+        assert (empty / "globals.py").is_file()
+        assert (empty / "parts").is_dir()
+        assert list((empty / "parts").iterdir()) == []
+        assert list((empty / "checks").iterdir()) == []
+        assert not (empty / ".heph").exists()
+        assert main(["init", "--empty", str(empty)]) == 1
+        assert main(["init", str(tmp_path / "default")]) == 0
+        assert (tmp_path / "default" / "parts" / "example.py").is_file()
+
+
 class TestRefusals:
     def test_non_empty_target_is_refused_by_name(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]

@@ -25,7 +25,10 @@ import process from "node:process";
 import { build } from "esbuild";
 
 const agentDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const outDir = join(agentDir, "build", "sidecar");
+// An explicit output must be exclusive/new (evidence builds never overwrite).
+// The no-argument developer command preserves its historical output path.
+const exclusiveOut = process.argv[2];
+const outDir = exclusiveOut ? resolve(exclusiveOut) : join(agentDir, "build", "sidecar");
 
 /** Entry points the Python supervisor spawns, keyed by the name it asks for. */
 export const ENTRYPOINTS = {
@@ -44,8 +47,11 @@ export const ENTRYPOINTS = {
 export const ALLOWED_EXTERNALS = ["bufferutil", "utf-8-validate"];
 
 async function main() {
-  await rm(outDir, { recursive: true, force: true });
-  await mkdir(outDir, { recursive: true });
+  if (exclusiveOut) await mkdir(outDir, { recursive: false });
+  else {
+    await rm(outDir, { recursive: true, force: true });
+    await mkdir(outDir, { recursive: true });
+  }
 
   const result = await build({
     absWorkingDir: agentDir,

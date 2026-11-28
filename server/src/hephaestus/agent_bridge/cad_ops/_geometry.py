@@ -25,20 +25,26 @@ because it looks like it works.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from hephaestus.core.errors import HephaestusError
 from hephaestus.core.project_store.store import blob_hash_of_ref
 from hephaestus.core.render.bundle import StaleSelectionError, resolve_selection
-from hephaestus.core.render.gltf_publish import (
-    PublishedGltf,
-    publish_gltf_for_build,
-    resolve_published_gltf,
-)
+
+if TYPE_CHECKING:
+    from hephaestus.core.render.gltf_publish import PublishedGltf
 
 from ._base import CadOpError, CadOpsState
 
 __all__ = ["GeometryOps", "PublishedGltf"]
+
+
+def __getattr__(name: str) -> Any:
+    if name == "PublishedGltf":
+        from hephaestus.core.render.gltf_publish import PublishedGltf
+
+        return PublishedGltf
+    raise AttributeError(name)
 
 
 class GeometryOps(CadOpsState):
@@ -53,6 +59,8 @@ class GeometryOps(CadOpsState):
         call for the same ref resolves the first publication rather than minting
         again (``PublishedGltf.minted`` says which happened).
         """
+        from hephaestus.core.render.gltf_publish import publish_gltf_for_build
+
         self._require_stored(source_artifact_ref)
         try:
             return publish_gltf_for_build(self._render_project(), source_artifact_ref)
@@ -147,6 +155,8 @@ class GeometryOps(CadOpsState):
         self._require_stored(gltf_artifact_ref)
         data = self._store.blobs.get(blob_hash_of_ref(gltf_artifact_ref))
         source = self._declared_source(data)
+        from hephaestus.core.render.gltf_publish import resolve_published_gltf
+
         published = None if source is None else resolve_published_gltf(self._store, source)
         if published is None or published.ref != gltf_artifact_ref:
             raise CadOpError(

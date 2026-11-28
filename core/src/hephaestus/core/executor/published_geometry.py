@@ -62,6 +62,7 @@ __all__ = [
 UnresolvableReason = Literal[
     "missing_part",
     "no_current_build",
+    "stale_build",
     "missing_artifact",
     "dangling_selector",
     "ambiguous_selector",
@@ -76,6 +77,8 @@ UnresolvableReason = Literal[
 #: * ``missing_part`` — the anchor names a part this project does not have.
 #: * ``no_current_build`` — the part exists but has no current successful build
 #:   (never built, or its last build failed): build it.
+#: * ``stale_build`` — a current build exists, but its recorded inputs no longer
+#:   match the live source/import/toolchain/configuration: explicitly rebuild.
 #: * ``missing_artifact`` — a current build is recorded but its artifact bytes
 #:   are not durably stored: the evidence is gone, which is not the same as
 #:   never having existed.
@@ -104,6 +107,7 @@ UnresolvableReason = Literal[
 UNRESOLVABLE_REASONS: Final[tuple[UnresolvableReason, ...]] = (
     "missing_part",
     "no_current_build",
+    "stale_build",
     "missing_artifact",
     "dangling_selector",
     "ambiguous_selector",

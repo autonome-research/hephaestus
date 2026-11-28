@@ -142,6 +142,9 @@ def build_bundle(build: UnpublishedBuild, published: BuildResult, audit_revision
         # and tags has exited.
         "geometry_index": dict(build.geometry_index_json or {}),
         "consumed_hc": dict(build.consumed_hc),
+        # Allows a geometry-free check-input read to validate manifest overrides
+        # against evaluated defaults without executing globals on every poll.
+        "project_params_declaration": build.worker_result.get("project_params_declaration"),
         # MESH_INGEST.md §1.4 / §12 item 15: the SECOND hash, recorded
         # beside the first rather than in place of it.
         # ``result.input_hashes.imports`` is the raw file bytes and stays
@@ -744,7 +747,8 @@ class Publisher:
             # most-recent failure record becomes the part's protected
             # last-good pointer (§3.5); older failures age out normally.
             if kind == "failed":
-                self._set_last_failure(part, record_blob)
+                with self.locks.holding(PROJECT_CONFIG_LOCK, part_lock(part)):
+                    self._set_last_failure(part, record_blob)
             # B-1: a preview's §7 namespace is recorded too, in its own
             # retention class and GC-linked to its own artifact. `run_checks`
             # publishes previews and then measures them; without this the
@@ -885,7 +889,7 @@ class Publisher:
             return None
         return BuildResult.from_json(record).check_names
 
-    def freshness(self, part: str) -> BuildFreshness | None:
+    def freshness(self, part: str, *, native_toolchain: str | None = None) -> BuildFreshness | None:
         """Are ``part``'s current build's recorded inputs still the live ones?
 
         The read-time half of the comparison :meth:`_revalidate` runs under
@@ -921,7 +925,7 @@ class Publisher:
         mismatches = input_mismatches(
             expected,
             live_script=live_script,
-            live_toolchain=toolchain_hash(),
+            live_toolchain=native_toolchain if native_toolchain is not None else toolchain_hash(),
             live_part_params=None,
             compare_part_params=False,
             live_imports={path: self.parts.import_hash(path) for path in sorted(expected.imports)},

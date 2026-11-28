@@ -1,0 +1,64 @@
+{
+  "provenance": {
+    "kind": "synthetic_placeholder",
+    "note": "Authored synthetic component envelopes for the Hephaestus integration fixture. NOT vendor data: no DGX Spark or any other vendor dimension is traced, downloaded or claimed here. A real rack build requires dimensions transcribed from an official vendor reference with its own provenance; these numbers exist only to exercise the assembly/clearance machinery.",
+    "author": "tests/fixtures/synthetic_scenarios/rack/render_rack.py inputs",
+    "units": "mm"
+  },
+  "frame": {
+    "outer_mm": [300.0, 250.0, 145.0],
+    "panel_mm": 5.0,
+    "shelf_mm": 5.0
+  },
+  "components": {
+    "node_a": {
+      "role": "compute_node_placeholder",
+      "envelope_mm": [130.0, 110.0, 45.0],
+      "origin_mm": [10.0, 15.0, 5.0],
+      "connector_face": "front_face"
+    },
+    "node_b": {
+      "role": "compute_node_placeholder",
+      "envelope_mm": [130.0, 110.0, 45.0],
+      "origin_mm": [10.0, 15.0, 62.0],
+      "connector_face": "front_face"
+    },
+    "psu": {
+      "role": "power_supply_placeholder",
+      "envelope_mm": [90.0, 80.0, 40.0],
+      "origin_mm": [160.0, 15.0, 5.0],
+      "connector_face": "front_face"
+    }
+  },
+  "service_corridor": {
+    "purpose": "kept-empty volume in front of every connector face (cable/service access)",
+    "x_mm": [6.0, 294.0],
+    "y_mm": [0.1, 14.9],
+    "z_mm": [6.0, 139.0]
+  },
+  "front_datum": {
+    "purpose": "reference plate (not a physical part) whose rear face is the rack front plane y=0; connector setback is measured against it",
+    "x_mm": [0.0, 300.0],
+    "y_mm": [-1.0, 0.0],
+    "z_mm": [0.0, 145.0]
+  },
+  "requirements": {
+    "node_vertical_gap_min_mm": 10.0,
+    "cable_side_gap_min_mm": 15.0,
+    "connector_setback_mm": 15.0,
+    "connector_setback_tol_mm": 1.5,
+    "corridor_clearance_min_mm": 0.0
+  },
+  "expected_analytic": {
+    "node_vertical_gap_mm": 12.0,
+    "cable_side_gap_mm": 20.0,
+    "connector_setback_mm": 15.0,
+    "corridor_clearance_mm": 0.1
+  },
+  "out_of_scope": [
+    "thermal adequacy",
+    "structural/load capacity",
+    "airflow or acoustic performance",
+    "vendor compliance of any kind"
+  ]
+}

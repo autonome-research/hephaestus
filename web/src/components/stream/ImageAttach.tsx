@@ -107,13 +107,17 @@ export function ImageAttach({
 export function ImageStrip({
   images,
   onChange,
+  sessionId,
 }: {
   readonly images: readonly HeldImage[];
   readonly onChange: (images: readonly HeldImage[]) => void;
+  readonly sessionId: string | null;
 }): React.JSX.Element | null {
   if (images.length === 0) return null;
   return (
-    <ul className={styles["strip"]} data-composer-images="" aria-label={copy.composer.attachedImages(images.length)}>
+    <ul className={styles["strip"]} data-composer-images="" data-image-session-id={sessionId ?? ""}
+      aria-label={copy.composer.attachedImages(images.length)}>
+      <li role="status">{copy.composer.imagesHeld}</li>
       {images.map((image) => (
         <li key={image.id} className={styles["held"]}>
           <img className={styles["thumb"]} src={image.url} alt={image.file.name} />
