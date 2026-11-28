@@ -69,7 +69,6 @@ __all__ = [
     "PartPrompter",
     "PromptRegistry",
     "RejectionReason",
-    "SessionDelegationRunner",
 ]
 
 _D: Final[dict[str, Any]] = LIMITS["timeouts"]["delegation"]
@@ -680,7 +679,7 @@ PartPrompter = Callable[[str, str, str], PartPromptOutcome]
 
 
 class PromptRegistry:
-    """Invocation key → prompt text, shared with :class:`SessionDelegationRunner`.
+    """Invocation key → prompt text, shared with the bridge delegation runner.
 
     :class:`~hephaestus.agent_bridge.dispatch.DelegationRunner` receives only the
     durable :class:`~hephaestus.agent_bridge.delegation.DelegationRow`, which
@@ -707,48 +706,3 @@ class PromptRegistry:
     def forget(self, invocation_key: str) -> None:
         with self._lock:
             self._prompts.pop(invocation_key, None)
-
-
-class SessionDelegationRunner:
-    """Executes an admitted child delegation to its single durable terminal.
-
-    Satisfies :class:`~hephaestus.agent_bridge.dispatch.DelegationRunner`. The
-    child is CAS'd ``ADMITTED → DISPATCHED``, its part session is prompted, and
-    exactly one terminal is written — a prompter fault becomes a ``failed``
-    terminal rather than a lost run.
-    """
-
-    def __init__(self, prompter: PartPrompter, prompts: PromptRegistry) -> None:
-        self._prompter = prompter
-        self._prompts = prompts
-
-    def run(self, service: DelegationService, row: DelegationRow) -> None:
-        service.dispatch(row.delegation_ref)
-        prompt = self._prompts.get(row.invocation_key)
-        if prompt is None:
-            service.ingest_terminal(
-                row.delegation_ref,
-                TerminalState.INTERRUPTED,
-                error="delegation prompt was not registered",
-            )
-            return
-        try:
-            outcome = self._prompter(row.part, prompt, row.child_run_id)
-        except Exception as exc:  # a prompter fault is a child failure, not a hang
-            service.ingest_terminal(
-                row.delegation_ref,
-                TerminalState.FAILED,
-                error=f"{type(exc).__name__}: {exc}",
-            )
-            return
-        finally:
-            self._prompts.forget(row.invocation_key)
-        current = service.get(row.delegation_ref)
-        if current.phase is DelegationPhase.TERMINAL:
-            return  # a terminal already won (cancellation / deadline)
-        service.ingest_terminal(
-            row.delegation_ref,
-            outcome.state,
-            result_artifact_ref=outcome.result_artifact_ref,
-            error=outcome.error,
-        )

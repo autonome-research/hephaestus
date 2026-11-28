@@ -580,8 +580,7 @@ def _part_session_id(part: str) -> str:
 class _BridgeDelegationRunner:
     """Executes an admitted child delegation on the live sidecar (J-agent-wiring-6).
 
-    Satisfies :class:`~.dispatch.DelegationRunner`. Structurally the same shape
-    as :class:`~.delegation.SessionDelegationRunner` — CAS ``ADMITTED →
+    Satisfies :class:`~.dispatch.DelegationRunner`: CAS ``ADMITTED →
     DISPATCHED``, prompt the child, write exactly one terminal — with one
     difference that only exists on this runtime: **the child's terminal is
     already durable by the time the prompt returns.** The child ran as an
