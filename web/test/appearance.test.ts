@@ -37,13 +37,9 @@ describe("appearance defaults are §3.11's authored picture", () => {
     expect(new AppearanceStore().getSnapshot()).toEqual(DEFAULT_APPEARANCE);
   });
 
-  it("exposes exactly the five toggles — Fit is an action, not a flag", () => {
-    expect(APPEARANCE_TOGGLES).toEqual([
-      "wireframe",
-      "ortho",
-      "grid",
-      "materialOverride",
-    ]);
+  it("exposes exactly three toggles — Fit is an action, material is fixed on", () => {
+    expect(APPEARANCE_TOGGLES).toEqual(["wireframe", "ortho", "grid"]);
+    expect(APPEARANCE_TOGGLES).not.toContain("materialOverride");
     expect(APPEARANCE_TOGGLES).not.toContain("fit");
   });
 });

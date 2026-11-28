@@ -37,7 +37,6 @@ const TOGGLE_COPY: Readonly<Record<AppearanceToggle, { label: string; explain: s
   wireframe: copy.viewport.appearance.wireframe,
   ortho: copy.viewport.appearance.ortho,
   grid: copy.viewport.appearance.grid,
-  materialOverride: copy.viewport.appearance.material,
 };
 
 /**
@@ -52,7 +51,6 @@ const TOGGLE_ICON: Readonly<Record<AppearanceToggle, IconId>> = {
   wireframe: "wireframe",
   ortho: "ortho",
   grid: "grid",
-  materialOverride: "material",
 };
 
 /**
@@ -66,7 +64,7 @@ const TOGGLE_ICON: Readonly<Record<AppearanceToggle, IconId>> = {
  * the axis triad itself; a toggle whose flag nothing reads is a control that
  * lies about having an effect.
  */
-const TOGGLES = ["grid", "wireframe", "ortho", "materialOverride"] as const;
+const TOGGLES = ["grid", "wireframe", "ortho"] as const;
 
 export function AppearanceControls(): React.JSX.Element {
   const appearance = useSyncExternalStore(

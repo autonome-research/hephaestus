@@ -327,17 +327,17 @@ test("the view cube names its axes in words, and the appearance cluster rests at
     ["wireframe", "false"],
     ["ortho", "false"],
     ["grid", "true"],
-    ["materialOverride", "true"],
   ] as const) {
     await expect(page.locator(`[data-appearance-control="${control}"]`)).toHaveAttribute(
       "aria-pressed",
       pressed,
     );
   }
-  // Four flags and nothing else. `triad` left with the axis triad and `fit`
+  // Three flags and nothing else. `triad` left with the axis triad and `fit`
   // with the framing action it was the only caller of — both 2026-09-20.
-  await expect(page.locator("[data-appearance-control]")).toHaveCount(4);
-  for (const gone of ["triad", "fit"]) {
+  // `materialOverride` left 2026-11-28: off showed selection-ID colours.
+  await expect(page.locator("[data-appearance-control]")).toHaveCount(3);
+  for (const gone of ["triad", "fit", "materialOverride"]) {
     await expect(page.locator(`[data-appearance-control="${gone}"]`)).toHaveCount(0);
   }
   // `GridReadout` and `AxisTriad` are struck outright (§4.2, 2026-09-20), so
