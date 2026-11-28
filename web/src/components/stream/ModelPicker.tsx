@@ -125,7 +125,7 @@ export function ModelPicker({ sessionId, creation, effort = "medium", effectiveE
     >
       <span className={styles["identity"]}>{identity}</span>
       <span aria-hidden="true" className={styles["cue"]}>⌄</span>
-      <span className={styles["srOnly"]}>. {copy.composer.effort}: {effortSummary}</span>
+      <span className={styles["srOnly"]}>. {label}. {prefix}: {model === null ? copy.models.none : modelIdentity(model)} · {capability}. {copy.composer.effort}: {effortSummary}</span>
     </Button>
     <Popover open={open} onClose={() => setOpen(false)} label={copy.models.choose}
       className={creation ? `${styles["picker"]} ${styles["pickerBelow"]}` : styles["picker"]}>

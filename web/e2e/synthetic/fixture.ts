@@ -182,4 +182,6 @@ export const status = (page: Page) => page.locator("[data-current-turn]");
  * addressing the identity and not the typography that happened to carry it.
  */
 export const modelName = (page: Page) =>
-  page.locator("[data-model-button]").getAttribute("aria-label");
+  // The button has no `aria-label`: its accessible name is its content, the
+  // visible model name plus the screen-reader sentence after it.
+  page.locator("[data-model-button]").textContent();
