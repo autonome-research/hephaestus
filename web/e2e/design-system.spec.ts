@@ -31,6 +31,7 @@
 
 import { expect, test } from "@playwright/test";
 import { archive } from "./harness/archive";
+import { literal } from "./helpers/settle";
 import { open, route } from "./harness/world";
 
 const PART = "tread";
@@ -630,10 +631,15 @@ test("the split-pin markers name each region's own part, and mount only while th
   await expect(inspector).toContainText(SPLIT_PART);
   // Each region's accessible text carries BOTH names, since a screen-reader
   // user meets one region at a time.
-  expect(await stage.getAttribute("aria-label")).toContain(PART);
-  expect(await stage.getAttribute("aria-label")).toContain(SPLIT_PART);
-  expect(await inspector.getAttribute("aria-label")).toContain(PART);
-  expect(await inspector.getAttribute("aria-label")).toContain(SPLIT_PART);
+  //
+  // This reads `aria-label` rather than `toHaveAccessibleName` on purpose: the
+  // marker is a `<p>`, and ARIA prohibits naming the paragraph role, so the
+  // computed name is empty and the label may never reach a screen reader.
+  // That is a product follow-up; this check still pins what the markup says.
+  for (const region of [stage, inspector]) {
+    await expect(region).toHaveAttribute("aria-label", literal(PART));
+    await expect(region).toHaveAttribute("aria-label", literal(SPLIT_PART));
+  }
 
   // The drawer-height parity sweep, rerun with the markers mounted: the fix
   // note's own stated risk is a new row in the stage/inspector grid, and this

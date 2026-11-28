@@ -151,7 +151,7 @@ test("selected title stays compact while switcher exposes the session tree", asy
   await page.locator("[data-session-switch]").focus();
   await page.locator("[data-session-switch]").press("Enter");
   await expect(page.locator("[data-session-switch-open]")).toBeVisible();
-  expect(await page.locator("[data-session-option]").count()).toBeGreaterThan(0);
+  await expect.poll(() => page.locator("[data-session-option]").count()).toBeGreaterThan(0);
   expect((await strip.boundingBox())!.height).toBe(height);
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-session-switch]")).toBeFocused();

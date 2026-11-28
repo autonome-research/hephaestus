@@ -9,6 +9,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 import { api, apiBytes, open, refSegment, route } from "./harness/world";
+import { untilStable } from "./helpers/settle";
 import type { ViewportHandle } from "../src/viewport/testHook";
 
 const PART = "tread";
@@ -174,7 +175,9 @@ test("stale real GLTF parse cannot replace B after exact-key retry or move its c
   await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2 + 55, { steps: 8 });
   await page.mouse.up({ button: "left" });
   await page.mouse.wheel(0, -140);
-  await page.waitForTimeout(500);
+  // The orbit damps and the wheel eases toward a target, so the camera keeps
+  // moving after the input ends. Wait until it is at rest, not for a guess.
+  await untilStable(() => camera(page), "the camera never came to rest after the operator's orbit");
 
   await navigate(page, pinnedHash(A_REF), A_REF);
   await textureStarted;
@@ -196,8 +199,23 @@ test("stale real GLTF parse cannot replace B after exact-key retry or move its c
   // Let A's already-running production GLTFLoader finish only after B owns the
   // scene. The engine's in-load generation check must turn that result into a
   // no-op: no stale mutation, no stale refusal, and no operator-state damage.
+  //
+  // Wait for that to actually happen: the gated texture is delivered, the page
+  // has rendered frames since, and the viewport's published state has stopped
+  // changing. Asserting before A's parse could finish would pass vacuously.
+  const textureDelivered = page.waitForEvent("requestfinished", (request) =>
+    request.url().endsWith("/slow-a.png"),
+  );
   releaseTexture();
-  await page.waitForTimeout(750);
+  await textureDelivered;
+  await untilStable(
+    () =>
+      viewport.evaluate(async (node) => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return [node.getAttribute("data-glb-state"), node.getAttribute("data-artifact-ref")];
+      }),
+    "the viewport kept changing after A's stale parse was released",
+  );
   await expect(viewport).toHaveAttribute("data-glb-state", "ready");
   await expect(viewport).toHaveAttribute("data-artifact-ref", B_REF);
   expect(await camera(page)).toEqual(held);

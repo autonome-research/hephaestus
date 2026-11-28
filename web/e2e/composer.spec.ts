@@ -139,7 +139,7 @@ test.describe("§7A.12 case 1 — the blank canvas reaches the workspace", () =>
     // Stable message box and visible keyboard hint. No empty action row and no
     // Stop without authority. Two children since the toolbar was struck
     // (2026-09-20).
-    expect(await composer.evaluate((form) => form.children.length)).toBe(2);
+    await expect(composer.locator(":scope > *")).toHaveCount(2);
     await expect(composer.locator("[data-composer-hint]")).toHaveText("Enter sends · Shift+Enter for a new line");
     await expect(composer.locator("[data-model-button]")).toHaveAttribute("title", /Current model/);
     await expect(composer).toHaveAttribute("data-cancel-state", "unavailable");
@@ -175,7 +175,7 @@ test.describe("§7A.12 case 1 — the blank canvas reaches the workspace", () =>
     await expect(echoRow).toHaveAttribute("data-local-echo", "1");
     await expect(echoRow).toContainText("please make me a part");
     await expect(echoRow).toHaveAttribute("data-echo-state", "sent");
-    expect(await echoRow.getAttribute("data-event-id")).toBeNull();
+    await expect(echoRow).not.toHaveAttribute("data-event-id");
 
     // The turn's events reach the transcript.
     await expect(page.locator("[data-tool-name]").first()).toBeVisible({ timeout: 120_000 });
@@ -184,8 +184,8 @@ test.describe("§7A.12 case 1 — the blank canvas reaches the workspace", () =>
     // first frame — the originating tab's turn edge, marked from both sides.
     const boundary = page.locator('[data-row="run-start"]');
     await expect(boundary).toHaveCount(1);
-    expect(await boundary.getAttribute("data-run-id")).toBeTruthy();
-    expect(await boundary.getAttribute("data-event-id")).toBeNull();
+    await expect(boundary).toHaveAttribute("data-run-id", /./);
+    await expect(boundary).not.toHaveAttribute("data-event-id");
 
     // THE CLAUSE. §7A.11: refetch, never merge — so the tree gains the part
     // because the client re-read `GET /parts`, not because it patched a list
@@ -199,7 +199,7 @@ test.describe("§7A.12 case 1 — the blank canvas reaches the workspace", () =>
     // turn did not touch are never marked.
     const marked = page.locator('[role="tree"] [data-turn-changed]');
     await expect(marked).toHaveCount(1, { timeout: 60_000 });
-    expect(await marked.getAttribute("data-part")).toBe(newPart);
+    await expect(marked).toHaveAttribute("data-part", newPart);
 
     // …and it is selectable, which is the other half of "appears in the tree".
     // Selecting it moves §4.5's addressed part, which is the observable form of
@@ -253,7 +253,7 @@ test.describe("§7A.12 case 2 — the context envelope", () => {
 
     // The part is in the route, so it is in the envelope before anything is
     // touched — and nothing about it is drawn, which is the point of the strike.
-    expect(await keysNow()).toContain("part");
+    await expect.poll(keysNow).toContain("part");
     await expect(composer.locator("[data-context-summary]")).toHaveCount(0);
     await expect(composer.locator("[data-context-chips]")).toHaveCount(0);
     await expect(composer.locator("[data-context-disclose]")).toHaveCount(0);
@@ -276,14 +276,14 @@ test.describe("§7A.12 case 2 — the context envelope", () => {
     // The view toggle is the one member the operator can still take out and put
     // back, and the published set follows it in both directions.
     const viewControl = composer.locator("[data-context-add-view]");
+    await expect.poll(keysNow).toContain("view");
     const before = await keysNow();
-    expect(before).toContain("view");
     await viewControl.click();
     await expect(viewControl).toHaveAttribute("aria-pressed", "false");
-    expect(await keysNow()).not.toContain("view");
+    await expect.poll(keysNow).not.toContain("view");
     await viewControl.click();
     await expect(viewControl).toHaveAttribute("aria-pressed", "true");
-    expect(await keysNow()).toEqual(before);
+    await expect.poll(keysNow).toEqual(before);
   });
 
   /*
@@ -448,7 +448,7 @@ test.describe("the composer creates its own session (§7A.5/§8, amended 2026-09
     await expect(page.locator("[data-tool-name]").first()).toBeVisible({ timeout: 120_000 });
     const boundary = page.locator('[data-row="run-start"]');
     await expect(boundary).toHaveCount(1);
-    expect(await boundary.getAttribute("data-event-id")).toBeNull();
+    await expect(boundary).not.toHaveAttribute("data-event-id");
   });
 });
 

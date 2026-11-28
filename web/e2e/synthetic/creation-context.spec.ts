@@ -85,7 +85,7 @@ for (const width of [1440, 843]) test(`bounded creation, inert keyboard/cancel, 
    * on the form, and `[data-view-scope]` still resolves the disagreement.
    */
   await expect(page.locator("[data-context-mismatch]")).toContainText("Conversation scoped to bracket; next message includes the viewed other-part");
-  expect(await page.locator("[data-composer]").getAttribute("data-context-keys")).toContain("part");
+  await expect(page.locator("[data-composer]")).toHaveAttribute("data-context-keys", /part/);
   await page.locator("[data-view-scope]").click();
   await expect(page.locator("[data-context-mismatch]")).toHaveCount(0);
   await expect(input(page)).toHaveValue("next session draft");

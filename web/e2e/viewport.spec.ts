@@ -493,9 +493,8 @@ test("the section plane renders a golden-matched server plate (G4.7)", async ({
   // about the plate rather than a race against the fetch.
   const plate = page.locator('[data-section-plate="rendered"]');
   await expect(plate).toBeVisible({ timeout: 120_000 });
+  await expect(plate, "the plate names no artifact").toHaveAttribute("data-plate-ref", /artifact:render:/);
   const plateRef = await plate.getAttribute("data-plate-ref");
-  expect(plateRef, "the plate names no artifact").toBeTruthy();
-  expect(plateRef).toContain("artifact:render:");
 
   // A golden is valid only for its `(container image, renderer version)` pair
   // (verification.md Tier 2). A mismatch is reported BY NAME rather than
@@ -605,7 +604,7 @@ test("viewport overlays are pairwise non-intersecting at 1280x800 and at the yie
   const cube = page.locator("[data-view-cube]");
   await expect(cube).toHaveCount(1);
   await expect(cube.locator('[data-view="iso"]')).toHaveCount(1);
-  await expect(cube).toHaveAttribute("aria-label", "View cube");
+  await expect(cube).toHaveAccessibleName("View cube");
   // The faces, edges and corners are the focusable controls; the group itself
   // is not an extra tab stop (matches test/cubeTargets.test.tsx).
   await expect(cube).not.toHaveAttribute("tabindex");

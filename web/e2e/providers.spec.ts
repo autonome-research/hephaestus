@@ -410,7 +410,7 @@ test("the key field is a password field with no name, and the scope is not defau
   // markup: the browser's attribute is what a password manager reads.
   await expect(field).toHaveAttribute("type", "password");
   await expect(field).toHaveAttribute("autocomplete", "off");
-  expect(await field.getAttribute("name")).toBeNull();
+  await expect(field).not.toHaveAttribute("name");
 
   // §23.2: nothing is preselected, and the control that would submit says why
   // it cannot.

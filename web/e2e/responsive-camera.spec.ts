@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test, type Page } from '@playwright/test';
 import { open, route } from './harness/world';
+import { untilStable } from './helpers/settle';
 import type { ViewportHandle } from '../src/viewport/testHook';
 
 /*
@@ -89,17 +90,7 @@ test('Fit follows resized extents; deliberate orbit/zoom/pan and held artifact s
    * samples is what makes the exact comparison below mean what it says; a
    * tolerance here would have hidden a real nudge just as well as this noise.
    */
-  const atRest = async (): Promise<Awaited<ReturnType<typeof snapshot>>> => {
-    let previous = JSON.stringify(await snapshot());
-    for (let attempt = 0; attempt < 60; attempt += 1) {
-      await page.waitForTimeout(50);
-      const current = JSON.stringify(await snapshot());
-      if (current === previous) return await snapshot();
-      previous = current;
-    }
-    throw new Error('the camera never came to rest');
-  };
-  const held = await atRest(); expect(held.fit).toBe(false);
+  const held = await untilStable(snapshot, 'the camera never came to rest'); expect(held.fit).toBe(false);
   const pose = ({ size: _size, ...rest }: typeof held) => rest;
   for (const width of [1280, 1024, 843, 1024, 1440]) {
     await page.setViewportSize({ width, height: 800 });

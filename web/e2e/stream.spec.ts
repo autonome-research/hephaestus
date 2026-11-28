@@ -30,6 +30,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { archive } from "./harness/archive";
+import { literal, untilStable } from "./helpers/settle";
 import { api, open, route, world } from "./harness/world";
 
 const ORCHESTRATOR = "sess-workspace-orchestrator";
@@ -208,8 +209,8 @@ test("reopening loads the multi-page transcript and matches the archive (G4.9, G
   const scroller = page.locator("[data-transcript-scroll]");
   const clip = (await scroller.boundingBox())!;
   expect(pillBox!.y).toBeGreaterThanOrEqual(clip.y + clip.height);
-  expect(await pill.evaluate(el => el.closest("[data-transcript-scroll]") === null)).toBe(true);
-  expect(await pill.evaluate(el => getComputedStyle(el).writingMode)).toBe("horizontal-tb");
+  await expect(scroller.locator("[data-jump-latest]")).toHaveCount(0);
+  await expect(pill).toHaveCSS("writing-mode", "horizontal-tb");
   const cardBoxes = await page
     .locator("[data-tool-name], [data-row]")
     .evaluateAll((nodes, clip) =>
@@ -465,7 +466,7 @@ test("the compact session header switches through the session dropdown (§7.1)",
   // same string as its accessible name.
   await expect(column.getByRole("heading")).toHaveCount(0);
   await expect(column.getByText("Sessions", { exact: true })).toHaveCount(0);
-  await expect(column.locator("[role='tablist']")).toHaveAttribute("aria-label", "Sessions");
+  await expect(column.locator("[role='tablist']")).toHaveAccessibleName("Sessions");
   await expect(page.locator("[data-session-tab]")).toHaveCount(1);
   await expect(page.locator(`[data-session-tab="${ORCHESTRATOR}"]`)).toHaveCount(1);
 
@@ -482,16 +483,13 @@ test("the compact session header switches through the session dropdown (§7.1)",
   for (const row of listing.sessions) {
     await expect(switcher.locator(`[data-session-option="${row.session_id}"]`)).toHaveCount(1);
   }
-  const optionNames = await switcher
-    .locator("[data-session-option]")
-    .evaluateAll((nodes) =>
-      nodes.map((node) => node.getAttribute("aria-label") ?? node.textContent ?? ""),
-    );
-  for (const name of optionNames) {
-    expect(name).not.toBe("");
-    expect(name).not.toBe("New conversation");
-    expect(name).not.toBe("Start a session");
-    expect(name).not.toMatch(/^Ask about /);
+  // The name assistive technology computes — from `aria-label` or from the
+  // option's own text — not whichever attribute a row happens to carry.
+  for (const option of await switcher.locator("[data-session-option]").all()) {
+    await expect(option).toHaveAccessibleName(/\S/);
+    await expect(option).not.toHaveAccessibleName("New conversation");
+    await expect(option).not.toHaveAccessibleName("Start a session");
+    await expect(option).not.toHaveAccessibleName(/^Ask about /);
   }
   await switcher.locator(`[data-session-option="${ORCHESTRATOR}"]`).click();
   await expect(switcher).toHaveCount(0);
@@ -539,7 +537,7 @@ test("the compact session header switches through the session dropdown (§7.1)",
   // the collapse control with it. The strip's only added control is the `+` at
   // its LEADING edge; the column's name stays on the `aside`.
   await expect(page.locator("[data-stream-collapse]")).toHaveCount(0);
-  await expect(column).toHaveAttribute("aria-label", "Agent");
+  await expect(column).toHaveAccessibleName("Agent");
   const placement = await create.evaluate((node) => {
     const strip = node.closest("[data-session-strip]");
     if (strip === null) return null;
@@ -641,9 +639,8 @@ test("the composer still sits at the column's bottom edge for an EMPTY session (
   // sessions-empty title and no create-session string leaking into it.
   const empty = page.locator("[data-transcript-empty]");
   await expect(empty).toHaveCount(1);
-  const emptyText = (await empty.textContent()) ?? "";
-  expect(emptyText).not.toMatch(/new session/i);
-  expect(emptyText).not.toMatch(/no sessions/i);
+  await expect(empty).not.toHaveText(/new session/i);
+  await expect(empty).not.toHaveText(/no sessions/i);
   // No action lives in the composed state itself — the composer below it is
   // the action (§7.1 forbids a second create affordance here).
   await expect(empty.locator("button")).toHaveCount(0);
@@ -811,6 +808,9 @@ test("a load and session-dropdown switch keep one project WebSocket (J-web-strea
     Object.defineProperty(window, "WebSocket", { value: CountedSocket, writable: true });
   });
 
+  const sockets = (): Promise<{ open: number; total: number }> =>
+    page.evaluate(() => ({ ...(window as unknown as { __ws: { open: number; total: number } }).__ws }));
+
   await openSession(page, ORCHESTRATOR);
   // Do not sample before connection. `data-stream=live` is written from the
   // socket status callback, so it is explicit evidence that construction and
@@ -820,10 +820,12 @@ test("a load and session-dropdown switch keep one project WebSocket (J-web-strea
     "live",
     { timeout: 60_000 },
   );
-  await page.waitForTimeout(1_000);
-  const afterLoad = await page.evaluate(
-    () => (window as unknown as { __ws: { open: number; total: number } }).__ws,
-  );
+  // Wait for the load to finish rather than for a second: the history read has
+  // completed and rendered, and the counters have stopped moving. A duplicate
+  // socket is born from exactly those re-renders.
+  const panel = page.locator('[data-testid="stream-panel"]');
+  await expect(panel).toHaveAttribute("data-history-state", "complete");
+  const afterLoad = await untilStable(sockets, "the socket counters never settled after load");
   expect(afterLoad.open, "project socket open after connection").toBe(1);
   expect(afterLoad.total, "duplicate socket constructed during load").toBe(1);
 
@@ -832,11 +834,10 @@ test("a load and session-dropdown switch keep one project WebSocket (J-web-strea
   await page.locator("[data-session-switch]").click();
   await page.locator(`[data-session-option="${QUICK_EDIT}"]`).click();
   await expect(page.locator(`[data-session-tab="${QUICK_EDIT}"]`)).toHaveCount(1);
-  await expect(page.locator('[data-testid="stream-panel"]')).toHaveAttribute("data-stream", "live");
-  await page.waitForTimeout(1_000);
-  const afterSwitch = await page.evaluate(
-    () => (window as unknown as { __ws: { open: number; total: number } }).__ws,
-  );
+  await expect(panel).toHaveAttribute("data-stream", "live");
+  await expect(page.locator(`[data-composer][data-session-id="${QUICK_EDIT}"]`)).toHaveCount(1);
+  await expect(panel).toHaveAttribute("data-history-state", "complete");
+  const afterSwitch = await untilStable(sockets, "the socket counters never settled after the switch");
   expect(afterSwitch.open, "project socket open after the switch").toBe(1);
   expect(afterSwitch.total, "session selection constructed a duplicate socket").toBe(1);
 });
@@ -898,8 +899,7 @@ test("a session started by `heph agent` streams live into the panel (G4.8)", asy
     // here would mean the panel had re-read history instead of streaming.
     const chip = page.locator('[data-testid="transcript"] [data-tool-name="run_checks"]');
     await expect(chip.first()).toBeVisible({ timeout: 180_000 });
-    const eventId = await chip.first().getAttribute("data-event-id");
-    expect(eventId ?? "").toContain("#");
+    await expect(chip.first()).toHaveAttribute("data-event-id", /#/);
     await expect(chip.first()).toHaveAttribute("data-surface", "live");
     await expect(chip.first()).toHaveAttribute("data-status", /running|ok/);
     await expect(chip.first()).toHaveAttribute("data-status", "ok", { timeout: 120_000 });
@@ -922,7 +922,7 @@ test("a session started by `heph agent` streams live into the panel (G4.8)", asy
     expect(outcomeText).not.toBe("");
     expect(outcomeText).not.toContain(terminalId ?? "");
     await expect(terminal.locator(":scope > details")).not.toHaveAttribute("open", "");
-    expect(await terminal.getAttribute("title")).toContain(terminalId ?? "");
+    await expect(terminal).toHaveAttribute("title", literal(terminalId ?? ""));
     await expect(terminal.locator(":scope > details pre")).toContainText(terminalId ?? "");
 
     // §7.3 C1/C21 (amended 2026-09-02), the observer's negative halves: this
