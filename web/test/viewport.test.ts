@@ -11,7 +11,7 @@
 // that does — holds no logic of its own.
 
 import { describe, expect, it } from "vitest";
-import { Box3, Group, Mesh, PerspectiveCamera, Vector3 } from "three";
+import { Box3, Group, Mesh, OrthographicCamera, PerspectiveCamera, Vector3 } from "three";
 import type { Object3D } from "three";
 import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
 import { GlbFormatError, readGlbGeometry } from "../src/viewport/glb";
@@ -33,6 +33,7 @@ import {
 } from "../src/viewport/section";
 import {
   applyExplode,
+  applyFraming,
   applyPerspectiveFraming,
   applyVisibility,
   boundsAt,
@@ -472,6 +473,35 @@ describe("scene (§5.2, §5.4)", () => {
     // The far plane must reach the new standoff or the model is clipped away.
     expect(camera.far).toBeGreaterThan(camera.position.distanceTo(target));
   });
+});
+
+describe("Z-up turntable framing", () => {
+  // The cameras stay Z-up so OrbitControls orbits about world Z (no roll), but
+  // every named view must still show the picture `cameras.py` frames: the same
+  // view direction and the same screen-up (`Framing.up`). Only `+Z`/`-Z`
+  // stand 2e-4 rad off the pole, so their tolerance is that tilt.
+  const bounds = new Box3(new Vector3(-60, -25, -10), new Vector3(60, 25, 10));
+  for (const view of Object.keys(VIEW_ANGLES)) {
+    for (const make of [() => new OrthographicCamera(), () => new PerspectiveCamera()]) {
+      const camera = make();
+      it(`${view} keeps camera.up = +Z and the named screen-up (${camera.type})`, () => {
+        const framing = framingFor(bounds, view, 4 / 3)!;
+        camera.up.set(0, 0, 1);
+        if (camera instanceof OrthographicCamera) applyFraming(camera, framing);
+        else applyPerspectiveFraming(camera, framing);
+        expect(camera.up.toArray()).toEqual([0, 0, 1]);
+        const right = new Vector3(); const up = new Vector3(); const away = new Vector3();
+        camera.matrixWorld.extractBasis(right, up, away);
+        const target = new Vector3(...framing.target);
+        const wantAway = new Vector3(...framing.eye).sub(target).normalize();
+        const pole = Math.abs(wantAway.z) > 0.999;
+        const tolerance = pole ? 3e-4 : 1e-9;
+        expect(away.angleTo(wantAway)).toBeLessThan(tolerance);
+        expect(up.angleTo(new Vector3(...framing.up))).toBeLessThan(tolerance);
+        expect(right.z).toBeCloseTo(0, 9); // level horizon: no roll
+      });
+    }
+  }
 });
 
 // ---------------------------------------------------------------------------

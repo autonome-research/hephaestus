@@ -43,6 +43,7 @@ import {
   AmbientLight,
   DirectionalLight,
   Group,
+  MOUSE,
   OrthographicCamera,
   PerspectiveCamera,
   Plane,
@@ -52,7 +53,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from "three";
-import type { Box3, Quaternion } from "three";
+import type { Box3 } from "three";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { nameForDirection } from "./cameras";
@@ -78,6 +79,7 @@ import {
   boundsAt,
   framingFor,
   indexSolidNodes,
+  POLE_CLEARANCE,
   type Framing,
   type SolidIndex,
 } from "./scene";
@@ -218,7 +220,19 @@ export class ViewportEngine {
     this.camera.add(key, fill);
     this.scene.add(this.camera, new AmbientLight(0xffffff, 0.9));
 
+    // Constructed AFTER the Z-up above: OrbitControls snapshots `object.up`
+    // into its orbit basis here and never again. Nothing writes `camera.up`
+    // afterwards (see `scene.ts::WORLD_UP`), so that basis stays world Z and a
+    // drag is a turntable orbit — no roll.
     this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.minPolarAngle = POLE_CLEARANCE;
+    this.controls.maxPolarAngle = Math.PI - POLE_CLEARANCE;
+    // Explicit, so the gestures are a contract rather than a library default:
+    // left orbits, right pans, Shift/Ctrl/Meta+left pans (OrbitControls'
+    // modifier pan on a ROTATE button). Middle stays DOLLY, which is inert
+    // while `enableZoom` is false below — the wheel is ours.
+    this.controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
+    this.controls.screenSpacePanning = true;
     // SMOOTH ZOOM AND ORBIT (2026-09-20). `enableDamping` was off and the
     // wheel moved the camera in one hard step per tick, which reads as a jump
     // rather than a zoom. Damping needs `controls.update()` driven every
@@ -361,7 +375,6 @@ export class ViewportEngine {
       this.fit = { view, exploded };
       this.applyCurrentFraming(framing);
       this.controls.target.set(framing.target[0], framing.target[1], framing.target[2]);
-      this.alignControlsUp();
       this.controls.update();
     }
     // §3.11.5's grid is stepped off the span this framing just fixed — the same
@@ -431,8 +444,8 @@ export class ViewportEngine {
     this.ortho = ortho;
     const previous = this.camera;
     const next = ortho ? this.orthoCamera : this.perspCamera;
+    // Both cameras are Z-up for life; only the pose is carried across.
     next.position.copy(previous.position);
-    next.up.copy(previous.up);
     next.near = previous.near;
     next.far = previous.far;
     next.lookAt(this.controls.target);
@@ -708,23 +721,6 @@ export class ViewportEngine {
   private aspect(): number {
     const size = this.renderer.getSize(new Vector2());
     return size.y > 0 ? size.x / size.y : 1;
-  }
-
-  /**
-   * Keep OrbitControls' orbit frame aligned with the camera's framing.
-   *
-   * OrbitControls snapshots `object.up` into these quaternions in its
-   * constructor. The cameras are Z-up then, but a named framing subsequently
-   * writes its projected screen-up vector. Leaving the constructor snapshot in
-   * place makes controls orbit in the old Z-up frame while `lookAt` keeps using
-   * the new camera up: a horizontal drag therefore gains a vertical component
-   * and roll (the reported corkscrew). Refresh only that cached basis; damping,
-   * pan, zoom, the target, and the camera pose remain owned by the controls.
-   */
-  private alignControlsUp(): void {
-    const controls = this.controls as OrbitControls & { _quat: Quaternion; _quatInverse: Quaternion };
-    controls._quat.setFromUnitVectors(this.camera.up, new Vector3(0, 1, 0));
-    controls._quatInverse.copy(controls._quat).invert();
   }
 
   /** Apply the last named-view framing to whichever camera is live. */

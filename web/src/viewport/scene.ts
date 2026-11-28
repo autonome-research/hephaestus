@@ -183,6 +183,10 @@ export function boundsAt(index: SolidIndex, t: number): Box3 {
 export interface Framing {
   readonly eye: readonly [number, number, number];
   readonly target: readonly [number, number, number];
+  /**
+   * The view's screen-up (`cameras.py`'s true up), used to fit the extents.
+   * Never written into `camera.up`: the cameras stay Z-up (`WORLD_UP`).
+   */
   readonly up: readonly [number, number, number];
   /** Half-extents, already fitted to the viewport aspect (never stretched). */
   readonly halfWidth: number;
@@ -251,17 +255,69 @@ export function framingFor(bounds: Box3, view: string, aspect: number): Framing 
   };
 }
 
+/**
+ * TURNTABLE ORBIT ABOUT WORLD Z (2026-11-28).
+ *
+ * Both cameras keep `up = +Z` for their whole life. Writing a framing's
+ * projected screen-up (`Framing.up`) into `camera.up` tilted OrbitControls'
+ * orbit axis off world Z, so a horizontal drag rolled the view — the
+ * "corkscrew" that c9e516b patched by re-syncing the controls' cached basis.
+ * With a fixed Z-up, `lookAt` produces the same screen-up for every named view
+ * whose axis is not vertical (there `Framing.up` IS Z projected perpendicular
+ * to the view), and the orbit is a turntable: horizontal drag spins about Z,
+ * vertical drag tilts about the screen's horizontal axis, never a roll.
+ */
+export const WORLD_UP: Readonly<Vector3> = new Vector3(0, 0, 1);
+
+/**
+ * How close to straight up/down the orbit may get, in radians. Wired into
+ * OrbitControls' polar limits so `lookAt` with a Z-up never meets a view
+ * direction parallel to Z.
+ */
+export const POLE_CLEARANCE = 1e-4;
+
+/**
+ * The eye a Z-up camera should stand at to show `framing` (a new vector).
+ *
+ * Identical to `eye` except for the `+Z`/`-Z` views, whose axis is parallel to
+ * the up and leaves `lookAt` degenerate. Those are tilted `2·POLE_CLEARANCE`
+ * toward `screenUp`'s opposite (top) or along it (bottom), which is the tilt
+ * that makes the Z-up camera's screen-up land on `screenUp` — the `+Y` that
+ * `cameras.py` uses there. 2e-4 rad is a sub-pixel shift at any viewport size.
+ */
+export function turntableEye(
+  eye: Vector3,
+  target: Vector3,
+  screenUp: readonly [number, number, number],
+): Vector3 {
+  const offset = eye.clone().sub(target);
+  const distance = offset.length();
+  if (distance === 0) return eye.clone();
+  const along = offset.z / distance;
+  if (Math.abs(along) < Math.cos(POLE_CLEARANCE / 10)) return eye.clone();
+  const lean = new Vector3(screenUp[0], screenUp[1], 0);
+  if (lean.lengthSq() < 1e-12) lean.set(0, 1, 0);
+  lean.normalize().multiplyScalar(-Math.sign(along));
+  const tilt = 2 * POLE_CLEARANCE;
+  return new Vector3(0, 0, Math.sign(along) * Math.cos(tilt))
+    .addScaledVector(lean, Math.sin(tilt))
+    .multiplyScalar(distance)
+    .add(target);
+}
+
 /** Point `camera` at `framing` without changing its zoom-independent extents. */
 export function applyFraming(camera: OrthographicCamera, framing: Framing): void {
-  camera.position.set(framing.eye[0], framing.eye[1], framing.eye[2]);
-  camera.up.set(framing.up[0], framing.up[1], framing.up[2]);
+  const target = new Vector3(framing.target[0], framing.target[1], framing.target[2]);
+  const eye = new Vector3(framing.eye[0], framing.eye[1], framing.eye[2]);
+  camera.position.copy(turntableEye(eye, target, framing.up));
+  camera.up.copy(WORLD_UP);
   camera.left = -framing.halfWidth;
   camera.right = framing.halfWidth;
   camera.top = framing.halfHeight;
   camera.bottom = -framing.halfHeight;
   camera.near = framing.near;
   camera.far = framing.far;
-  camera.lookAt(framing.target[0], framing.target[1], framing.target[2]);
+  camera.lookAt(target);
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld(true);
 }
@@ -293,7 +349,7 @@ export function applyFraming(camera: OrthographicCamera, framing: Framing): void
 export function applyPerspectiveFraming(camera: PerspectiveCamera, framing: Framing): void {
   const target = new Vector3(framing.target[0], framing.target[1], framing.target[2]);
   const eye = new Vector3(framing.eye[0], framing.eye[1], framing.eye[2]);
-  const direction = eye.clone().sub(target);
+  const direction = turntableEye(eye, target, framing.up).sub(target);
   const ray = direction.length();
   if (ray > 0) direction.divideScalar(ray);
 
@@ -305,7 +361,7 @@ export function applyPerspectiveFraming(camera: PerspectiveCamera, framing: Fram
   const distance = radius / sine;
 
   camera.position.copy(target).addScaledVector(direction, distance);
-  camera.up.set(framing.up[0], framing.up[1], framing.up[2]);
+  camera.up.copy(WORLD_UP);
   // The far plane has to reach the new, longer standoff; `framing.far` was
   // computed for the orthographic distance and would clip the model away.
   camera.near = Math.max(framing.near, distance / 1000);

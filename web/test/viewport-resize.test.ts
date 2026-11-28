@@ -7,7 +7,7 @@ import type { PerspectiveCamera, Vector2 } from 'three';
 import type * as Three from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { ViewportEngine } from '../src/viewport/engine';
-import { framingFor } from '../src/viewport/scene';
+import { framingFor, turntableEye } from '../src/viewport/scene';
 vi.mock('three', async importOriginal => {
   const actual = await importOriginal<typeof Three>();
   return { ...actual, WebGLRenderer: class {
@@ -28,8 +28,8 @@ function cameraFrame(live: Internals): CameraFrame {
   return { right: right.normalize(), up: up.normalize(), away: away.normalize() };
 }
 
-function mousePointer(type: "pointerdown" | "pointermove" | "pointerup", x: number, y: number, shiftKey = false): MouseEvent {
-  const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y, shiftKey });
+function mousePointer(type: "pointerdown" | "pointermove" | "pointerup", x: number, y: number, shiftKey = false, button = 0): MouseEvent {
+  const event = new MouseEvent(type, { bubbles: true, button, clientX: x, clientY: y, shiftKey });
   Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: "mouse" } });
   return event;
 }
@@ -287,7 +287,9 @@ describe("retry keeps live camera intent", () => {
             const framing = framingFor(exploded ? live.explodedBounds : live.bounds, "+Z", width / 600)!;
             if (ortho) expect(resized.scale).toBeCloseTo(framing.halfHeight, 10);
             else {
-              const expected = new Vector3(...framing.eye).sub(new Vector3(...framing.target)).normalize();
+              // Z-up cameras stand a hair off the pole for the +Z view.
+              const target = new Vector3(...framing.target);
+              const expected = turntableEye(new Vector3(...framing.eye), target, framing.up).sub(target).normalize();
               const actual = new Vector3(...resized.eye).sub(new Vector3(...resized.target)).normalize();
               expect(actual.distanceTo(expected)).toBeLessThan(1e-12);
               expect(resized.scale).toBeCloseTo(Math.hypot(framing.halfWidth, framing.halfHeight) * 1.05 / Math.cos(35 * Math.PI / 360), 10);
@@ -319,7 +321,7 @@ describe("retry keeps live camera intent", () => {
 
 describe("ordinary axis drag", () => {
   for (const view of ["iso", "+Z"]) for (const ortho of [true, false]) {
-    it(`orbits on the screen axes, keeps Shift pan/Fit, and settles (${view}, ${ortho ? "ortho" : "perspective"})`, () => {
+    it(`orbits as a turntable about world Z, pans on right/Shift drag, keeps Fit, and settles (${view}, ${ortho ? "ortho" : "perspective"})`, () => {
       const frames: FrameRequestCallback[] = [];
       vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
       vi.stubGlobal("cancelAnimationFrame", () => undefined);
@@ -337,41 +339,62 @@ describe("ordinary axis drag", () => {
       live.bounds = new Box3(new Vector3(-60, -25, -10), new Vector3(60, 25, 10));
       engine.resize(800, 600); engine.setOrtho(ortho); engine.frame(view, false); drain();
 
-      const drag = (dx: number, dy: number, shift = false) => {
-        canvas.dispatchEvent(mousePointer("pointerdown", 400, 300, shift));
-        document.dispatchEvent(mousePointer("pointermove", 400 + dx, 300 + dy, shift));
-        document.dispatchEvent(mousePointer("pointerup", 400 + dx, 300 + dy, shift));
+      const drag = (dx: number, dy: number, shift = false, button = 0) => {
+        canvas.dispatchEvent(mousePointer("pointerdown", 400, 300, shift, button));
+        document.dispatchEvent(mousePointer("pointermove", 400 + dx, 300 + dy, shift, button));
+        document.dispatchEvent(mousePointer("pointerup", 400 + dx, 300 + dy, shift, button));
         drain();
       };
+      const zUp = () => expect(live.camera.up.toArray()).toEqual([0, 0, 1]);
 
       try {
-        // A horizontal pointer move rotates around the initial screen-up axis:
-        // the eye stays in its horizontal plane and the camera does not roll.
+        // TURNTABLE (2026-11-28). A horizontal pointer move spins the eye
+        // about WORLD Z through the target: the elevation is unchanged, the
+        // camera stays Z-up, world Z still points up the screen, and the
+        // screen's horizontal stays level — no roll, no corkscrew. Before the
+        // fix the orbit axis was the framing's tilted screen-up, so from iso
+        // this drag changed the elevation and rolled the horizon.
         let initial = cameraFrame(live);
-        drag(60, 0);
+        zUp();
+        expect(initial.right.z).toBeCloseTo(0, 9);
+        expect(initial.up.z).toBeGreaterThan(0);
+        for (const dx of [60, 60, -150]) {
+          drag(dx, 0);
+          const after = cameraFrame(live);
+          zUp();
+          expect(after.away.z).toBeCloseTo(initial.away.z, 9);
+          expect(after.right.z).toBeCloseTo(0, 9);
+          expect(after.up.z).toBeGreaterThan(0);
+          expect(after.up.z).toBeCloseTo(initial.up.z, 9);
+          expect(live.controls.update()).toBe(false);
+        }
         let after = cameraFrame(live);
-        expect(after.away.dot(initial.up)).toBeCloseTo(0, 9);
-        expect(after.up.dot(initial.up)).toBeCloseTo(1, 9);
-        expect(live.controls.update()).toBe(false);
+        expect(after.right.dot(initial.right)).toBeLessThan(0.999); // it did spin
 
         // A vertical pointer move rotates around the initial screen-right axis.
         engine.frame(view, false); drain(); initial = cameraFrame(live);
-        drag(0, 60); after = cameraFrame(live);
+        drag(0, -60); after = cameraFrame(live);
+        zUp();
         expect(after.away.dot(initial.right)).toBeCloseTo(0, 9);
         expect(after.right.dot(initial.right)).toBeCloseTo(1, 9);
+        expect(after.away.z).toBeLessThan(initial.away.z);
         expect(live.controls.update()).toBe(false);
 
-        // Shift+left drag remains OrbitControls' pan gesture: eye and target
-        // translate together without changing the held view direction.
-        engine.frame(view, false); drain(); initial = cameraFrame(live);
-        const target = live.controls.target.clone(); const eye = live.camera.position.clone();
-        drag(60, 35, true); after = cameraFrame(live);
-        expect(after.away.dot(initial.away)).toBeCloseTo(1, 12);
-        expect(live.controls.target.distanceTo(target)).toBeGreaterThan(0);
-        const eyeShift = live.camera.position.clone().sub(eye);
-        const targetShift = live.controls.target.clone().sub(target);
-        expect(eyeShift.distanceTo(targetShift)).toBeCloseTo(0, 10);
-        expect(live.controls.update()).toBe(false);
+        // Right drag and Shift+left drag pan: eye and target translate
+        // together, in the screen plane, without changing the view direction.
+        for (const [shift, button] of [[true, 0], [false, 2]] as const) {
+          engine.frame(view, false); drain(); initial = cameraFrame(live);
+          const target = live.controls.target.clone(); const eye = live.camera.position.clone();
+          drag(60, 35, shift, button); after = cameraFrame(live);
+          zUp();
+          expect(after.away.dot(initial.away)).toBeCloseTo(1, 12);
+          expect(live.controls.target.distanceTo(target)).toBeGreaterThan(0);
+          const eyeShift = live.camera.position.clone().sub(eye);
+          const targetShift = live.controls.target.clone().sub(target);
+          expect(eyeShift.distanceTo(targetShift)).toBeCloseTo(0, 10);
+          expect(targetShift.dot(initial.away)).toBeCloseTo(0, 9);
+          expect(live.controls.update()).toBe(false);
+        }
 
         // An explicit view/Fit wins even when invoked before damping's queued
         // frames run; old inertia must not pull the newly framed camera away.
