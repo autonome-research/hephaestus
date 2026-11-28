@@ -11,11 +11,12 @@ const subscribe = (listener: () => void): (() => void) => {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 };
-export function useDisclosure(name: string): readonly [boolean, (open: boolean) => void] {
+/** `fallback` is the state until the reader toggles it; their choice then sticks. */
+export function useDisclosure(name: string, fallback = false): readonly [boolean, (open: boolean) => void] {
   const owner = useContext(DisclosureOwner);
   const local = useId();
   const key = JSON.stringify([owner ?? local, name]);
-  const open = useSyncExternalStore(subscribe, () => expanded.get(key) ?? false, () => false);
+  const open = useSyncExternalStore(subscribe, () => expanded.get(key) ?? fallback, () => fallback);
   return [open, (value) => {
     if (expanded.get(key) === value) return;
     expanded.set(key, value);

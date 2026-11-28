@@ -1150,8 +1150,20 @@ export const copy = {
 
     /** §8: history is the prefix, the live stream is the suffix, the join is seen. */
     deliveryDetails: "Delivery details",
-    turnDetails: "Turn details",
     runDetails: "Execution details",
+    /** Two or more consecutive tool calls, folded into one line. */
+    toolRun: {
+      /** "Ran 4 tools · build_part, run_checks, render_part +1" */
+      summary: (count: number, names: readonly string[], shown = 3): string => {
+        const listed = names.slice(0, shown).map((name) => name || "tool call").join(", ");
+        const more = names.length > shown ? ` +${String(names.length - shown)}` : "";
+        return `Ran ${String(count)} tools · ${listed}${more}`;
+      },
+      /** A call in the run is still in flight: "Running build_part… · 3 tools" */
+      running: (name: string, count: number): string =>
+        `Running ${name || "tool call"}… · ${String(count)} tools`,
+      errors: (count: number): string => (count === 1 ? "1 failed" : `${String(count)} failed`),
+    },
     seam: "Earlier messages came from history and subsequent messages arrived on this page; their event identities remain separate.",
     /**
      * §7.4, amended 2026-09-03: the seam over a run this tab did NOT hold from

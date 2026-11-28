@@ -384,6 +384,14 @@ test("repeated calls remain individual collapsed tools and keep every identity (
   const first = chips.first();
   await expect(first.locator("[data-field]").first()).toBeHidden();
   await expect(page.locator("[data-chip-detail-count]")).toHaveCount(0);
+  // Consecutive calls fold into one run line: open the run, not the call.
+  const run = page.locator("[data-tool-run]")
+    .filter({ has: page.locator(`[data-tool-call-id="${callIds[0] ?? ""}"]`) });
+  if ((await run.count()) > 0) {
+    await run.locator(":scope > summary").click();
+    await expect(run).toHaveAttribute("open", "");
+    await expect(page.locator("[data-chip-detail][open]")).toHaveCount(0);
+  }
   await first.locator("[data-chip-detail] > summary").click();
   await expect(first.locator("[data-chip-detail]")).toHaveAttribute("open", "");
   await expect(first.locator("[data-field]").first()).toBeVisible();
