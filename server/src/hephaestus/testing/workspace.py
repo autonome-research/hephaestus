@@ -43,7 +43,7 @@ def uuid7(at: float | None = None) -> str:
     """A UUIDv7 whose embedded timestamp is ``at`` (default: now).
 
     The stdlib has no v7 generator before 3.14 and the repo needs one on three
-    lanes (``tests/stage3``, ``server/tests/test_mcp_unit``, and the REST key
+    lanes (``tests/mcp``, ``server/tests/test_mcp_unit``, and the REST key
     ladder), so it lives here rather than a fourth time in a test file.
     ``at`` exists because §2.5's first-sight freshness rung is only testable with
     a key whose timestamp is deliberately old.

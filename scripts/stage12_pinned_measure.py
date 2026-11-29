@@ -19,7 +19,7 @@ Two modes, and the difference matters:
 
 ``--check``
     Measure everything again and compare against the committed record, writing
-    nothing. This is what the ``stage12 measurements (pinned image)`` CI lane
+    nothing. This is what the ``mesh + scan measurements (12A-12C, pinned image)`` CI lane
     runs on every PR: a recorded number nobody re-takes is a number nobody is
     accountable for, and the image can move under a record without anybody
     noticing. Kernel figures must agree closely; wall-clock figures are allowed
@@ -73,9 +73,11 @@ KERNEL_REL_TOLERANCE = 1e-9
 #: exists for. One record per suite: a suite is a gate command, and a gate that
 #: reads another gate's directory is coupling.
 SUITES: dict[str, str] = {
-    "stage12a": "MESH_INGEST.md §Gates G12A.19 — parse + canonicalize + quality budget",
-    "stage12b": "MESH_INGEST.md §Gates G12B.25, G12B.33 — ShapeFix disposition, sew determinism",
-    "stage12c": "MESH_INGEST.md §Gates G12C.45 — round-trip identity constants",
+    "mesh_scan/admission": "MESH_INGEST.md §Gates G12A.19 — parse + canonicalize + quality budget",
+    "mesh_scan/mesh_to_solid": (
+        "MESH_INGEST.md §Gates G12B.25, G12B.33 — ShapeFix disposition, sew determinism"
+    ),
+    "mesh_scan/scan_compare": "MESH_INGEST.md §Gates G12C.45 — round-trip identity constants",
 }
 
 
@@ -128,7 +130,7 @@ def measure_stage12b() -> dict[str, Any]:
     record carries both children's projections rather than one and a claim: a
     reader can see the equality rather than take it.
     """
-    _on_path("stage12b")
+    _on_path("mesh_scan/mesh_to_solid")
     from _g12b import canonical_arrays, make_fixtures  # pyright: ignore[reportMissingImports]
     from _g12b_subprocess import run_json  # pyright: ignore[reportMissingImports]
     from hephaestus.geom.mesh_solid import sew_to_solid, shapefix_probe
@@ -172,7 +174,7 @@ def measure_stage12c() -> dict[str, Any]:
     """
     import math
 
-    _on_path("stage12c")
+    _on_path("mesh_scan/scan_compare")
     from _g12c import (  # pyright: ignore[reportMissingImports]
         SPHERE_R,
         canonical_arrays,
@@ -202,9 +204,9 @@ def measure_stage12c() -> dict[str, Any]:
 
 
 MEASURERS = {
-    "stage12a": measure_stage12a,
-    "stage12b": measure_stage12b,
-    "stage12c": measure_stage12c,
+    "mesh_scan/admission": measure_stage12a,
+    "mesh_scan/mesh_to_solid": measure_stage12b,
+    "mesh_scan/scan_compare": measure_stage12c,
 }
 
 #: Keys whose value is a wall clock, and therefore compared with drift headroom

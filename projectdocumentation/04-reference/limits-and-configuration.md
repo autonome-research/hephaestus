@@ -84,7 +84,7 @@ whole sidecar over latency that was never a fault.
 
 ### The census test
 
-`tests/stage2/test_bridge_bounds_limits.py` asserts three things, and the second
+`tests/agent_runtime/test_bridge_bounds_limits.py` asserts three things, and the second
 is the one that catches drift: every declared limit has a boundary test, **every
 boundary test names a limit that still exists**, and the reviewed
 deliberately-unenforced list is empty. A renamed or deleted key fails the suite.

@@ -1,7 +1,7 @@
 """Pytest fixtures for the agent_bridge tests: a real opstore on a tmp root.
 
 The clock/liveness doubles themselves live in
-:mod:`hephaestus.testing.doubles` so ``tests/stage2`` can use the same ones;
+:mod:`hephaestus.testing.doubles` so ``tests/agent_runtime`` can use the same ones;
 this file only binds them to fixture names.
 """
 

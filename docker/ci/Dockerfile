@@ -1,6 +1,6 @@
 # The pinned CI container image (Stage S disposition; repo_conventions.md
 # renderer pin). Everything renderer-sensitive in the gates runs INSIDE this
-# image: tests/render (G1 goldens), tests/stage4/test_g4_section_golden.py and
+# image: tests/render (G1 goldens), tests/web_workspace/test_g4_section_golden.py and
 # `pnpm --dir web test:e2e` (G4.7 / INTERFACE.md §14). The image is consumed
 # BY DIGEST from ci.yml — rebuilds that change the digest are renderer
 # re-baselines and follow verification.md's golden-regeneration rule.

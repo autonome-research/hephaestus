@@ -67,9 +67,9 @@ the evidential property wins and the cost is stated.
   `SOLVER.md`, `tool_schema.md`, `architecture.md`, `VALIDATION.md` and others.
   Tests cite them, in places by line number, and the build fails when a citation
   stops pointing at what it claimed.
-- Work is organised as **staged gates**. CI runs them by stage
-  (`stage gates 1-6`, `8A-8D`, `9A-9C`, `11A-11C`, `12A-12C`, `13A-13C`), and a
-  gate clause is a testable sentence, not a milestone.
+- Work is organised as **staged gates**. CI runs them in feature-named jobs that
+  keep the gate ids in parentheses (`kinematics (9A-9C)`, `placement (13A-13C)`,
+  and so on), and a gate clause is a testable sentence, not a milestone.
 - License headers are checked mechanically; Apache-2.0 throughout.
 
 ### Conventions that are enforced, not advisory

@@ -108,10 +108,10 @@ marked, not skipped:
 
 ```console
 $ keepawake uv run pytest -m slow
-$ keepawake uv run pytest tests/stage7h -q
+$ keepawake uv run pytest tests/release -q
 ```
 
-`tests/stage7h/` also holds the configuration's own invariants: what is linted,
+`tests/release/` also holds the configuration's own invariants: what is linted,
 what is type-checked, where the pnpm pin comes from, and which directories a bare
 `pytest` reaches.
 

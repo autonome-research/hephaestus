@@ -10,8 +10,8 @@ SPDX-License-Identifier: Apache-2.0
 every root `.md`). **13 is the next free number** and this document takes it.
 
 **Stage designation.** This spec is **Stage 11**, with sub-gates **G11A**,
-**G11B**, **G11C** and suites `tests/stage11a`, `tests/stage11b`,
-`tests/stage11c`. `KINEMATICS.md:50` already reserves "Stage 10" informally as
+**G11B**, **G11C** and suites `tests/component_store/records`, `tests/component_store/consumers`,
+`tests/component_store/corpus`. `KINEMATICS.md:50` already reserves "Stage 10" informally as
 the *FEA / motor-sizing candidate*, so a bare "Stage 10" would collide; the
 earlier provisional "Stage 10S / G10S-A…C" naming is retired and no `10S` name
 survives in this document. **The one collision this document named is now
@@ -252,7 +252,7 @@ shipped ones. Item 19 gives shipped parts validated `component` blocks, so the
 shipped six cannot simultaneously serve as the gate's "carries no component
 fields" evidence; a gate that reused them for both roles would be asserting
 something it had just made false. The fixtures live under
-`tests/stage11a/fixtures/legacy_parts/`, carry no `component` block, and are
+`tests/component_store/records/fixtures/legacy_parts/`, carry no `component` block, and are
 edited by nothing in this stage.
 
 ```json
@@ -1018,7 +1018,7 @@ the system uses (`_publish.py:132-133` enforces that prefix on publication
 digests).
 
 The URL is provenance, **not a fetch target**. Nothing in Hephaestus retrieves
-it: the sandbox denies network by construction (`tests/stage0b/` proves network
+it: the sandbox denies network by construction (`tests/executor/` proves network
 denial for registry-origin execution), and a registry that fetched at load
 would break the offline, content-addressed determinism the whole trust model
 rests on. A reader obtains the document themselves.
@@ -1377,7 +1377,7 @@ convention that unnamed machinery is a claim of existence.
     the fragments would be "regression-pinned first" was the pin this item
     breaks; pinning the body and asserting the digest move separately is the
     repair.
-20. A **frozen legacy fixture tree** at `tests/stage11a/fixtures/legacy_parts/`
+20. A **frozen legacy fixture tree** at `tests/component_store/records/fixtures/legacy_parts/`
     — store parts with no `component` block, edited by nothing in this stage, so
     that clause 1's "carries no component fields" evidence does not rest on the
     six shipped parts that item 19 gives component blocks to.
@@ -1472,7 +1472,7 @@ clause that could only be satisfied by inspection is a defect in this section.
 
 **And every one of them is a command in CI** (mission rule 1: "Gates are
 commands. Every criterion above maps to a CI job."). The three suites run in
-`.github/workflows/ci.yml`'s `stage gates 11A-11C` job on every PR and push to
+`.github/workflows/ci.yml`'s `component store (11A-11C)` job on every PR and push to
 `main`, and that check name is in `release.yml`'s required prior-gate list, so a
 release cannot be cut over a red Stage 11. Added 2026-08-29, after a verifier
 observed that these were the only stage suites in the repository with no
@@ -1522,7 +1522,7 @@ where it is checked.
 
 ### Gate G11A — the component record
 
-`uv run pytest tests/stage11a -q` exits 0, covering:
+`uv run pytest tests/component_store/records -q` exits 0, covering:
 
 1. **Legacy fragment-body invariance.** Each frozen legacy fixture part (item
    20) indexes, searches, and instantiates with a `script_fragment` that is
@@ -1651,7 +1651,7 @@ where it is checked.
     pinned tree refuse to load with `RegistryIntegrityError` carrying
     `expected`/`actual`; `publication_drift` names exactly the modified file and
     reports an added file as `added` — the G6 shape
-    (`tests/stage6/test_g6_registry_integrity.py:121-149`) re-asserted against
+    (`tests/manufacturing/test_g6_registry_integrity.py:121-149`) re-asserted against
     component content, since G6's evidence was recorded against a DFM tree.
 22. **Runtime sandbox refusal, re-asserted against a component tree.** A
     component generator whose **body** region attempts `open("/etc/passwd")`,
@@ -1674,7 +1674,7 @@ where it is checked.
 
 ### Gate G11B — mounting interfaces as tagged geometry
 
-`uv run pytest tests/stage11b -q` exits 0, covering:
+`uv run pytest tests/component_store/consumers -q` exits 0, covering:
 
 1. A generator with an `interface` region parses; the four markers out of order,
    duplicated, or with `interface` before `body` are each refused.
@@ -1813,12 +1813,12 @@ where it is checked.
 20. **Determinism.** Two processes produce fragments that are byte-identical
     below the elided digest header — including tag literals, their count and
     their order — and identical emitted-name lists in the tool result.
-21. Existing suites stay green, `tests/stage8c` and `tests/stage9a` in
+21. Existing suites stay green, `tests/assembly_constraints` and `tests/kinematics/joints` in
     particular, since both consume the resolver this sub-stage feeds.
 
 ### Gate G11C — provenance, federation, and the corpus
 
-`uv run pytest tests/stage11c -q` exits 0, covering:
+`uv run pytest tests/component_store/corpus -q` exits 0, covering:
 
 1. `instance_store_part` returns `mass` and `datasheet` verbatim as declared,
    and `claims` wrapped in provenance delimiters whose footer restates that it
@@ -1905,7 +1905,7 @@ where it is checked.
        baselined over. A family split appears in the artifact only when it has
        runs, and **no key the family needs is written onto a split that does not
        need it**, so re-scoring an archive measured before this stage
-       reproduces its stored artifact byte for byte. `tests/stage6`'s corpus-v1
+       reproduces its stored artifact byte for byte. `tests/manufacturing`'s corpus-v1
        shape pin is repointed to the carved gated split, **citing this
        amendment**; it is strengthened in the same edit, not relaxed, by
        asserting where the carved-out runs went.
@@ -1963,7 +1963,7 @@ where it is checked.
     baseline file to write (`component_baseline.json`) and a shape it cannot get
     wrong, and the properties this clause exists to protect — its own split, its
     own first measurement, at ≥3 seeds, never averaged in — are enforced by code
-    and asserted by `tests/stage11c`, not left to the operator's care.
+    and asserted by `tests/component_store/corpus`, not left to the operator's care.
 
     **The measurement, 2026-08-29: what its status is and who says so.** This
     clause has two halves with two different kinds of evidence, and conflating
@@ -1971,7 +1971,7 @@ where it is checked.
     plainly:
 
     * **The machinery is Tier 1 and closed.** (a), (b) and (c) above are pytest
-      assertions in `tests/stage11c`, run in CI by the `stage gates 11A-11C`
+      assertions in `tests/component_store/corpus`, run in CI by the `component store (11A-11C)`
       job (`.github/workflows/ci.yml`) and required by `release.yml`'s
       prior-gate check, per mission rule 1.
     * **The number is Tier 3 and outstanding.** No `component_baseline.json`
@@ -1980,7 +1980,7 @@ where it is checked.
       reference model (mission rule 3), then `heph bench score` on the archive,
       which writes the baseline or refuses it by name — and it is **archived
       bench evidence, not a CI clause**, exactly as G9C's mechanism-split
-      baseline is (`KINEMATICS.md:392-398`, and the `stage gates 9A-9C` job's
+      baseline is (`KINEMATICS.md:392-398`, and the `kinematics (9A-9C)` job's
       own comment). A gate matrix reports this row as *machinery closed,
       measurement outstanding*, never as green.
     * **Nothing may report it as taken while it is not.** The absence is not
@@ -1988,7 +1988,7 @@ where it is checked.
       `component family: NOT MEASURED` — naming both tasks and the file that
       would hold the answer — on every archive that measured no family task,
       and stops printing it once a baseline exists. Both directions are
-      asserted in `tests/stage11c`, so the warning is a report on the world
+      asserted in `tests/component_store/corpus`, so the warning is a report on the world
       rather than a banner.
 13. Corpus-count pins repointed with this stage cited.
 14. **Determinism.** Two processes produce identical lint findings for clauses

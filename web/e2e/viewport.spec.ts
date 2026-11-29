@@ -33,8 +33,8 @@ import { api, apiBytes, open, refSegment, route } from "./harness/world";
 
 const PART = "tread";
 
-/** `tests/stage4/goldens/section`, from `web/`. */
-const GOLDENS = join(process.cwd(), "..", "tests", "stage4", "goldens");
+/** `tests/web_workspace/goldens/section`, from `web/`. */
+const GOLDENS = join(process.cwd(), "..", "tests", "web_workspace", "goldens");
 
 /** `hephaestus.testing.workspace_fixture` — the one definition of both. */
 const SECTION_PLANE = "+X@0";
@@ -222,7 +222,7 @@ test("hiding a solid changes the viewport inside its mask and not outside (G4.5)
 
   // 3. The target row. §5.4 keys visibility by geometry-entry LABEL, so the
   //    clause is only about one solid when the entry owns one — which
-  //    `tests/stage4/test_g4_fixture.py` pins for this fixture. The label→solid
+  //    `tests/web_workspace/test_g4_fixture.py` pins for this fixture. The label→solid
   //    map comes from the scene graph the server built, never from a guess.
   await open(page, route(PART, { tab: "viewport", itab: "results", t: "0" }));
   await awaitViewport(page);

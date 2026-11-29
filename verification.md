@@ -246,7 +246,7 @@ previously owed a re-measurement — set in the repository venv, and this row
 refused to quote a second-value until the image had produced one. The image
 produced one on 2026-08-30: **6.1365 s** for a 20 480-triangle reference scan,
 archived with the (image digest, OCCT version, Python) stamp of the world that
-measured it at `tests/stage12a/evidence/pinned_measurements.json`. The ceiling
+measured it at `tests/mesh_scan/admission/evidence/pinned_measurements.json`. The ceiling
 the gate enforces is **derived** from that figure at import — three times it —
 rather than transcribed, so it cannot drift from its record; and it is asserted
 to be at or below the 20 s that stood before, because budgets tighten and never
@@ -264,7 +264,7 @@ image cannot produce a record at all; and the record carries the Dockerfile's
 invalidates it exactly as an OCCT bump invalidates a sew golden.
 
 **And it is re-taken, not just taken.** The
-`stage12 measurements (pinned image)` lane in `.github/workflows/ci.yml` runs
+`mesh + scan measurements (12A-12C, pinned image)` lane in `.github/workflows/ci.yml` runs
 `scripts/stage12_pinned_measure.py --check` inside the image on every PR — every
 recorded figure measured again, failing if the committed numbers no longer
 describe that image — then runs this clause and the other three Stage 12 clauses

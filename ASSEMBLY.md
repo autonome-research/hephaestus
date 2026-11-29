@@ -160,7 +160,7 @@ constraint anchors, but not in 8C.
 
 ## Gate G8C
 
-`uv run pytest tests/stage8c -q` exits 0, covering: every kind evaluated
+`uv run pytest tests/assembly_constraints -q` exits 0, covering: every kind evaluated
 against fixture geometry on both sides of its tolerance (satisfied and
 violated, residual values asserted to named tolerances); anchor resolution
 through tag / label / binding forms and the `unresolvable` taxonomy (missing

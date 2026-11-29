@@ -535,7 +535,7 @@ describe("restart-stability of the turn record (item h)", () => {
 
 describe("the marker is inert: appending one moves no event identity (§2.8(3), notes item 5)", () => {
   // A Pi `CustomEntry` is neither `message` nor `compaction`, so it emits no
-  // event and advances no `seq`. This is the property `tests/stage4/
+  // event and advances no `seq`. This is the property `tests/web_workspace/
   // test_g4_event_archive.py` defends from the other side, and it is exactly
   // the kind of thing that breaks silently: `normalizeEntries` and
   // `extractUserPrompts` mirror each other's arithmetic, so a walk that

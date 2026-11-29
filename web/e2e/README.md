@@ -72,8 +72,8 @@ one; a fake model inside it would make the gate a test of a modified server.
 |---|---|---|
 | G4.0 | `playwright.config.ts` | one browser, no retries, one worker, no `--pass-with-no-tests` |
 | G4.1 | `corpus/public_fixtures/workspace/` | see its `README.md` for the §14 requirement ledger |
-| G4.2 | `dom.spec.ts` | tree rows == `geometry_count` **over HTTP**; the three-number invariant is `tests/stage4` |
-| G4.3 | `dom.spec.ts` | DOM ↔ projection **set equality**; projection ↔ `part.*` is `tests/stage4` |
+| G4.2 | `dom.spec.ts` | tree rows == `geometry_count` **over HTTP**; the three-number invariant is `tests/web_workspace` |
+| G4.3 | `dom.spec.ts` | DOM ↔ projection **set equality**; projection ↔ `part.*` is `tests/web_workspace` |
 | G4.4 | `dom.spec.ts` | badges vs a subprocess `heph check --json`, expectations derived from the subprocess's own document |
 | G4.5 | `viewport.spec.ts` | before/after delta inside a decoded solid-pass mask, via `helpers/maskDelta.ts` |
 | G4.6 | `viewport.spec.ts` | pairwise centroid distances out of `window.__hephaestus_viewport__` |
@@ -217,7 +217,7 @@ the browser gate runs "inside the same pinned CI container image as
 built and pushed by `ci-image.yml`, consumed by digest). So this suite is no
 longer deferred: `ci.yml`'s `render goldens (pinned image)` job runs
 the Gate G4 browser command there, alongside `tests/render` and
-`tests/stage4/test_g4_section_golden.py`. The stock-runner jobs deselect the
+`tests/web_workspace/test_g4_section_golden.py`. The stock-runner jobs deselect the
 two pytest modules by the `pinned_image` MARKER and never run the browser gate. Both G4.7 halves **fail by name** on an unmatched renderer
 rather than skipping, so the pin can never quietly become a pass.
 `docker/ci/README.md` has the recipe for running them locally in that image

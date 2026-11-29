@@ -79,7 +79,7 @@ handle; the facade only wires shared injectables (`Clock`, `Liveness`,
 
 ## Examples
 
-The fences below execute as tests (`tests/stage0a/test_readme_examples.py`).
+The fences below execute as tests (`tests/engine_boundaries/test_readme_examples.py`).
 `ROOT` is a `pathlib.Path` to a fresh empty directory, substituted by the test
 runner; replace it with your own store root.
 

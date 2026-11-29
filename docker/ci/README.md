@@ -11,14 +11,14 @@ on any other (`repo_conventions.md` Tier 2 disposition 2, `INTERFACE.md` §14):
 | Suite | Where `ci.yml` runs it |
 |---|---|
 | `tests/render` | `render goldens (pinned image)` |
-| `tests/stage4/test_g4_section_golden.py` | `render goldens (pinned image)` |
+| `tests/web_workspace/test_g4_section_golden.py` | `render goldens (pinned image)` |
 | `pnpm test:e2e` (from inside `web/`) | `render goldens (pinned image)` |
 
 The stock-runner jobs deselect the first two by **marker** (`pinned_image`, per
 `pyproject.toml`) rather than by a hand-maintained path list, so a module that
 grows a golden cannot fall out of the pinned lane in silence. A developer host that
 ships a different Mesa therefore *cannot* pass the first two, and that is the
-design — see `tests/stage4/test_g4_section_golden.py`'s module docstring and
+design — see `tests/web_workspace/test_g4_section_golden.py`'s module docstring and
 `web/e2e/README.md`. Reproduce a red locally by running it in this image, never
 by re-baselining on the host; a digest bump is a renderer re-baseline PR.
 
@@ -63,7 +63,7 @@ this repository:
   - container → host: the container writes `__pycache__/*.pyc` whose
     `co_filename` is the **container** path. They stay mtime-valid after the
     container exits, so a *later host* run reuses them and a host
-    `tests/stage4` failure reported `/w/tests/stage4/test_g4_section_golden.py`.
+    `tests/web_workspace` failure reported `/w/tests/web_workspace/test_g4_section_golden.py`.
   - host → container: a `.pyc` the **host** compiled earlier is still
     mtime-valid inside the container, which reads it and reports
     `/home/you/.../conftest.py` from a run that never touched your home
@@ -158,7 +158,7 @@ docker run --rm -v "$PWD:/w" -w /w \
     mkdir -p "$HOME" &&
     git config --global --add safe.directory /w &&
     uv sync --dev &&
-    uv run pytest tests/stage4/test_g4_section_golden.py -q'
+    uv run pytest tests/web_workspace/test_g4_section_golden.py -q'
 ```
 
 `PYTHONPYCACHEPREFIX` is what keeps bytecode from crossing the mount in either

@@ -1267,7 +1267,7 @@ depending on how the comparison was written.
 
 `history.ts` already guarantees identical entries yield identical events and
 seq numbers; Stage 4 commits the first *archive* of that guarantee —
-a golden family `tests/stage4/goldens/events/<fixture>.jsonl` of normalized
+a golden family `tests/web_workspace/goldens/events/<fixture>.jsonl` of normalized
 event JSON with a provenance sidecar naming the sidecar version. Churn policy
 matches render goldens: a re-baseline is its own PR carrying the normalization
 change that caused it. The e2e asserts the reopened transcript's IDs equal the
@@ -1300,7 +1300,7 @@ exists to end.
 **Additive costs nothing here, and that was measured rather than assumed.**
 G4.11's archive projects a fixed key set — `event_id, session_id, page, seq,
 kind`, plus `tool_call_id` and `payload` when present
-(`tests/stage4/test_g4_event_archive.py`:98-106) — and drops every other key, so
+(`tests/web_workspace/test_g4_event_archive.py`:98-106) — and drops every other key, so
 `turn` needs **no re-baseline**. What *would* re-baseline it is a change to
 `seq` numbering or to page boundaries, and this amendment makes neither.
 
@@ -4424,7 +4424,7 @@ terminal does not have. There is no hosted chat on `heph`.
 `/artifacts/{ref}/meta` — and re-serializes nothing (mission rule 6). Its output
 is deterministic in `(references, project state)`, bounded by the existing
 `text_result` caps with truncation **marked, never silent** (§2.9's precedent),
-and goldened at `tests/stage4/goldens/context/<case>.txt` so a change to what
+and goldened at `tests/web_workspace/goldens/context/<case>.txt` so a change to what
 the agent is told is a diff in a review rather than a change nobody can see.
 
 **AMENDED 2026-09-04 — reading through the projection includes reading its
@@ -5521,7 +5521,7 @@ fixture **separate** from G4.8's:
    **and** the created part appears in the tree, is selectable, and renders
    (§7A.11);
 2. **context envelope** — pin A, select `tread`, open the Checks tab, submit, and
-   assert the composed block against `tests/stage4/goldens/context/`;
+   assert the composed block against `tests/web_workspace/goldens/context/`;
 3. **request-text purity** — a prompt with no numbers plus a number-rich envelope
    yields `prompt_number_diff.numbers == []` (pytest, not Playwright: it asserts
    on the ops layer, not the DOM);
@@ -6360,7 +6360,7 @@ neither reproduced nor edited here.
 | **G4.8** | CLI-started session streams live into the web panel | `heph serve --web` owns leases; `heph agent` client mode via `serve.json`; WS `/events`; non-durable observer never triggers backpressure-cancel | §2.1, §2.7 |
 | **G4.9** | multi-page historical transcript via the normalized snapshot API | `history_page` passthrough, opaque cursor unmodified, **no page-size knob**; >250-event fixture; history is the transcript **prefix**, never a live-gap refill | §2.7, §2.8, §8, §14 |
 | **G4.10** | preserves quick-edit parent/child threading | `tp_session_edges` in `state.db` written at spawn and at delegation `PREPARED`; `GET /sessions/{id}/thread`; nested tabs; `unlinked` honesty state | §2.8, §7.1 |
-| **G4.11** | matches previously archived event IDs | two namespaces named, not merged: live `(run_id, seq)`, historical `(session_id, ordinal)`; the archive is over the **historical** pair, which is what a reopened transcript emits; `tests/stage4/goldens/events/`; restart-stability assertion | §2.8, §14 |
+| **G4.11** | matches previously archived event IDs | two namespaces named, not merged: live `(run_id, seq)`, historical `(session_id, ordinal)`; the archive is over the **historical** pair, which is what a reopened transcript emits; `tests/web_workspace/goldens/events/`; restart-stability assertion | §2.8, §14 |
 | **G4.12** | screenshot artifacts archived | Playwright artifact retention; screenshots never an assertion | §14 |
 | **G4.D** | stable `data-tool-name`/`data-status`; one `data-field` per schema-required present field, checked against normalized event JSON | `ToolChip` contract; **containment + groundedness** over the *parsed* result document `JSON.parse(payload.text)`, not the event envelope: `F ⊇ (required ∪ present refs) ∩ keys(D)` **and** `F ⊆ keys(D)`; non-JSON `text` renders a visibly degraded chip; `isError` added to historical normalization so a failed call never reads `ok` | §7.2, §19 |
 | **G4.X** | *(deferred from G6)* DFM toggle surfacing findings in the web panel | `DfmPanel`; topology descriptors not bare mask IDs; preview-vs-current marking; toggle split into an action and a project-config write | §6.4 |
@@ -6498,7 +6498,7 @@ entry in it has the same failure mode: the work lands, nobody revisits the
 paragraph, and a reader planning from it redoes finished work — which is what
 happened to item 46's presentation half (`docs/audit-2026-09-04-janky.md`,
 J-mirrors-and-dx-37). An entry may therefore carry a marker,
-`register-check: <id>`, and `tests/stage7h/test_register_freshness.py` runs one
+`register-check: <id>`, and `tests/release/test_register_freshness.py` runs one
 small predicate per id and **fails when the predicate stops holding** — that is,
 when the work has landed and this paragraph has not caught up. A register that
 cannot go stale is worth more than one that is merely correct today. Adding a
@@ -6593,7 +6593,7 @@ four amendments.** Each names its stage. **Updated 2026-08-28: the
 19. **`server/http/context.py::compose_context`** — deterministic, bounded by the
     `text_result` caps with **marked** truncation, reading only through the
     existing projections, with a golden family
-    `tests/stage4/goldens/context/<case>.txt` (§7A.3).
+    `tests/web_workspace/goldens/context/<case>.txt` (§7A.3).
 20. **`POST /context/preview`** added to §2.3's inspection table: project-scoped,
     read, no key, starts no run. This is an edit to a table declared closed for
     Stages 4/5 and is named as such rather than slipped in (§7A.3).
@@ -7215,7 +7215,7 @@ because the alternative is shipping a boundary the product believes it has.
 **One grounding fact the record should carry.** The kind the enumeration refuses
 is a kind the production path does not currently mint: `EXPORT_REF_PREFIX` has
 exactly one producer (`Publisher.publish_export`), and that has **no production
-caller** — grep finds it only in `tests/stage0b/`. The shipped `export_part` path
+caller** — grep finds it only in `tests/executor/`. The shipped `export_part` path
 takes `_commit_export`, which does `blobs.put` → `gc.pin` → `gc.link` and returns
 `export_hashes: {rel_path → sha256:…}`. The pytest that submits an `export` ref
 to the bytes route is testing a ref shape only tests construct. The refusal
@@ -7413,7 +7413,7 @@ fails new artifact-producing work when protected bytes exceed the quota, and
 therefore that heavy exporting eventually makes **builds** refuse — surfacing
 that as `quota_exceeded` on the export routes. Two things were wrong with it.
 `admission_guard()` has **zero production callers** in the repo (its own
-definition, opstore tests, and one stage0b adapter test), so builds do **not**
+definition, opstore tests, and one `tests/executor` adapter test), so builds do **not**
 refuse today; the real consequence of unbounded export pinning is **unbounded
 disk growth with no guard at all**, which is a different and worse shape than the
 one the draft defended. And the engine's reason for that condition is

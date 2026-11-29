@@ -12,7 +12,7 @@ These tests drive ``_bounded_sweep`` directly with a stand-in for
 ``_sweep_child`` (module-scope, stdlib-only, the ``_bounded_grind.py``
 precedent) rather than a real motion check, to keep the fixture cheap and the
 subject narrow: this item is about which exception a cut-short sweep raises,
-not about sweep evaluation itself (covered elsewhere, in ``tests/stage9b``).
+not about sweep evaluation itself (covered elsewhere, in ``tests/kinematics/motion_checks``).
 """
 
 from __future__ import annotations

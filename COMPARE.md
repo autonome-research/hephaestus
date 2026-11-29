@@ -132,7 +132,7 @@ from was not, and is corrected rather than left to be discovered.
 
 ## Gate G8B
 
-`uv run pytest tests/stage8b -q` exits 0, covering: identity (self-diff ⇒
+`uv run pytest tests/compare -q` exits 0, covering: identity (self-diff ⇒
 zero mismatch volumes, iou 1.0, zero chamfer); a rigid-transformed copy
 (as-posed disagrees, principal agrees to tolerance, record names the mode);
 a known local edit (a drilled hole ⇒ `a_only/b_only` match the cylinder
@@ -172,6 +172,6 @@ An interactive tool that can outlive its session is a harness defect, so:
 - A `CHECKS` predicate over `m.diff` whose diff times out is `unverifiable`
   for that build (named, recorded), not a pass and not a crash.
 
-Gate addendum: `tests/stage8b` additionally proves the ceiling (a diff that
+Gate addendum: `tests/compare` additionally proves the ceiling (a diff that
 cannot finish returns `compare_timeout` with census+bbox facts within
 bounds; the subprocess is dead afterwards), and the unverifiable-check path.

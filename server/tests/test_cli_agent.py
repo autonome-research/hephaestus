@@ -477,7 +477,7 @@ def test_answerer_prints_numbered_options() -> None:
 ANSWER_NAMESPACE = (
     Path(__file__).resolve().parents[2]
     / "tests"
-    / "stage4"
+    / "web_workspace"
     / "goldens"
     / "ask"
     / "answer_namespace.json"

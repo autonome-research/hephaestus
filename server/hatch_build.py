@@ -17,7 +17,7 @@ broken as a missing one and looks identical to a directory listing.
 Deliberately self-contained — no import from ``hephaestus`` — because a build
 backend runs in an isolated environment where this project is not installed.
 The format it validates is owned by
-``hephaestus.agent_bridge.sidecar.write_manifest``; ``tests/stage7h`` asserts the
+``hephaestus.agent_bridge.sidecar.write_manifest``; ``tests/release`` asserts the
 two agree.
 """
 

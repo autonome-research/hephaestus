@@ -417,7 +417,7 @@ def write_archive(
     session_id: str,
     child_session_id: str,
 ) -> None:
-    """``tests/stage4/goldens/events/workspace.jsonl`` — G4.11's archive.
+    """``tests/web_workspace/goldens/events/workspace.jsonl`` — G4.11's archive.
 
     One JSON object per normalized historical event, in page order, each carrying
     the **historical** identity ``<session_id>@<ordinal>``. Live identities are

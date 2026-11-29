@@ -82,7 +82,7 @@ reachability/GC over SQLite plus the filesystem. It has no CAD, Pi, thread-
 phase, git-policy, or `core/` imports; domain-specific payload validation and
 publication policy are deliberately absent.
 
-**Gate G0A** (Tier 1): `uv run pytest opstore/tests tests/stage0a -q` exits 0
+**Gate G0A** (Tier 1): `uv run pytest opstore/tests tests/engine_boundaries -q` exits 0
 with ≥90% line coverage and strict type/lint checks. Property/state-machine and
 subprocess tests cover operation-key uniqueness/replay/mismatch, HMAC keyring
 creation/rotation/restore failure, every PREPARED/blob-install/fsync/COMMITTED
@@ -109,7 +109,7 @@ CLI verbs `heph build`, `heph check`, `heph lint`, independently authored
 isolated private-verifier manifest. Private recovered fixtures are never
 available to an ordinary/fork PR worker or vendored into the public tree.
 
-**Gate G0B** (Tier 1): public `uv run pytest tests/stage0b -q` exits 0
+**Gate G0B** (Tier 1): public `uv run pytest tests/executor -q` exits 0
 without private credentials, covering clean-room fixture projects; the isolated
 private verifier separately attaches a signed green reference-parity
 attestation to the protected stage SHA (both recovered scripts build unmodified
@@ -149,7 +149,7 @@ solid/face/edge selection IDs plus immutable linked selection bundle, the
 bundle preparation helpers later consumed by Stage 2 `query_snapshot`. No Pi
 session or vision-model query is a Stage 1 deliverable.
 
-**Gate G1** (Tiers 1+2): with Node absent, `uv run pytest tests/stage1
+**Gate G1** (Tiers 1+2): with Node absent, `uv run pytest tests/observation
 tests/render -q` exits 0:
 render goldens for public clean-room fixtures at `iso`/`+X` in all channels
 (SSIM ≥ 0.995 across two consecutive CI runs—determinism is part of the gate);
@@ -201,7 +201,7 @@ inserts), materials (plywoods, PLA/PETG, 6061), and the benchmark harness.
 Registry references remain provenance-delimited tool results and MUST NOT be
 loaded as privileged Pi extensions or ambient skills.
 
-**Gate G2** (Tiers 1+3): `uv run pytest tests/stage2 -q`, `pnpm --dir agent
+**Gate G2** (Tiers 1+3): `uv run pytest tests/agent_runtime -q`, `pnpm --dir agent
 test`, and `pnpm --dir agent typecheck` all exit 0. Tests use a scripted fake
 model to drive every generated Pi custom tool through the real Node/Python
 bridge, including images, `ask_user`, cancellation, process restart, session resume,
@@ -367,7 +367,7 @@ requirements invariant); (g) a non-committal bench answerer with asking
 scored; (h) the §8 metric suite.
 
 **Gate G2V**: as specified in `VALIDATION.md` §Gate G2V — `uv run pytest
-tests/stage2v -q` exits 0 with every listed clause covered, the recorded
+tests/validation_ladder -q` exits 0 with every listed clause covered, the recorded
 `bracket-101` seed-2 misread fixture MUST trigger the prompt-number diff, and
 all prior gates stay green. The prose-split Tier 3 threshold is unchanged and
 remains the historical baseline; the seeded split is baselined on first
@@ -380,7 +380,7 @@ Deliverables: `server/mcp` via FastMCP — stdio and streamable-HTTP transports
 to MCP elicitation (fallback: structured content + follow-up call);
 `heph serve --mcp`.
 
-**Gate G3** (Tier 1 integration): `uv run pytest tests/stage3 -q` exits 0: a
+**Gate G3** (Tier 1 integration): `uv run pytest tests/mcp -q` exits 0: a
 scripted MCP client (no Hephaestus code on the client side) connects over
 stdio, opens a public clean-room fixture project, and completes create → edit → build →
 inspect (receives images) → measure → export STEP; the exported STEP
@@ -457,11 +457,11 @@ not dropped. Lanes (a), (b) and (d) keep their wording verbatim; lane (d)'s
 fail-closed clause now explicitly covers macOS ("on macOS the product refuses
 script execution by design in v0.1"). This is a tightening, not a waiver:
 lane (a) still runs on macOS, `heph agent`/serve on macOS refuse rather than
-run unsandboxed, and `tests/stage7h/test_lane_fail_closed.py`
+run unsandboxed, and `tests/release/test_lane_fail_closed.py`
 (`test_secure_backend_platform_policy_stays_fail_closed`) pins Linux as
 bwrap-only and Darwin as OCI-only-but-unactivated until the package-owned image,
 runtime discovery, and release-lane evidence land together. The deferral text is pinned in
-`tests/stage7h/CI_ONLY.md` §3 and by
+`tests/release/CI_ONLY.md` §3 and by
 `scripts/lint_repo.py` (rule `lane-c-deferral`), so silently resurrecting lane (c) and
 silently forgetting macOS both fail tests.
 
@@ -615,7 +615,7 @@ data exists for new tasks; each task.json's `notes` carries the derivation).
 Nothing about G6 moves: its evidence stands as measured over corpus v1,
 `aggregate_threshold` still keys on the v1 coverage (a superset sweep reads
 the same 0.70), and no archived artifact is re-scored. The corpus-count pins
-in `tests/stage6` and `server/tests/test_bench_corpus.py` are repointed to
+in `tests/manufacturing` and `server/tests/test_bench_corpus.py` are repointed to
 sixteen with this decision cited.
 
 ## Stage 7 — Release
@@ -687,15 +687,15 @@ authored). Stage 9 lands in three gated sub-stages, strictly ordered:
 - **9A — Joints and posed evaluation** (`KINEMATICS.md` §1–§3): joint and pose
   sets as generational project state, pure forward kinematics in
   `hephaestus.geom.kinematics`, engine `MotionStatus`, and 8C constraints
-  evaluated at named poses. Gate G9A: `uv run pytest tests/stage9a -q` exits 0
+  evaluated at named poses. Gate G9A: `uv run pytest tests/kinematics/joints -q` exits 0
   per `KINEMATICS.md` "Gates"; existing suites stay green.
 - **9B — Motion checks** (`KINEMATICS.md` §4, §6): sampled sweeps with the
   closed five-verdict vocabulary, `m.at_pose`/`m.sweep` in project-scope
   checks, posed-scene renders, and the reviewer's motion-blocking rule. Gate
-  G9B: `uv run pytest tests/stage9b -q` exits 0 per `KINEMATICS.md` "Gates".
+  G9B: `uv run pytest tests/kinematics/motion_checks -q` exits 0 per `KINEMATICS.md` "Gates".
 - **9C — Couplings and the mechanism bench** (`KINEMATICS.md` §5, §6): linear
   joint couplings and the corpus v3 mechanism tasks with their own Tier 3
-  splits. Gate G9C: `uv run pytest tests/stage9c -q` exits 0 per
+  splits. Gate G9C: `uv run pytest tests/kinematics/couplings -q` exits 0 per
   `KINEMATICS.md` "Gates".
 
 ## Stage 10 — Workspace egress and provider attachment (amendment 2026-08-28, maintainer-directed)
@@ -820,7 +820,7 @@ ordered.
   scanners; `heph registry components`; and the `geom_type` worker-protocol field
   §2.3 needs.
 
-  **Gate G11A** (Tier 1): `uv run pytest tests/stage11a -q` exits 0 per
+  **Gate G11A** (Tier 1): `uv run pytest tests/component_store/records -q` exits 0 per
   `PARTS_STORE.md` "Gates" — 24 clauses. Legacy fragment-**body** invariance and
   digest honesty are separate clauses: a legacy part's fragment is byte-identical
   to its golden *after the `# registry: … @ <digest>` line is elided*, and the
@@ -845,7 +845,7 @@ ordered.
   `__`-infix tag names whose re-tagging is a refusal rather than last-wins, and
   declared-class verification at the caller's `pos`.
 
-  **Gate G11B** (Tier 1): `uv run pytest tests/stage11b -q` exits 0 per
+  **Gate G11B** (Tier 1): `uv run pytest tests/component_store/consumers -q` exits 0 per
   `PARTS_STORE.md` "Gates" — 21 clauses, including `interface_region_violation`
   enumerated against the AST contract rather than against the word "nested",
   with the canonical region parsing clean as its negative control; the
@@ -862,8 +862,8 @@ ordered.
   named; `duplicate_tag` on a doubly-pasted fragment; the 8C join end to end at a
   non-zero `pos` through `satisfied` → `violated` → `unresolvable`; the Stage 9
   joint join; the `interfaces` half of contract drift; and byte-identical
-  fragments across two processes below the elided digest header. `tests/stage8c`
-  and `tests/stage9a` stay green — both consume the resolver this sub-stage
+  fragments across two processes below the elided digest header. `tests/assembly_constraints`
+  and `tests/kinematics/joints` stay green — both consume the resolver this sub-stage
   feeds.
 
 - **11C — provenance, federation, and the corpus** (`PARTS_STORE.md` §7–§8): the
@@ -871,7 +871,7 @@ ordered.
   `cite.claim`), the `uncited_component_datum` lint rule, merged multi-registry
   federation, and the `LEGAL-REVIEW.md` schema checker.
 
-  **Gate G11C** (Tier 1 + Tier 3): `uv run pytest tests/stage11c -q` exits 0 per
+  **Gate G11C** (Tier 1 + Tier 3): `uv run pytest tests/component_store/corpus -q` exits 0 per
   `PARTS_STORE.md` "Gates" — 15 clauses, including `datasheet_digest_mismatch`
   firing positively on an operator-declared join **and staying silent absent
   one** (the negative clause the earlier digest-inferred formulation could not
@@ -894,7 +894,7 @@ ordered.
   refuses a first baseline below three seeds per task by the name
   `insufficient_component_seeds`. The live reference-model numbers remain a
   detached run — this repository fabricates none — but the properties the clause
-  protects are now enforced in code and asserted in `tests/stage11c`.
+  protects are now enforced in code and asserted in `tests/component_store/corpus`.
 
   **Status of that Tier 3 row, stated so no matrix can round it up (2026-08-29,
   second verifier pass).** Clause 12 has two halves and they have two kinds of
@@ -1021,7 +1021,7 @@ than `holds`.
   refused before the parser runs; and `hephaestus.geom.mesh` as a tenth pure geom
   service that measures quality without repairing it.
 
-  **Gate G12A** (Tier 1): `uv run pytest tests/stage12a -q` exits 0 per
+  **Gate G12A** (Tier 1): `uv run pytest tests/mesh_scan/admission -q` exits 0 per
   `MESH_INGEST.md` "Gates" — 20 clauses. The happy path over each admitted format,
   binary and ASCII, against independently computed counts and bboxes. Every §1.7
   refusal **reachable in 12A** fires with its exact code at the right layer as a
@@ -1066,7 +1066,7 @@ than `holds`.
   `section_polylines`, the injected `loft_sections` helper, and the fit-then-offset
   socket design that offsets the *authored* solid rather than the mesh-derived one.
 
-  **Gate G12B** (Tier 1 + Tier 3): `uv run pytest tests/stage12b -q` exits 0 per
+  **Gate G12B** (Tier 1 + Tier 3): `uv run pytest tests/mesh_scan/mesh_to_solid -q` exits 0 per
   `MESH_INGEST.md` "Gates" — 13 clauses. `mesh_to_solid` on a clean tessellated
   fixture **records the measured validity verdict rather than presuming it**, and
   refuses `mesh_solid_invalid` carrying the analyzer status list where it is
@@ -1102,7 +1102,7 @@ than `holds`.
   part-scope facade, reviewer delivery of mesh-quality facts, and the `scan-*`
   corpus family.
 
-  **Gate G12C** (Tier 1 + Tier 2 + Tier 3): `uv run pytest tests/stage12c -q`
+  **Gate G12C** (Tier 1 + Tier 2 + Tier 3): `uv run pytest tests/mesh_scan/scan_compare -q`
   exits 0 per `MESH_INGEST.md` "Gates" — 18 clauses. Direction A exact to 1e-9
   against closed-form distances; direction B's `kdtree_bound_exact_triangle`
   matched against a brute-force all-triangle reference to 1e-9, which is what
@@ -1203,7 +1203,7 @@ was recorded here as outstanding. It is now discharged, and by a measurement
 rather than by a promise: `scripts/stage12_pinned_measure.py --write` takes all
 four figures **inside the pinned image**, refuses to write anywhere else
 (`hephaestus.testing.pinned_image.pinned_stamp`), and archives them stamped with
-the world they came from at `evidence/pinned_measurements.json` in each of `tests/stage12a`, `tests/stage12b` and `tests/stage12c`.
+the world they came from at `evidence/pinned_measurements.json` in each of `tests/mesh_scan/admission`, `tests/mesh_scan/mesh_to_solid` and `tests/mesh_scan/scan_compare`.
 Each constant is then **derived at import from its recorded figure** rather than
 transcribed beside it, so a constant cannot exist without the record and cannot
 drift from it in silence. The recorded numbers: parse + canonicalize + quality
@@ -1491,7 +1491,7 @@ in D2, and the spec says so rather than claiming uniform reproducibility.
   carries its `solver_core` / `verification` blocks inline, so no G13A clause
   reaches forward into 13B's store.
 
-  **Gate G13A** (Tier 1): `uv run pytest tests/stage13a -q` exits 0 per
+  **Gate G13A** (Tier 1): `uv run pytest tests/placement/pose_solve -q` exits 0 per
   `SOLVER.md` "Gates" — **17 clauses** (1–17). Forward kinematics as a *pure
   function* to 1e-9 at fixed given joint values — the only 1e-9 in the gate, and
   a claim about arithmetic, never about a solved quantity. Then both target
@@ -1524,11 +1524,11 @@ in D2, and the spec says so rather than claiming uniform reproducibility.
   **equal first** as the precondition of the D1 claim and no `verification`
   block claiming D1; the amendment-drift clause below; dispatch on both profiles
   with no pose declared as a side effect; `heph solve pose`; and existing suites
-  stay green with the Stage 13 delta under `tests/stage9*` **asserted rather
-  than assumed**: `tests/stage9a` and `tests/stage9b` untouched, and the only
-  edit anywhere under `tests/stage9c` the corpus-count pin G13C clause 54
+  stay green with the Stage 13 delta under `tests/kinematics/` **asserted rather
+  than assumed**: `tests/kinematics/joints` and `tests/kinematics/motion_checks` untouched, and the only
+  edit anywhere under `tests/kinematics/couplings` the corpus-count pin G13C clause 54
   repoints, 23 → 25, held equal to the public corpus on disk. (This summary
-  read "`tests/stage9a`–`stage9c` unchanged" until 2026-09-01. The tree denied
+  read "`tests/kinematics/joints`–`tests/kinematics/couplings` unchanged" until 2026-09-01. The tree denied
   it — 13C's two new public tasks had to move stage9c's pin — and no clause
   asserted it, so it is tightened to the delta under mission rule 1 and G13A
   now asserts the delta *and* this line. Nothing was deleted or relaxed; see
@@ -1539,7 +1539,7 @@ in D2, and the spec says so rather than claiming uniform reproducibility.
   provenance-carrying **proposal artifact** that no tool applies, with
   `propose_placement` (orchestrator profile only) and `read_proposals` (both).
 
-  **Gate G13B** (Tier 1): `uv run pytest tests/stage13b -q` exits 0 per
+  **Gate G13B** (Tier 1): `uv run pytest tests/placement/proposals -q` exits 0 per
   `SOLVER.md` "Gates" — **26 clauses** (18–43). Each analytic objective kind on
   a **full-column-rank** fixture, with the rank asserted explicitly rather than
   inferred from the verdict, because a lone mate of any of those kinds is
@@ -1608,7 +1608,7 @@ in D2, and the spec says so rather than claiming uniform reproducibility.
 
   **A defect 13A left behind, found here and fixed here rather than reported
   and left red.** Two EARLIER stages pin the tool surface by absolute count —
-  `tests/stage11b`'s "no tool is added by this stage" (`== 54`) and G12C.42's
+  `tests/component_store/consumers`'s "no tool is added by this stage" (`== 54`) and G12C.42's
   "the pin increments by exactly one from the recorded pre-stage value"
   (`53 + 1`, plus two literal-needle assertions on the two repointed pins).
   Both express a claim about **their own** stage's delta, and both wrote it as
@@ -1629,7 +1629,7 @@ in D2, and the spec says so rather than claiming uniform reproducibility.
   `space: "parameters"` as an enum value on `propose_placement`, not a fourth
   tool.
 
-  **Gate G13C** (Tier 1 + Tier 3): `uv run pytest tests/stage13c -q` exits 0 per
+  **Gate G13C** (Tier 1 + Tier 3): `uv run pytest tests/placement/params -q` exits 0 per
   `SOLVER.md` "Gates" — **13 clauses** (44–56). A two-`Param` solve reaching a
   hand-computed optimum to `PARAM_MATCH_EPS`, derived from the declared
   tolerance and the fixture's recorded conditioning and **never** to 1e-9;
@@ -1848,7 +1848,7 @@ conditioning is now recorded per fixture *as arithmetic* — `12/π` and `6√2/
 solver's report is separately held to it within a declared band. Both suites
 also assert the rule over their own source, so the next call site cannot regress
 quietly. (2) **A gate sentence the tree contradicted.** G13A clause 17 claimed
-"`tests/stage9a`–`stage9c` unchanged"; 13C's two new corpus tasks had to move
+"`tests/kinematics/joints`–`tests/kinematics/couplings` unchanged"; 13C's two new corpus tasks had to move
 stage9c's count pin, and no clause asserted the sentence at all, so a passing
 G13A coexisted with a normative sentence its own tree denied — the drift shape
 this stage's per-sub-stage audit exists to catch, arriving in the gate text
@@ -1913,7 +1913,7 @@ that only ever pass on a developer's machine are not gates yet.
 **The lane that landed is named `stage gate 13A`, not the `stage gates 13A-13C`
 this paragraph first prescribed, and the correction is deliberate** (amended
 with 13A, 2026-08-30). A lane runs the suites it names, and only
-`tests/stage13a` exists — the same paragraph's own rule is that "a lane naming
+`tests/placement/pose_solve` exists — the same paragraph's own rule is that "a lane naming
 a suite that does not exist is a red build, not a placeholder", so a label
 claiming 13B and 13C would have been that failure in the job title instead of
 the command. Stage 12 set the precedent exactly: its lane was `stage gates

@@ -302,7 +302,7 @@ def default_review_hook(context: RunContext) -> Mapping[str, Any] | None:
     it existed the §8 table reported ``requirement_coverage`` and
     ``review_catch_rate`` as *unmeasured* on every run.
 
-    What it wires together is exactly what ``tests/stage2v`` exercises:
+    What it wires together is exactly what ``tests/validation_ladder`` exercises:
 
     * :class:`~hephaestus.agent_bridge.review.SessionReviewer` — an independent
       Pi child on the read-only ``reviewer`` profile, with its own budget;

@@ -219,7 +219,7 @@ def test_an_explicit_view_is_composed_rather_than_collapsed(app: Workspace) -> N
 def test_composition_is_deterministic_in_the_envelope_and_the_project(app: Workspace) -> None:
     """§7A.3: "deterministic in ``(references, project state)``".
 
-    The golden family in ``tests/stage4`` is only meaningful if this holds; a
+    The golden family in ``tests/web_workspace`` is only meaningful if this holds; a
     block that differed between two calls on one unchanged project would make
     every golden a coin toss.
     """

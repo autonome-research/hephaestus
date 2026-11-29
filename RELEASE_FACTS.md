@@ -399,7 +399,7 @@ heph --help                          # every Node-free verb registers
 python -c "import hephaestus.core, hephaestus.geom, hephaestus.contract, opstore"
 heph lint corpus/public_fixtures/<project>/parts/<part>.py
 heph registry verify --project corpus/public_fixtures/<project>
-uv run pytest tests/stage7h/test_lane_a_no_node.py -q   # asserts: no script
+uv run pytest tests/release/test_lane_a_no_node.py -q   # asserts: no script
                                                         # execution, no spawn
 ```
 
@@ -417,7 +417,7 @@ pipx install ./dist/hephaestus_cad-0.1.0-py3-none-any.whl
 heph build --json                     # inside a public clean-room fixture project
 heph check --project --json
 # 2. packaged-sidecar integrity + native-addon audit
-uv run pytest tests/stage7h/test_packaged_sidecar.py -q
+uv run pytest tests/release/test_packaged_sidecar.py -q
 #    - resolves the sidecar from the INSTALLED wheel, asserts the path is under
 #      site-packages and NOT the repo's agent/dist
 #    - verifies the shipped integrity manifest (per-file sha256), then mutates a
@@ -426,12 +426,12 @@ uv run pytest tests/stage7h/test_packaged_sidecar.py -q
 #      allowlisted-inert (no import, no credential, no request path)
 #    - a hostile global `pi`/`thread-phase` on PATH is planted and proven unused
 # 3. Python-backed JobStore initialization
-uv run pytest tests/stage7h/test_jobstore_init.py -q
+uv run pytest tests/release/test_jobstore_init.py -q
 # 4. heph agent against the fake model
-uv run pytest tests/stage7h/test_lane_b_fake_model.py -q   # start_fake_openai +
+uv run pytest tests/release/test_lane_b_fake_model.py -q   # start_fake_openai +
                                                            # heph agent
 # 5. Stage-3 MCP smoke
-uv run pytest tests/stage3 -q
+uv run pytest tests/mcp -q
 # 6. release-lane-only: secure-executor escape suite
 uv run pytest core/tests -k "sandbox or bwrap or escape" -q
 ```
@@ -441,11 +441,11 @@ uv run pytest core/tests -k "sandbox or bwrap or escape" -q
 
 ```bash
 pipx install ./dist/hephaestus_cad-0.1.0-py3-none-any.whl
-uv run pytest tests/stage7h/test_oci_backend_probe.py -q   # detect + escape/
+uv run pytest tests/release/test_oci_backend_probe.py -q   # detect + escape/
                                                             # resource probes;
                                                             # skip is NOT a pass
-uv run pytest tests/stage7h/test_lane_b_fake_model.py -q    # same fake-model smoke
-uv run pytest tests/stage3 -q                               # same MCP smoke
+uv run pytest tests/release/test_lane_b_fake_model.py -q    # same fake-model smoke
+uv run pytest tests/mcp -q                               # same MCP smoke
 uv run pytest core/tests -k "sandbox or escape" -q          # escape suite via OCI
 ```
 
@@ -456,7 +456,7 @@ step deliberately omitted):
 ```bash
 pipx install ./dist/hephaestus_cad-0.1.0-py3-none-any.whl
 command -v bwrap && { echo "backend present; lane (d) is invalid"; exit 1; }
-uv run pytest tests/stage7h/test_fail_closed.py -q
+uv run pytest tests/release/test_fail_closed.py -q
 #  - `heph build` (agent/server script execution path) exits non-zero with a
 #    structured capability-detection error, NOT a silent fallback to unsafe
 #  - `heph serve --mcp` refuses to serve script execution

@@ -43,7 +43,7 @@ doc drift.
 | `registries/PUBLISHING.md` §1 kind table (`:38`) | The `materials` row's "one JSON record (numeric `density` required)" gains the **optional** `mechanical` block of §2. No new registry kind; the four kinds of `:25` are unchanged. | 15A |
 | `architecture.md` §3.6 | The `materials` registry kind's content grows by the `mechanical` block. The kind set is unchanged. | 15A |
 | `script_contract.md` §6 | The project-scope measurement facade gains one read surface, `m.load_case(id)` (§7). Part scripts declare no load cases, exactly as they declare no joints (`KINEMATICS.md:23-25`). | 15C |
-| `tool_schema.md` "Deferred (schema reserved, not in mission scope)" (`:1487-1489`) | `run_fea(name, load_spec)` leaves the deferred section and is superseded by the §8 surface — the reserved name is *not* revived as spelled, because a `load_spec` inline argument contradicts the declared-state design of §3. The deferred section keeps `import_geometry(path)`. `contract/src/hephaestus/contract/tools_decl.py:84` `STAGE2_EXCLUDED_TOOLS` loses `run_fea` in the same change, and the `test_toolgen.py:98,109` / `tests/stage2/test_g2_contract_drift.py:354` tool-count pins are repointed with this stage cited. | 15C |
+| `tool_schema.md` "Deferred (schema reserved, not in mission scope)" (`:1487-1489`) | `run_fea(name, load_spec)` leaves the deferred section and is superseded by the §8 surface — the reserved name is *not* revived as spelled, because a `load_spec` inline argument contradicts the declared-state design of §3. The deferred section keeps `import_geometry(path)`. `contract/src/hephaestus/contract/tools_decl.py:84` `STAGE2_EXCLUDED_TOOLS` loses `run_fea` in the same change, and the `test_toolgen.py:98,109` / `tests/agent_runtime/test_g2_contract_drift.py:354` tool-count pins are repointed with this stage cited. | 15C |
 | `VALIDATION.md` §5 | The termination reviewer receives load-case status and every load-check result; `violated`, `not_converged`, `linear_range_exceeded` and `unresolvable` are blocking findings **by rule**, stamped from the engine, on the `ASSEMBLY.md` §3 / `KINEMATICS.md` §6 mechanism already written twice at `VALIDATION.md:311-334`. The reviewer additionally receives the §6 non-certification sentence verbatim. | 15C |
 | `VALIDATION.md` §1 | Corpus v4 `stress-*` is its own split, baselined on its own first measurement, on the `VALIDATION.md` §1 split rule as G9C restated it (`KINEMATICS.md:394-398`). | 15C |
 | `verification.md` Tier 1 "Kernel-service tests" (`:48-49`) | Gains the §10 analytic-benchmark suite alongside the existing hand-computable interference/clearance/distance/mass fixtures. | 15B |
@@ -984,7 +984,7 @@ so compelled honesty beats gatekeeping) — part + orchestrator profiles:
 
 **Four tools, not more.** The tool surface is exactly 53 today, pinned twice
 (`contract/tests/test_toolgen.py:98,109`;
-`tests/stage2/test_g2_contract_drift.py:354`), and each addition costs five
+`tests/agent_runtime/test_g2_contract_drift.py:354`), and each addition costs five
 drift-tested generated artifacts (`contract/src/hephaestus/contract/
 toolgen.py:1-30`), a per-profile decision, dispatch tests on both profiles,
 and a `tool_schema.md` heading. The 8A/8B lever applies: put the capability
@@ -1457,8 +1457,8 @@ omission as a defect in this document rather than as machinery to be assumed.
 38. A `verification.md` performance budget for a reference solve in the
     pinned image.
 39. A CI-only marker file for any clause that can only run inside the pinned
-    image, on the `tests/stage7h/CI_ONLY.md` precedent that G9C followed
-    (`KINEMATICS.md` G9C; `tests/stage9c/test_corpus_mechanisms.py:35-48`) —
+    image, on the `tests/release/CI_ONLY.md` precedent that G9C followed
+    (`KINEMATICS.md` G9C; `tests/kinematics/couplings/test_corpus_mechanisms.py:35-48`) —
     named, never skipped.
 
 **Count: 46 named new-work items** (items 1–39 with 13a, 19a, 20a, 22a, 22b,
@@ -1775,7 +1775,7 @@ are 15C machinery (§11 items 31, 33) and are gated at G15C.8 and G15C.14.
     new vocabulary).
 17. Corpus-count pins repointed with this stage cited; the new coverage
     constant and its own threshold in place.
-18. The Tier 3 bench clause, **named not skipped** (the `tests/stage7h/
+18. The Tier 3 bench clause, **named not skipped** (the `tests/release/
     CI_ONLY.md` precedent G9C followed): stress-prose and stress-seeded are
     each their own split, each baselined on its own first measurement with
     the reference model at ≥3 seeds, neither compared against nor averaged

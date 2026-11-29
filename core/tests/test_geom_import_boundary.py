@@ -7,7 +7,7 @@ what makes the geometry layer reusable outside the CAD pipeline (external
 benchmark scoring, solid diffing, rule packs under test), so it is worth
 enforcing mechanically rather than by review.
 
-Two passes, mirroring ``tests/stage0a/test_import_boundary.py``:
+Two passes, mirroring ``tests/engine_boundaries/test_import_boundary.py``:
 
 - a static ``ast`` pass over every module under ``core/src/hephaestus/geom``,
   which pins the *declared* dependencies (an allowlist of leaf

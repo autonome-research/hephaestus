@@ -112,7 +112,7 @@ server layers.
 
 ## Gate G8A
 
-`uv run pytest tests/stage8a -q` exits 0, covering: import resolution +
+`uv run pytest tests/imports_and_references -q` exits 0, covering: import resolution +
 staging (happy path; missing file, corrupt STEP, traversal/symlink escape all
 refused with named errors at the right layer); the worker cannot open import
 paths directly (sandbox denial proven); determinism (same bytes ⇒ identical

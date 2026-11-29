@@ -130,7 +130,7 @@ Linux host with a staged sidecar: roughly **1000 tests in 90 minutes**, i.e. a
 full pass in the 5–7 hour range. That is a gate you run before a release or
 overnight, not an inner loop. For the inner loop, name the directory or the file
 you are working in (`uv run pytest server/tests -q`, `uv run pytest
-tests/stage7h -q`) — and note that the marker default (`-m "not slow and not
+tests/release -q`) — and note that the marker default (`-m "not slow and not
 pinned_image"`) still applies, so a narrowed run is narrowed the same way CI's
 stock lanes are. CI is not slower than this; it is *wider and parallel*, which
 is a different thing: each lane in `.github/workflows/ci.yml` runs one slice of
@@ -141,12 +141,12 @@ declaration of what they cover, and a workflow step that spells its own list is
 how the two drift.
 
 Two structural lanes are worth knowing by name, because both assert something no
-functional test can see. `tests/stage0a/test_cli_startup_budget.py` pins the CLI's
+functional test can see. `tests/engine_boundaries/test_cli_startup_budget.py` pins the CLI's
 import closure — registering a verb may not pull the CAD kernel, the mesh or
 raster stacks, the solver's numerics or the MCP and web servers, and the assertion
 is on module names in a subprocess, never on wall time, which measures the runner
 rather than the boundary (`docs/cli.md` states the same budget as a promise to the
-user). `tests/stage7h/` holds the configuration's own invariants: what is linted,
+user). `tests/release/` holds the configuration's own invariants: what is linted,
 what is type-checked, where the pnpm pin comes from, and which directories a bare
 `pytest` reaches.
 
@@ -177,7 +177,7 @@ after a documented bootstrap — but a skip is easy to miss in a green run. Set
 the variable that turns one into a failure:
 
 ```console
-$ HEPHAESTUS_REQUIRE_SIDECAR=1 uv run pytest tests/stage2 -q
+$ HEPHAESTUS_REQUIRE_SIDECAR=1 uv run pytest tests/agent_runtime -q
 ```
 
 Every CI job that installs Node sets it. `HEPHAESTUS_SKIP_SIDECAR_BUILD=1`

@@ -92,7 +92,7 @@ outside this spec).
 
 ## Gate G8D
 
-`uv run pytest tests/stage8d -q` exits 0, covering, against committed
+`uv run pytest tests/bench_harness -q` exits 0, covering, against committed
 synthetic mini-fixtures in the CADGenBench layout (one generation + one
 editing sample, tiny drawings/solids): conversion produces a valid bench
 task per sample (generation seeds the drawing as a reference image and the
@@ -156,7 +156,7 @@ deliverable but never exported it is exported FROM the archived build
 artifact — same geometry, same provenance chain, the artifact ref recorded
 in the packaging notes. It never resurrects a failed build.
 
-Gate addendum: `tests/stage8d` additionally proves deliverable-scoped
+Gate addendum: `tests/bench_harness` additionally proves deliverable-scoped
 grading (broken scratch part + ok candidate ⇒ pass with the scratch failure
 recorded as a fact), the uncharged harness-fault call, the from-archive
 export (and its refusal on a failed build), and the archived restart

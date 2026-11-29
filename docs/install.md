@@ -116,7 +116,7 @@ To prove the bridge lanes are running rather than skipping, set the variable
 that turns such a skip into a failure — every CI job that installs Node does:
 
 ```console
-$ HEPHAESTUS_REQUIRE_SIDECAR=1 uv run pytest tests/stage2 -q
+$ HEPHAESTUS_REQUIRE_SIDECAR=1 uv run pytest tests/agent_runtime -q
 ```
 
 Zero skips reading "node or pnpm unavailable" is the acceptance criterion for a

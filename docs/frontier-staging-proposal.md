@@ -109,10 +109,10 @@ blocking findings are closed by *tightening* — mission rule 1
 resolved by tightening the gate, never by waiving it. A gate clause that cannot
 pass is a stronger version of the same defect.
 
-**Where the tree stands.** Stages 8A–9C have landed (`tests/stage8a` …
-`tests/stage9c`); `hephaestus.geom` holds nine pure services; the tool surface is
+**Where the tree stands.** Stages 8A–9C have landed (`tests/imports_and_references` …
+`tests/kinematics/couplings`); `hephaestus.geom` holds nine pure services; the tool surface is
 exactly 53, pinned twice (`contract/tests/test_toolgen.py` lines 98 and 109;
-`tests/stage2/test_g2_contract_drift.py` line 354); Stage 10 (workspace egress,
+`tests/agent_runtime/test_g2_contract_drift.py` line 354); Stage 10 (workspace egress,
 provider attachment, credential discovery) is in flight under its own dated
 amendment (`mission_plan.md:700`). Everything below is what comes after that.
 
@@ -426,7 +426,7 @@ add the ordering sentence of §3.7 instead.
 > carries the authoritative block; this one is the drafting record. It differs in
 > four ways a reader must not copy from: the stage and gate names (10S /
 > G10S-A…C → **Stage 11 / G11A–G11C**), the suite paths (tests/stage10sa… →
-> tests/stage11a…, which do not exist yet — the stage has landed as a plan
+> tests/component_store/records…, which do not exist yet — the stage has landed as a plan
 > commitment, not as code), the clause counts (23 / 21 / 14 → **24 / 21 / 15**, the
 > three extra clauses being `heph registry components`, the `LEGAL-REVIEW.md`
 > schema checker, and the negative `datasheet_digest_mismatch` clause), and the
@@ -512,19 +512,19 @@ strictly ordered.
   named hashes (raw file bytes and canonical geometry) whose meanings are
   distinct; ceilings refused before the parser runs; and `hephaestus.geom.mesh` as
   a tenth pure service measuring quality without silently repairing it. Gate G11A:
-  `uv run pytest tests/stage11a -q` exits 0 per `MESH_INGEST.md` "Gates" (20
+  `uv run pytest tests/component_store/records -q` exits 0 per `MESH_INGEST.md` "Gates" (20
   clauses); the geom boundary tests admit `mesh` as a pure service.
 - **11B — mesh → B-rep, sections, the socket path** (`MESH_INGEST.md` §4–§5):
   `mesh_to_solid` behind a mandatory validity gate, `section_polylines`,
   `loft_sections`, and the fit-then-offset socket design. Gate G11B:
-  `uv run pytest tests/stage11b -q` exits 0 per `MESH_INGEST.md` "Gates" (13
+  `uv run pytest tests/component_store/consumers -q` exits 0 per `MESH_INGEST.md` "Gates" (13
   clauses), including the sew-derived goldens carrying an OCCT-version sidecar and
   refusing a mismatched (image, OCCT) pair.
 - **11C — scan scoring, surface, corpus** (`MESH_INGEST.md` §6–§7): the
   `ScanDistance` record and the fields it deliberately lacks, the `declared`
   alignment mode, `compare_to_scan` as the single new tool, `m.scan_diff` on the
   part-scope facade, reviewer delivery of mesh-quality facts, and the `scan-*`
-  corpus family. Gate G11C: `uv run pytest tests/stage11c -q` exits 0 per
+  corpus family. Gate G11C: `uv run pytest tests/component_store/corpus -q` exits 0 per
   `MESH_INGEST.md` "Gates" (18 clauses); the `scan-*` family is its own split with
   its own coverage constant and threshold, baselined on its own first measurement
   with the reference model at ≥3 seeds, neither compared against nor averaged into
@@ -560,21 +560,21 @@ strictly ordered.
   parameters, with `pose_found` / `no_pose_found_from_starts` /
   `multiple_solutions_from_starts` as verdicts, independent re-measurement in a
   separate process, and `solve_pose` on both profiles. Gate G12A:
-  `uv run pytest tests/stage12a -q` exits 0 per `SOLVER.md` "Gates" (17 clauses),
+  `uv run pytest tests/mesh_scan/admission -q` exits 0 per `SOLVER.md` "Gates" (17 clauses),
   including the amendment-drift clause that asserts `tool_schema.md` no longer
   says "There is no solver." in the same change that adds the `solve_pose`
   heading.
 - **12B — placement proposal** (`SOLVER.md` §2B, §7–§8): a rigid transform per
   declared-free part as a proposal artifact; the reformulation-identity gate; the
   named over/under-determined verdicts; provenance, staleness, and the structural
-  no-writeback assertion. Gate G12B: `uv run pytest tests/stage12b -q` exits 0 per
+  no-writeback assertion. Gate G12B: `uv run pytest tests/mesh_scan/mesh_to_solid -q` exits 0 per
   `SOLVER.md` "Gates" (26 clauses), including that a `converged_at_tolerance`
   proposal leaves the `AssemblyStatus` row saying `violated` and clears nothing in
   the reviewer.
 - **12C — parameter space and the bench** (`SOLVER.md` §2C): free variables that
   are declared `Param`s, evaluated by transient-override preview builds that are
   `current=false` by contract and publish nothing; and the `solve-*` corpus family
-  as its own Tier 3 split. Gate G12C: `uv run pytest tests/stage12c -q` exits 0
+  as its own Tier 3 split. Gate G12C: `uv run pytest tests/mesh_scan/scan_compare -q` exits 0
   per `SOLVER.md` "Gates" (13 clauses).
 ```
 
@@ -599,19 +599,19 @@ strictly ordered; **nothing is emitted before 13D.**
   `cnc_router` is `heph init`'s default `part.process` with no pack behind it
   (`cnc_router` shipped as issue #28; `cnc_mill` remains); a
   fifth registry kind `tools`; and declared machining blocks on the materials
-  records. Gate G13A: `uv run pytest tests/stage13a -q` exits 0 per `CAM.md`
+  records. Gate G13A: `uv run pytest tests/placement/pose_solve -q` exits 0 per `CAM.md`
   "Gates" (10 clauses).
 - **13B — declared state and toolpath geometry, nothing emitted** (`CAM.md` §3–§4):
   the setup/stock/fixture/WCS/operation quartets, the CAM tag prefixes, and
   `hephaestus.geom.toolpath` as a pure service with a closed move vocabulary and a
-  closed refusal set. Gate G13B: `uv run pytest tests/stage13b -q` exits 0 per
+  closed refusal set. Gate G13B: `uv run pytest tests/placement/proposals -q` exits 0 per
   `CAM.md` "Gates" (24 clauses), the last of which is a filesystem assertion that
   no 13B code path writes a program.
 - **13C — verification** (`CAM.md` §5): declaration coverage, post round-trip
   through the same parser object the simulator uses, sampled material-removal
   simulation with `iou` barred as a threshold, gouge and rest verdicts, collision
   against the declared scene and nothing else, and the vocabulary lint. Gate G13C:
-  `uv run pytest tests/stage13c -q` exits 0 per `CAM.md` "Gates" (22 clauses),
+  `uv run pytest tests/placement/params -q` exits 0 per `CAM.md` "Gates" (22 clauses),
   including the 120 s `check_program` budget bound to a **counted curve** of OCCT
   booleans rather than to one fixture. `verification.md` gains that budget;
   budgets tighten, never loosen — if the reference setup cannot meet it, the
@@ -829,7 +829,7 @@ for all registry content.
 
 Three drafts claim Stage 11 and document number 13 simultaneously; two claim "the
 tenth geom service". Two specs cannot both be Stage 11: a gate is a command, and
-two documents issuing `uv run pytest tests/stage11a -q` over different suites
+two documents issuing `uv run pytest tests/component_store/records -q` over different suites
 makes both unsatisfiable.
 
 **Options.** **(a)** Number equals recommended order — renumber four drafts now,
@@ -879,7 +879,7 @@ averaged into v1/v2/v3.
 **Options.** **(a)** Keep the current reference model and baseline each new split
 on its own first measurement, however low. **(b)** Name a stronger reference model
 for the epoch and re-baseline every existing threshold in one PR. **(c)** Follow
-the `tests/stage7h/CI_ONLY.md` precedent G9C used and land the Tier 3 clause
+the `tests/release/CI_ONLY.md` precedent G9C used and land the Tier 3 clause
 **named, not skipped**, deferring the measurement.
 
 **Recommendation: (a) plus (c) — and one prohibition.** The prohibition is the

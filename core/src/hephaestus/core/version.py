@@ -14,7 +14,7 @@ version cannot drift from the artifact a user actually installed.
 is present in every installation that has a CLI to ask.
 
 Coordination across the other distributions is enforced by a test
-(``tests/stage7h/test_version_coherence.py``), which reads every
+(``tests/release/test_version_coherence.py``), which reads every
 ``pyproject.toml`` and ``agent/package.json`` in the tree and requires one
 value. That keeps the *declarations* honest at development time without adding
 runtime machinery that could disagree with the metadata at install time.

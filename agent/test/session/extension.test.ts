@@ -1,7 +1,7 @@
 // Unit coverage for the shipped trusted Hephaestus extension: the tool-call
 // preflight it applies via Pi's hooks, and the K=3 image eviction it applies to
 // the model-visible context. The end-to-end proof (through the real bridge and
-// a real Pi session) lives in tests/stage2; these tests pin the pure edges.
+// a real Pi session) lives in tests/agent_runtime; these tests pin the pure edges.
 
 import { describe, it, expect } from "vitest";
 import {

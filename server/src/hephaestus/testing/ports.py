@@ -18,7 +18,7 @@ Two shapes, deliberately:
   it, and picks a new one if the start fails on a bind collision — so the retry
   actually covers the window rather than sitting next to it.
 
-``tests/stage3`` deliberately keeps its own copy: the Gate G3 client toolkit
+``tests/mcp`` deliberately keeps its own copy: the Gate G3 client toolkit
 must import no ``hephaestus`` code at all and a test enforces that structurally,
 so importing this module there would break the gate it exists to prove.
 """
