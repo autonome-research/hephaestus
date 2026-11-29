@@ -23,6 +23,11 @@ Every test drives the real module functions against a private, monkeypatched
 ``repo_root()`` — never the real checkout's `agent/` tree — so nothing here
 needs Node, pnpm, or network, and nothing here can leave the real checkout's
 `agent/build/` dirty.
+
+CI stages through ``scripts/stage_sidecar.py``, which does not record the
+digest, so every workflow job that skips the build must run
+``python -m hephaestus.testing.sidecar`` after staging; that workflow-structure
+half is ``scripts/lint_repo.py`` rule ``sidecar-digest``.
 """
 
 from __future__ import annotations
@@ -32,9 +37,6 @@ from pathlib import Path
 
 import hephaestus.testing.sidecar as sidecar_mod
 import pytest
-import yaml
-
-REPO = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
@@ -275,83 +277,3 @@ def test_an_unstamped_staged_tree_warns_once_rather_than_failing(
     monkeypatch.setattr(sidecar_mod, "_staleness_warned", False)
     with pytest.warns(RuntimeWarning, match="UNKNOWN"):
         sidecar_mod._check_staged_is_fresh()
-
-
-# --------------------------------------------------------------------------
-# J-mirrors-and-dx-17, the half that decides whether any of the above runs in CI
-#
-# Every assertion above exercises the guard through the test helper's own build
-# path, which records the digest itself. CI does not take that path: it stages by
-# invoking `scripts/stage_sidecar.py`, which knows nothing about the record — so
-# for as long as no workflow recorded it, `_check_staged_is_fresh()` took its
-# warn-once "unknown" branch on every CI run and the guard was inert exactly
-# where a stale stage costs the most. The recording step is therefore part of the
-# fix, and a step is only as durable as the check that it is still there.
-
-
-def _workflow_jobs() -> list[tuple[str, str, dict[str, object]]]:
-    workflows = REPO / ".github" / "workflows"
-    found: list[tuple[str, str, dict[str, object]]] = []
-    for path in sorted(workflows.glob("*.yml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(document, dict):
-            continue
-        for name, job in (document.get("jobs") or {}).items():
-            if isinstance(job, dict):
-                found.append((path.name, str(name), job))
-    return found
-
-
-def _sets_skip(scope: object) -> bool:
-    return isinstance(scope, dict) and str(scope.get(sidecar_mod.SKIP_BUILD_ENV, "")) == "1"
-
-
-def test_every_job_that_skips_the_build_records_the_digest_first() -> None:
-    """A skipped build is only safe while something couples the stage to its source."""
-    unarmed: list[str] = []
-    for workflow, name, job in _workflow_jobs():
-        steps = [step for step in (job.get("steps") or []) if isinstance(step, dict)]
-        recorded_by: int | None = None
-        for index, step in enumerate(steps):
-            if "hephaestus.testing.sidecar" in str(step.get("run", "")):
-                recorded_by = index
-                break
-        for index, step in enumerate(steps):
-            if not (_sets_skip(step.get("env")) or _sets_skip(job.get("env"))):
-                continue
-            if recorded_by is None or recorded_by > index:
-                unarmed.append(f"{workflow}:{name} step {index + 1}")
-    assert not unarmed, (
-        f"these jobs set {sidecar_mod.SKIP_BUILD_ENV}=1 with no earlier "
-        "`python -m hephaestus.testing.sidecar` step, so the staged sidecar's "
-        "freshness is UNKNOWN there and the lane can assert against stale "
-        f"TypeScript (J-mirrors-and-dx-17): {unarmed}"
-    )
-
-
-def test_the_recording_step_follows_the_staging_it_describes() -> None:
-    """The record describes what `scripts/stage_sidecar.py` just staged.
-
-    Recording a digest for a tree nobody staged in this job would be worse than
-    not recording one: it would turn "unknown" into a confident wrong answer.
-    """
-    misplaced: list[str] = []
-    for workflow, name, job in _workflow_jobs():
-        for index, step in enumerate(job.get("steps") or []):
-            if not isinstance(step, dict):
-                continue
-            script = str(step.get("run", ""))
-            if "hephaestus.testing.sidecar" not in script:
-                continue
-            staged_here = "stage_sidecar.py" in script
-            earlier = "\n".join(
-                str(previous.get("run", ""))
-                for previous in list(job.get("steps") or [])[:index]
-                if isinstance(previous, dict)
-            )
-            if not staged_here and "stage_sidecar.py" not in earlier:
-                misplaced.append(f"{workflow}:{name} step {index + 1}")
-    assert not misplaced, (
-        "these steps record a sidecar source digest without any staging ahead of "
-        f"them, so the record describes a tree this job never staged: {misplaced}"
-    )

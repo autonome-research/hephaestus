@@ -93,7 +93,7 @@ target-version = "py311"
 # files the formatter rewrote — an unsorted `__all__`, an unsorted import block
 # and two deliberate MINUS SIGNs (see `allowed-confusables` below) — all now
 # resolved, so the package lints clean like every other one.
-# tests/stage7h/test_tooling_config.py asserts that every string left here is
+# scripts/lint_repo.py::ruff_exclusions_justified asserts that every string left here is
 # named in this comment block, so the next entry cannot arrive silent.
 extend-exclude = [
     "spikes",
@@ -160,8 +160,8 @@ reportUnknownArgumentType = false
 # bare `uv run pytest` is the whole suite rather than a subset that happens to
 # look green. `bench` is deliberately absent and stays absent until it has tests
 # — an omission named here rather than forgotten.
-# tests/stage7h/test_test_hygiene.py asserts that every directory holding
-# tests is inside this list or in that test's documented allowlist.
+# scripts/lint_repo.py::test_dirs_collected asserts that every directory holding
+# tests is inside this list or in its documented UNCOLLECTED allowlist.
 testpaths = [
     "opstore/tests",
     "core/tests",
@@ -203,7 +203,7 @@ markers = [
     # quietly passed on the wrong rasterizer would be asserting nothing. The
     # marker is the selector CI and the documented command both use: the stock
     # lanes deselect it, the `render goldens (pinned image)` lane selects it, and
-    # tests/stage7h/test_test_hygiene.py asserts both halves, so a module can no
+    # scripts/lint_repo.py::pinned_image_marker asserts both halves, so a module can no
     # longer fall out of a hand-maintained path list.
     "pinned_image: valid only inside the pinned CI image (renderer-pinned goldens)",
 ]

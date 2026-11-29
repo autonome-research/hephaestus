@@ -120,7 +120,7 @@ There is **one** pytest command, and it is slow — that is the honest cost of i
 being true. `testpaths` names all five suite directories (`opstore/tests`,
 `core/tests`, `server/tests`, `contract/tests`, `tests/`), so a bare `pytest` is
 the whole suite rather than a subset that looks green. `bench` is deliberately
-absent until it has tests, and `tests/stage7h/test_test_hygiene.py` fails if any
+absent until it has tests, and `scripts/lint_repo.py` (rule `test-dirs-collected`) fails if any
 directory holding tests falls outside that list.
 
 **Budget it in hours, not minutes.** Around 6000 tests are selected by

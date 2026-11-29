@@ -6,8 +6,9 @@ SPDX-License-Identifier: Apache-2.0
 # G7H clauses that only CI can prove
 
 Every clause of Gate G7H that has a local pytest equivalent lives in this
-directory and is run by `uv run pytest tests/stage7h -q`. This file is the
-complement: the clauses whose *evidence is a machine state* this repository
+directory and is run by `uv run pytest tests/stage7h -q`, or — for the
+workflow-structure clauses — is a rule of `scripts/lint_repo.py`, which the
+`docs` CI job runs on every change. This file is the complement: the clauses whose *evidence is a machine state* this repository
 cannot create, each mapped to the workflow job that produces it.
 
 The rule this document exists to enforce is that no clause is silently absent.
@@ -67,7 +68,7 @@ against the installed wheel here.
 
 **Why not local.** The escape suite is `core/tests/test_sandbox_*.py`; it runs in
 this repository, but "on the release lane, against the published wheel" is a
-property of the lane, not of the suite. `test_release_lanes.py` asserts
+property of the lane, not of the suite. `scripts/lint_repo.py` (rule `release-lanes`) asserts
 statically that the lane runs it; only CI proves it passed there.
 
 The `HEPHAESTUS_WHEELHOUSE` hand-off is exercised locally in the sense that the
@@ -99,7 +100,7 @@ clause ("on macOS the product refuses script execution by design in v0.1").
 The deferral is pinned in both directions so it can neither be silently
 resurrected nor silently forgotten:
 
-- `test_release_lanes.py::test_lane_c_is_deferred_not_silently_dropped`
+- `scripts/lint_repo.py::lane_c_deferral` (rule `lane-c-deferral`)
   fails if a lane-c job reappears in `release.yml`, or if the dated deferral
   record disappears from `release.yml`, `mission_plan.md`, or this document;
 - `test_lane_fail_closed.py::test_secure_backend_platform_policy_stays_fail_closed`
@@ -153,7 +154,7 @@ with `meets_gate: true` exists on every release run.
 
 **Why not local.** It reads the GitHub check-runs API for a real SHA. There is no
 local analogue of "a check run concluded". What *is* local:
-`test_release_lanes.py::test_the_prior_gate_check_names_every_ci_job` asserts the
+`scripts/lint_repo.py::release_prior_gates` (rule `prior-gates`) asserts the
 required-name list equals the set of `ci.yml` job display names, so a new CI job
 cannot be added without entering the required list, and a renamed job cannot
 silently become unrequired.
@@ -172,7 +173,7 @@ silently become unrequired.
 execute here. Locally proven instead: the generator is deterministic and the
 committed page matches the committed artifacts
 (`test_leaderboard.py`), and the workflow contains those steps
-(`test_release_lanes.py`).
+(`scripts/lint_repo.py`, rule `bench-workflow`).
 
 ---
 

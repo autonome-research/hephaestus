@@ -462,7 +462,7 @@ run unsandboxed, and `tests/stage7h/test_lane_fail_closed.py`
 bwrap-only and Darwin as OCI-only-but-unactivated until the package-owned image,
 runtime discovery, and release-lane evidence land together. The deferral text is pinned in
 `tests/stage7h/CI_ONLY.md` §3 and by
-`tests/stage7h/test_release_lanes.py`, so silently resurrecting lane (c) and
+`scripts/lint_repo.py` (rule `lane-c-deferral`), so silently resurrecting lane (c) and
 silently forgetting macOS both fail tests.
 
 ## Stage 4 — Web workspace, read-only
@@ -1301,7 +1301,7 @@ the reason: three Tier 1 gates that only ever pass on a developer's machine are
 not gates yet. **So does the measurement lane**, and that correction is worth
 recording: an earlier draft added `stage12 measurements (pinned image)` to
 `ci.yml` and argued *in a comment* for leaving it out of the prior-gate list.
-`tests/stage7h::test_the_prior_gate_check_names_every_ci_job` asserts set
+`scripts/lint_repo.py::release_prior_gates` asserts set
 equality between the two, so that argument turned a green gate red — and under
 rule 1 a documented deviation from an assertion is still a failing assertion,
 resolved by tightening rather than by prose. The lane is in the list. It takes a
@@ -1905,7 +1905,7 @@ amendment, not the machinery — so `.github/workflows/ci.yml` is unchanged by i
 and `release.yml`'s prior-gate list is unchanged with it. **13A adds both, in
 one change**: a lane on the pattern the Stage 11 and Stage 12 lanes
 established, plus that check name in `release.yml`'s prior-gate list, because
-`tests/stage7h::test_the_prior_gate_check_names_every_ci_job` asserts set
+`scripts/lint_repo.py::release_prior_gates` asserts set
 equality between the two and a lane added without the list entry turns a green
 gate red. Rule 1 is the reason the lane is not optional: three Tier 1 gates
 that only ever pass on a developer's machine are not gates yet.

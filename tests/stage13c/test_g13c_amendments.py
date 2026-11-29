@@ -204,7 +204,7 @@ def test_the_ci_lane_names_the_three_suites_it_runs() -> None:
 
     And the converse, which is this sub-stage's half: a lane that runs a suite
     it does not name is a gate nobody can find. The ``release.yml`` prior-gate
-    list moves in the same change, because ``tests/stage7h`` asserts set
+    list moves in the same change, because ``scripts/lint_repo.py`` asserts set
     equality between the two and forgetting either half turns a green gate red.
     """
     ci = _read(".github/workflows/ci.yml")
