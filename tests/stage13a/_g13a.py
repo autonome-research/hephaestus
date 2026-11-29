@@ -72,12 +72,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from hephaestus.core.executor.runner import BuildRequest, run_build
-from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
+from _shared.projects import build_part, open_built_project, write_project
 from hephaestus.core.project_store.constraints import ConstraintSet
 from hephaestus.core.project_store.kinematics import JointSet
-from hephaestus.core.project_store.layout import ProjectLayout, load_project, open_store
-from hephaestus.core.project_store.publication import Publisher
+from hephaestus.core.project_store.layout import ProjectLayout
 from opstore.types import JSONValue
 
 from opstore import OpStore
@@ -294,35 +292,12 @@ CONSTRAINTS: tuple[Mapping[str, JSONValue], ...] = (
 
 def make_project(root: Path, parts: Mapping[str, str], *, name: str = "arm") -> ProjectLayout:
     """Write a minimal real project tree under ``root`` and load its layout."""
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "hephaestus.toml").write_text(f'name = "{name}"\nunits = "mm"\n', encoding="utf-8")
-    parts_dir = root / "parts"
-    parts_dir.mkdir(exist_ok=True)
-    for part, script in parts.items():
-        (parts_dir / f"{part}.py").write_text(script, encoding="utf-8")
-    return load_project(root)
-
-
-def build_part(publisher: Publisher, layout: ProjectLayout, part: str) -> None:
-    """Freeze, build and publish one part through the ordinary pipeline."""
-    frozen = publisher.freeze_inputs(part)
-    build = run_build(
-        BuildRequest(part=part, script=frozen.script, globals_source=frozen.globals_source),
-        backend=UnsafeLocalBackend(),
-        out_dir=layout.store_root / "builds" / f"{part}-{len(part)}",
-    )
-    assert build.result.status == "ok", build.result.error
-    outcome = publisher.publish_build(build, op_id=f"build-{part}-{build.result.artifact_ref}")
-    assert outcome.kind == "current", outcome.details
+    return write_project(root, parts, name=name)
 
 
 def open_arm_project(root: Path) -> tuple[ProjectLayout, OpStore]:
     """The whole cast built and published, with :data:`JOINTS` and :data:`CONSTRAINTS`."""
-    layout = make_project(root, ARM_PARTS)
-    store = open_store(layout)
-    publisher = Publisher(layout, store)
-    for part in ARM_PARTS:
-        build_part(publisher, layout, part)
+    layout, store = open_built_project(root, ARM_PARTS, name="arm")
     joints = JointSet(layout, store)
     for entry in JOINTS:
         joints.declare(entry)

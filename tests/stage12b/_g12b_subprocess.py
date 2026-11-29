@@ -29,13 +29,15 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 def run_json(body: str, *, timeout_s: float = 600.0) -> dict[str, Any]:
     """Run ``body`` in a fresh interpreter; it must ``print(json.dumps(...))`` once.
 
-    ``sys.path`` carries this directory so the snippet can import ``_g12b``, and
-    the repo root so it can find the product exactly as the suite does.
+    ``sys.path`` carries this directory so the snippet can import ``_g12b``,
+    ``tests/`` so ``_g12b`` can import ``_shared``, and the repo root so it can
+    find the product exactly as the suite does.
     """
     script = textwrap.dedent(
         f"""
         import json, sys
         sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
+        sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})
         sys.path.insert(0, {str(REPO_ROOT)!r})
         {textwrap.indent(textwrap.dedent(body), " " * 8).lstrip()}
         """

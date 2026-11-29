@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
+from _shared.projects import write_project
 from hephaestus.core.executor.runner import UnpublishedBuild
 from hephaestus.core.hashing import (
     consumed_hc_hash,
@@ -23,7 +24,7 @@ from hephaestus.core.hashing import (
     sha256_canonical_json,
     toolchain_hash,
 )
-from hephaestus.core.project_store.layout import ProjectLayout, load_project
+from hephaestus.core.project_store.layout import ProjectLayout
 from hephaestus.core.types import AuditHashes, BuildResult, ErrorRecord, InputHashes
 from opstore.types import JSONValue
 
@@ -54,17 +55,13 @@ def make_project(
     manifest_extra: str = "",
 ) -> ProjectLayout:
     """Write a minimal project tree under ``root`` and load its layout."""
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "hephaestus.toml").write_text(
-        f'name = "{name}"\nunits = "mm"\n{manifest_extra}', encoding="utf-8"
+    return write_project(
+        root,
+        parts or {"widget": DEFAULT_SCRIPT},
+        name=name,
+        globals_source=globals_source,
+        manifest_extra=manifest_extra,
     )
-    parts_dir = root / "parts"
-    parts_dir.mkdir(exist_ok=True)
-    for part, script in (parts or {"widget": DEFAULT_SCRIPT}).items():
-        (parts_dir / f"{part}.py").write_text(script, encoding="utf-8")
-    if globals_source is not None:
-        (root / "globals.py").write_text(globals_source, encoding="utf-8")
-    return load_project(root)
 
 
 def make_unpublished(

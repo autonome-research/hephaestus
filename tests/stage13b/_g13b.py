@@ -91,17 +91,16 @@ The traps, each built so a solver graded on the wrong number would pass
 
 from __future__ import annotations
 
-import ast
 import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from hephaestus.core.executor.runner import BuildRequest, run_build
-from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
+from _shared.projects import build_part, open_built_project, write_project
+from _shared.solver import kappa_reads_outside_the_pin, proposal_document
 from hephaestus.core.project_store.constraints import ConstraintProvenance, ConstraintSet
 from hephaestus.core.project_store.kinematics import JointSet, PoseSet
-from hephaestus.core.project_store.layout import ProjectLayout, load_project, open_store
+from hephaestus.core.project_store.layout import ProjectLayout
 from hephaestus.core.project_store.publication import Publisher
 from opstore.types import JSONValue
 
@@ -438,35 +437,12 @@ CONSTRAINTS: tuple[Mapping[str, JSONValue], ...] = (
 
 def make_project(root: Path, parts: Mapping[str, str], *, name: str = "bench") -> ProjectLayout:
     """Write a minimal real project tree under ``root`` and load its layout."""
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "hephaestus.toml").write_text(f'name = "{name}"\nunits = "mm"\n', encoding="utf-8")
-    parts_dir = root / "parts"
-    parts_dir.mkdir(exist_ok=True)
-    for part, script in parts.items():
-        (parts_dir / f"{part}.py").write_text(script, encoding="utf-8")
-    return load_project(root)
-
-
-def build_part(publisher: Publisher, layout: ProjectLayout, part: str) -> None:
-    """Freeze, build and publish one part through the ordinary pipeline."""
-    frozen = publisher.freeze_inputs(part)
-    build = run_build(
-        BuildRequest(part=part, script=frozen.script, globals_source=frozen.globals_source),
-        backend=UnsafeLocalBackend(),
-        out_dir=layout.store_root / "builds" / f"{part}-{len(part)}",
-    )
-    assert build.result.status == "ok", build.result.error
-    outcome = publisher.publish_build(build, op_id=f"build-{part}-{build.result.artifact_ref}")
-    assert outcome.kind == "current", outcome.details
+    return write_project(root, parts, name=name)
 
 
 def open_bench_project(root: Path) -> tuple[ProjectLayout, OpStore]:
     """The whole cast built and published, with the joint, pose and constraints."""
-    layout = make_project(root, BENCH_PARTS)
-    store = open_store(layout)
-    publisher = Publisher(layout, store)
-    for part in BENCH_PARTS:
-        build_part(publisher, layout, part)
+    layout, store = open_built_project(root, BENCH_PARTS, name="bench")
     joints = JointSet(layout, store)
     for entry in JOINTS:
         joints.declare(entry)
@@ -507,13 +483,6 @@ def rows_of(record: Any, part: str = "lug", solution: int = 0) -> tuple[tuple[fl
         if entry["part"] == part:
             return tuple(tuple(float(value) for value in row) for row in entry["rows"])
     raise AssertionError(f"no proposed transform for {part!r} in {placement}")
-
-
-def proposal_document(layout: ProjectLayout, store: OpStore, record: Any) -> Mapping[str, Any]:
-    """The stored proposal document a record's ``proposal_id`` names."""
-    from hephaestus.core.project_store.proposals import ProposalSet
-
-    return ProposalSet(layout, store).document(record.proposal_id)
 
 
 # --------------------------------------------------------------------------
@@ -583,47 +552,6 @@ IDENTITY_PROBE_TRANSLATION_MM = (11.0, 10.0, -30.0)
 IDENTITY_PROBE_ROTATION_DEG = (3.0, 2.0, 5.0)
 
 
-def kappa_reads_outside_the_pin(suite: Path) -> list[str]:
-    """Every ``["kappa"]`` subscript in ``suite`` not inside a ``KAPPA_MATCH_REL`` function.
-
-    The durable half of the 2026-09-01 repair. ``TRANSFORM_MATCH_EPS`` and
-    ``PARAM_MATCH_EPS`` are both ``tol * FACTOR * kappa``, so whoever supplies
-    ``kappa`` sets the accuracy budget the gate grades against; the Gates
-    preamble says the *fixture* supplies it. Fixing the one call site that read
-    the solver's own number would leave the next one free to regress, so the
-    rule is asserted over the suite's source instead: the solver's reported
-    ``kappa`` may be read only where it is being **held to** the recording.
-
-    Matched by AST, never by substring, so that prose about the rule — every
-    docstring here included — cannot trip it.
-    """
-    offenders: list[str] = []
-    for path in sorted(suite.glob("*.py")):
-        source = path.read_text(encoding="utf-8")
-        lines = source.splitlines()
-        tree = ast.parse(source)
-        functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Subscript) or not isinstance(node.slice, ast.Constant):
-                continue
-            if node.slice.value != "kappa":
-                continue
-            enclosing = [
-                function
-                for function in functions
-                if function.lineno <= node.lineno <= (function.end_lineno or function.lineno)
-            ]
-            innermost = max(enclosing, key=lambda function: function.lineno, default=None)
-            scope = (
-                "\n".join(lines[innermost.lineno - 1 : innermost.end_lineno])
-                if innermost is not None and innermost.end_lineno is not None
-                else source
-            )
-            if "KAPPA_MATCH_REL" not in scope:
-                offenders.append(f"{path.name}:{node.lineno}: {lines[node.lineno - 1].strip()}")
-    return offenders
-
-
 def transform_match_eps(kappa: float, tol: float) -> float:
     """``tol * TRANSFORM_MATCH_FACTOR * kappa`` for one fixture.
 
@@ -658,7 +586,6 @@ def transform_model(layout: ProjectLayout, store: OpStore, request: Any, scratch
         _TransformModel,  # pyright: ignore[reportPrivateUsage]
     )
     from hephaestus.core.project_store.constraints import ConstraintSet
-    from hephaestus.core.project_store.publication import Publisher
 
     resolver = AnchorResolver(layout, store, Publisher(layout, store), scratch)
     state = ConstraintSet(layout, store).state()

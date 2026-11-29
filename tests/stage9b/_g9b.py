@@ -48,10 +48,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from hephaestus.core.executor.runner import BuildRequest, run_build
-from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
-from hephaestus.core.project_store.layout import ProjectLayout, load_project, open_store
-from hephaestus.core.project_store.publication import Publisher
+from _shared.projects import build_part, open_built_project, write_project
+from hephaestus.core.project_store.layout import ProjectLayout
 from opstore.types import JSONValue
 
 from opstore import OpStore
@@ -110,41 +108,12 @@ SWEEP_PARTS: Mapping[str, str] = {
 
 def make_project(root: Path, parts: Mapping[str, str], *, name: str = "sweep") -> ProjectLayout:
     """Write a minimal real project tree under ``root`` and load its layout."""
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "hephaestus.toml").write_text(f'name = "{name}"\nunits = "mm"\n', encoding="utf-8")
-    parts_dir = root / "parts"
-    parts_dir.mkdir(exist_ok=True)
-    for part, script in parts.items():
-        (parts_dir / f"{part}.py").write_text(script, encoding="utf-8")
-    return load_project(root)
-
-
-def build_part(publisher: Publisher, layout: ProjectLayout, part: str) -> None:
-    """Freeze, build and publish one part through the ordinary pipeline."""
-    frozen = publisher.freeze_inputs(part)
-    build = run_build(
-        BuildRequest(
-            part=part,
-            script=frozen.script,
-            globals_source=frozen.globals_source,
-        ),
-        backend=UnsafeLocalBackend(),
-        out_dir=layout.store_root / "builds" / f"{part}-{len(part)}",
-    )
-    assert build.result.status == "ok", build.result.error
-    outcome = publisher.publish_build(build, op_id=f"build-{part}-{build.result.artifact_ref}")
-    assert outcome.kind == "current", outcome.details
+    return write_project(root, parts, name=name)
 
 
 def open_sweep_project(root: Path) -> tuple[ProjectLayout, OpStore]:
     """The sweep cast, every part but ``unbuilt`` built and published."""
-    layout = make_project(root, SWEEP_PARTS)
-    store = open_store(layout)
-    publisher = Publisher(layout, store)
-    for part in SWEEP_PARTS:
-        if part != "unbuilt":
-            build_part(publisher, layout, part)
-    return layout, store
+    return open_built_project(root, SWEEP_PARTS, name="sweep", unbuilt=("unbuilt",))
 
 
 def assumed(reason: str = "no requirement covers this motion yet") -> dict[str, JSONValue]:

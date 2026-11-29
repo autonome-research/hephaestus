@@ -19,13 +19,13 @@ fixture stays the thing every other clause measured against.
 
 from __future__ import annotations
 
-import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 from _g13b import open_bench_project
+from _shared.projects import copy_project, open_handle
 
 if TYPE_CHECKING:
     from hephaestus.core.project_store.layout import ProjectLayout
@@ -45,14 +45,8 @@ def bench_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture
 def bench(bench_root: Path) -> Iterator[tuple[ProjectLayout, OpStore]]:
     """A fresh handle on the session project (the store is not shared)."""
-    from hephaestus.core.project_store.layout import load_project, open_store
-
-    layout = load_project(bench_root)
-    store = open_store(layout)
-    try:
-        yield layout, store
-    finally:
-        store.close()
+    with open_handle(bench_root) as handle:
+        yield handle
 
 
 @pytest.fixture
@@ -64,12 +58,7 @@ def bench_copy(bench_root: Path, tmp_path: Path) -> Iterator[tuple[ProjectLayout
     a test that republishes geometry underneath a proposal must not leave the
     other clauses measuring a project that moved.
     """
-    from hephaestus.core.project_store.layout import load_project, open_store
-
-    root = tmp_path / "copy"
-    shutil.copytree(bench_root, root)
-    layout = load_project(root)
-    store = open_store(layout)
+    layout, store = copy_project(bench_root, tmp_path / "copy")
     try:
         yield layout, store
     finally:

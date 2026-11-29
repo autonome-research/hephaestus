@@ -84,10 +84,14 @@ def _suite_path(suite: str) -> Path:
 
 
 def _on_path(suite: str) -> None:
-    """Make one suite's fixture module importable, the way pytest does."""
-    path = str(_suite_path(suite))
-    if path not in sys.path:
-        sys.path.insert(0, path)
+    """Make one suite's fixture module importable, the way pytest does.
+
+    ``tests/`` goes on the path too (``tests/conftest.py`` does that under
+    pytest), because the suite modules import the shared ``_shared`` package.
+    """
+    for path in (str(REPO / "tests"), str(_suite_path(suite))):
+        if path not in sys.path:
+            sys.path.insert(0, path)
 
 
 # --------------------------------------------------------------------------

@@ -66,6 +66,7 @@ CHILD_PREAMBLE = textwrap.dedent(
     from pathlib import Path
 
     sys.path.insert(0, sys.argv[1])
+    sys.path.insert(0, str(Path(sys.argv[1]).parent))  # tests/, for _shared
     from hephaestus.core.project_store.layout import load_project, open_store
     from hephaestus.core.project_store.locks import LockManager
     from opstore.types import EnvCrashHook
