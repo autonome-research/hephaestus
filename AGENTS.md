@@ -61,7 +61,7 @@ or `agent/`.
 | What | Command |
 |---|---|
 | Python types | `uv run pyright` |
-| Python tests (pick the area) | `uv run pytest core/tests -q`, `uv run pytest tests/stage2 -q`, … |
+| Python tests (pick the area) | `uv run pytest core/tests -q`, `uv run pytest tests/agent_runtime -q`, … |
 | Agent sidecar | `cd agent && pnpm typecheck && pnpm test && pnpm lint` |
 | Web client | `cd web && pnpm typecheck && pnpm test && pnpm lint` |
 | End-to-end (Gate G4) | `cd web && pnpm build && pnpm test:e2e` |

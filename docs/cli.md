@@ -43,7 +43,7 @@ solver's numerics, or the MCP and web servers — a verb reaches for what it nee
 when it *runs*, not when it is listed. So `heph --help`, a `--help` on any verb and a
 usage error all cost a Python start plus argparse (measured 2026-09-07: about
 0.3 s on a 14-core Linux host), whatever else is installed. The promise is pinned as a module-name assertion rather than a clock,
-in `tests/stage0a/test_cli_startup_budget.py`; the same file holds byte-identical
+in `tests/engine_boundaries/test_cli_startup_budget.py`; the same file holds byte-identical
 help goldens, because the cheap way to break the budget is a deferred import that
 silently drops a flag.
 

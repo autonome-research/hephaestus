@@ -77,7 +77,7 @@ killing real processes.
 ### Reproducibility
 
 Two CI jobs run under a **pinned image**: `render goldens` and
-`stage12 measurements`. A render or a measurement compared against a golden is
+`mesh + scan measurements`. A render or a measurement compared against a golden is
 only meaningful against a fixed rasterizer and a fixed numeric stack.
 
 The sandbox contributes a fixed environment: `--clearenv` with `PATH`,
@@ -127,7 +127,7 @@ the first. It is also deterministic — same artifacts in, byte-identical page o
 | `core/tests` | 85 | the engine |
 | `server/tests` | 88 | HTTP, MCP, bridge, dispatch (sharded 3 ways in CI) |
 | `contract/tests` | 2 | the declaration and its generated artifacts |
-| `tests/stage*` | 183 | the staged gate clauses, 25 stage directories |
+| `tests/<feature>/` | 183 | the staged gate clauses, 25 feature-named suite directories |
 | `web/test` | 77 | vitest |
 | `web/e2e` | 44 | Playwright, three configurations |
 | `agent/test` | — | the sidecar's own suite |

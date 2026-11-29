@@ -1301,7 +1301,7 @@ simplifications = [
   and `read_*` returns withdrawn entries with their reasons.
   **Tool-count discipline is a design constraint**: the surface is pinned at
   exactly 53 tools in two places (`contract/tests/test_toolgen.py:98,109` and
-  `tests/stage2/test_g2_contract_drift.py:354`), and each tool costs five
+  `tests/agent_runtime/test_g2_contract_drift.py:354`), and each tool costs five
   generated drift-tested artifacts plus a per-profile dispatch decision. Five
   quartets plus one check verb is 16 tools, which is a real cost and must be
   argued for in the amendment rather than assumed. A cheaper shape — one
@@ -1661,7 +1661,7 @@ sub-stage.
 22. The tool surface through dispatch on **both** profiles, and the contract
     drift artifacts regenerate clean with the pinned tool count updated and this
     stage cited (`contract/tests/test_toolgen.py:98,109`,
-    `tests/stage2/test_g2_contract_drift.py:354`).
+    `tests/agent_runtime/test_g2_contract_drift.py:354`).
 23. `heph cam` human and `--json`.
 24. **Nothing is emitted**: a filesystem assertion that no sub-stage-14B code
     path writes any file under `.heph/exports/`, and that no tool in the surface
@@ -1816,7 +1816,7 @@ sub-stage.
     variants, dual independent solutions, and a hand-counted budget. Its Tier 1
     half — reference solutions passing their own acceptance through the engine
     path — is covered here; the Tier 3 measurement clause is **named, not
-    skipped**, on the `tests/stage9c` precedent.
+    skipped**, on the `tests/kinematics/couplings` precedent.
 16. **The header lint, and the exemption that makes it satisfiable alongside
     clause 9.** Four assertions, in one clause because they are one rule:
     (a) the region decomposition is **total and disjoint** — concatenating the

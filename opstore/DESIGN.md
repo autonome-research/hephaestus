@@ -46,7 +46,7 @@ opstore/src/opstore/
   admission.py     admission rows, run slots, SUSPENDED_WAIT, terminal table+ack
   gc.py            pins, reachability links, quota, GC with deletion leases
 opstore/tests/     module tests (test_<module>.py), crash tests, property tests
-tests/stage0a/     import-graph boundary test, README-example runner, cross-module
+tests/engine_boundaries/     import-graph boundary test, README-example runner, cross-module
                    integration tests
 ```
 
@@ -252,9 +252,9 @@ Exceptions carry a stable `code`: `key_expired`, `key_payload_mismatch`,
 - Subprocess crash injection at **every** named crash point (env
   `OPSTORE_CRASH_POINT`), asserting recovery outcome equality.
 - Keyring creation/rotation/restore-failure (fail-closed) tests.
-- `tests/stage0a/test_import_boundary.py`: walks opstore's import graph and
+- `tests/engine_boundaries/test_import_boundary.py`: walks opstore's import graph and
   asserts no forbidden imports (build123d, OCP, hephaestus, subprocess to
   node/pi/thread-phase).
-- `tests/stage0a/test_readme_examples.py`: extracts ```python blocks from
+- `tests/engine_boundaries/test_readme_examples.py`: extracts ```python blocks from
   `opstore/README.md` and executes them (tmpdir substitution allowed via a
   documented `ROOT` placeholder convention).

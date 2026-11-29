@@ -47,7 +47,7 @@ same module owns: two STEP files, a task-declared threshold policy, a verdict
 with every underlying fact attached. Its only engine dependency is
 ``hephaestus.geom`` — no executor, no project store, no bridge — because an
 external benchmark (CADGenBench) scores a submitted file where none of those
-exist. ``tests/stage8b/test_g8b_scoring.py`` proves the reach.
+exist. ``tests/compare/test_g8b_scoring.py`` proves the reach.
 """
 
 from __future__ import annotations
@@ -376,7 +376,7 @@ class SplitScore:
     exactly where that reader looks, and every stored artifact stays the file
     its run produced. A future amendment that wants it on the spec splits adds
     it deliberately and re-records the archives; it does not arrive as a side
-    effect. ``tests/stage11c`` asserts both halves against the real archives.
+    effect. ``tests/component_store/corpus`` asserts both halves against the real archives.
     """
 
     spec: str

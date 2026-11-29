@@ -3,13 +3,13 @@
 # Scope note (v1, stock ubuntu runners). Everything excluded is excluded for ONE
 # documented reason — renderer pinning — rather than to make CI pass:
 #
-#   * tests/render, tests/stage4/test_g4_section_golden.py and
+#   * tests/render, tests/web_workspace/test_g4_section_golden.py and
 #     `pnpm --dir web test:e2e` are excluded from the STOCK-runner jobs only:
 #     they are renderer-pinned (the golden sidecars assert the exact
 #     Mesa/llvmpipe renderer string) and run in the `render goldens (pinned
 #     image)` job below, inside the pinned CI container image the Stage S
 #     disposition called for — landed 2026-08-28 (docker/ci/Dockerfile,
-#     ci-image.yml). The rest of tests/stage4 is not renderer-pinned and runs
+#     ci-image.yml). The rest of tests/web_workspace is not renderer-pinned and runs
 #     on stock runners on every PR.
 #
 # Everything else runs in full — including the bubblewrap sandbox suites and
@@ -108,7 +108,8 @@ jobs:
   #
   # "Docs" means `*.md` anywhere, `docs/**` and `projectdocumentation/**`.
   # python=true runs every Python/CAD job (lint + type, opstore, contract, core,
-  # stage0b, the stage gates, server, agent, stage7h, stage12 measurements).
+  # the executor adapter gate, the feature gate jobs, server, agent, release
+  # packaging invariants, mesh + scan measurements).
   # Stage tests no longer pin documentation line numbers (#141), but some still
   # assert documentation PROSE (anchor registers, the legal review, the docs
   # set), so a docs-only PR is not free: `doc tests` runs exactly the test
@@ -254,31 +255,31 @@ jobs:
           core/tests/test_registry_content.py
           server/tests/test_dispatch_registry.py
           server/tests/test_http_boundary.py
-          tests/stage0a/test_readme_examples.py
-          tests/stage2/test_g2_contract_drift.py
-          tests/stage7h/test_docs_build.py
-          tests/stage7h/test_docs_checker_unit.py
-          tests/stage7h/test_docs_examples.py
-          tests/stage7h/test_docs_set.py
-          tests/stage7h/test_leaderboard.py
-          tests/stage7h/test_lint_repo.py
-          tests/stage7h/test_register_freshness.py
-          tests/stage11a/test_g11a_contract_and_protocol.py
-          tests/stage11b/test_g11b_contract.py
-          tests/stage11c/test_g11c_corpus.py
-          tests/stage11c/test_g11c_legal_review.py
-          tests/stage12c/test_g12c_roundtrip.py
-          tests/stage12c/test_g12c_surface.py
-          tests/stage13a/test_g13a_amendments.py
-          tests/stage13b/test_g13b_surface.py
-          tests/stage13c/test_g13c_amendments.py
-          tests/stage13c/test_g13c_surface.py
+          tests/engine_boundaries/test_readme_examples.py
+          tests/agent_runtime/test_g2_contract_drift.py
+          tests/release/test_docs_build.py
+          tests/release/test_docs_checker_unit.py
+          tests/release/test_docs_examples.py
+          tests/release/test_docs_set.py
+          tests/release/test_leaderboard.py
+          tests/release/test_lint_repo.py
+          tests/release/test_register_freshness.py
+          tests/component_store/records/test_g11a_contract_and_protocol.py
+          tests/component_store/consumers/test_g11b_contract.py
+          tests/component_store/corpus/test_g11c_corpus.py
+          tests/component_store/corpus/test_g11c_legal_review.py
+          tests/mesh_scan/scan_compare/test_g12c_roundtrip.py
+          tests/mesh_scan/scan_compare/test_g12c_surface.py
+          tests/placement/pose_solve/test_g13a_amendments.py
+          tests/placement/proposals/test_g13b_surface.py
+          tests/placement/params/test_g13c_amendments.py
+          tests/placement/params/test_g13c_surface.py
 
   # ------------------------------------------------------------ opstore/0a --
   opstore:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    name: opstore + stage0a
+    name: opstore + engine boundaries (0A)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -286,7 +287,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --dev
       - run: >
-          uv run pytest opstore/tests tests/stage0a -q
+          uv run pytest opstore/tests tests/engine_boundaries -q
           --cov=opstore/src/opstore --cov-fail-under=90
 
   # ---------------------------------------------------------------- contract --
@@ -345,7 +346,7 @@ jobs:
   stage0b:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    name: stage0b adapter gate
+    name: executor adapter gate (0B)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -377,12 +378,12 @@ jobs:
       - run: uv sync --dev
       - run: pnpm --dir agent install --frozen-lockfile
       - run: pnpm --dir agent build
-      - run: uv run pytest tests/stage0b -q
+      - run: uv run pytest tests/executor -q
 
   stages:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    name: stage gates 1-6
+    name: observation, agent, mcp, workspace, manufacturing (1-6)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -412,16 +413,16 @@ jobs:
       - run: uv sync --dev
       - run: pnpm --dir agent install --frozen-lockfile
       - run: pnpm --dir agent build
-      # The renderer-pinned module inside tests/stage4 is deselected by the
+      # The renderer-pinned module inside tests/web_workspace is deselected by the
       # `pinned_image` MARKER, which pyproject.toml's default `-m` expression
       # applies (J-mirrors-and-dx-18). There is no `--ignore=` path list any
       # more: a path list is a second, hand-maintained copy of "which tests are
       # image-scoped", and it silently loses a module that grows a golden.
       - run: >
           uv run pytest
-          tests/stage1 tests/stage2 tests/stage2v tests/stage3 tests/stage4 tests/stage6 -q
+          tests/observation tests/agent_runtime tests/validation_ladder tests/mcp tests/web_workspace tests/manufacturing -q
 
-  # ------------------------------------------------------- stage gates 8A-8D --
+  # ------------------------------------------------------- imports, compare, assemblies, bench (8A-8D) --
   # Gates G8A (ingest), G8B (solid comparison), G8C (assemblies/constraints),
   # G8D (CADGenBench adapter). Same prerequisites as the stage 1-6 job: the
   # ingest/compare/assembly suites build through the secure executor and the
@@ -429,7 +430,7 @@ jobs:
   stages8:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    name: stage gates 8A-8D
+    name: imports, compare, assemblies, bench (8A-8D)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -461,9 +462,9 @@ jobs:
       - run: pnpm --dir agent build
       - run: >
           uv run pytest
-          tests/stage8a tests/stage8b tests/stage8c tests/stage8d -q
+          tests/imports_and_references tests/compare tests/assembly_constraints tests/bench_harness -q
 
-  # ------------------------------------------------------- stage gates 9A-9C --
+  # ------------------------------------------------------- kinematics (9A-9C) --
   # Gates G9A (joints/posed evaluation), G9B (motion checks incl. the posed-
   # scene render on the software rasterizer), G9C Tier 1 (couplings + the
   # mechanism corpus graded through the engine path). Same prerequisites as
@@ -472,7 +473,7 @@ jobs:
   stages9:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    name: stage gates 9A-9C
+    name: kinematics (9A-9C)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -504,9 +505,9 @@ jobs:
       - run: pnpm --dir agent build
       - run: >
           uv run pytest
-          tests/stage9a tests/stage9b tests/stage9c -q
+          tests/kinematics/joints tests/kinematics/motion_checks tests/kinematics/couplings -q
 
-  # ---------------------------------------------------- stage gates 11A-11C --
+  # ---------------------------------------------------- component store (11A-11C) --
   # Gates G11A (the component record), G11B (mounting interfaces as tagged
   # geometry), G11C Tier 1 (provenance, federation, the component corpus) —
   # PARTS_STORE.md §Gates. Mission rule 1: gates are commands, so all three
@@ -526,7 +527,7 @@ jobs:
   stages11:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    name: stage gates 11A-11C
+    name: component store (11A-11C)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -545,7 +546,7 @@ jobs:
       - run: uv sync --dev
       - run: >
           uv run pytest
-          tests/stage11a tests/stage11b tests/stage11c -q
+          tests/component_store/records tests/component_store/consumers tests/component_store/corpus -q
 
   # ----------------------------------------------------- stage gates 12A-12B --
   # Gates G12A (admission, canonicalization, facts) and G12B (mesh -> B-rep,
@@ -576,10 +577,10 @@ jobs:
   #
   # G12A clause 19's performance budget is a CEILING whose constant is DERIVED
   # from the pinned image's own archived measurement
-  # (tests/stage12a/evidence/pinned_measurements.json, taken by
+  # (tests/mesh_scan/admission/evidence/pinned_measurements.json, taken by
   # scripts/stage12_pinned_measure.py, which refuses to write outside a pinned
   # image). Mission rule 4's re-measurement is therefore taken, not owed; the
-  # "stage12 measurements (pinned image)" lane below re-takes it with --check on
+  # "mesh + scan measurements (12A-12C, pinned image)" lane below re-takes it with --check on
   # every run, and this lane asserts the ceiling against it.
   #
   # G12B's sew goldens are (container image, OCCT version)-scoped (§8 Tier 3).
@@ -593,7 +594,7 @@ jobs:
   # than quoted.
   # G12C clauses 45/46's round-trip constants (MESH_ROUNDTRIP_EPS_MM and
   # MESH_TESSELLATION_VOLUME_BIAS) are DERIVED at import from
-  # tests/stage12c/evidence/pinned_measurements.json — the pinned image's own
+  # tests/mesh_scan/scan_compare/evidence/pinned_measurements.json — the pinned image's own
   # measurement of the loop — rather than transcribed beside a claim about where
   # they came from, and no derived ceiling may exceed the value that stood
   # before the image measured anything. The §6.6 fidelity window is not a
@@ -605,7 +606,7 @@ jobs:
   stages12:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    name: stage gates 12A-12C
+    name: mesh + scan (12A-12C)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -622,9 +623,9 @@ jobs:
           sudo apt-get install -y -q bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: uv sync --dev
-      - run: uv run pytest tests/stage12a tests/stage12b tests/stage12c -q
+      - run: uv run pytest tests/mesh_scan/admission tests/mesh_scan/mesh_to_solid tests/mesh_scan/scan_compare -q
 
-  # ------------------------------------------------------ stage gates 13A-13C --
+  # ------------------------------------------------------ placement (13A-13C) --
   # Gates G13A (pose solving, 17 clauses), G13B (placement proposal, 26) and
   # G13C (parameter space and the corpus half, 13) - SOLVER.md "Gates". Mission
   # rule 1 makes a gate a command, so all three suites run on every PR here
@@ -647,7 +648,7 @@ jobs:
   stages13:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    name: stage gates 13A-13C
+    name: placement (13A-13C)
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
@@ -664,13 +665,13 @@ jobs:
           sudo apt-get install -y -q bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: uv sync --dev
-      - run: uv run pytest tests/stage13a tests/stage13b tests/stage13c -q
+      - run: uv run pytest tests/placement/pose_solve tests/placement/proposals tests/placement/params -q
 
   # ------------------------------------ stage 12 measurements (pinned image) --
   # The lane that RE-TAKES, in the image CI pulls by digest, the four Stage 12
   # measurements whose clauses say "in the pinned image": G12A.19, G12B.25,
   # G12B.33 and G12C.45. Those numbers are already recorded — the committed
-  # record is tests/stage12{a,b,c}/evidence/pinned_measurements.json, and the
+  # record is tests/mesh_scan/{admission,mesh_to_solid,scan_compare}/evidence/pinned_measurements.json, and the
   # gate suites read it and refuse an unpinned one — so this lane is not a
   # promise to measure later. It is the standing re-measurement that keeps the
   # record true: `scripts/stage12_pinned_measure.py --check` measures afresh
@@ -709,7 +710,7 @@ jobs:
   stage12-measurements:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    name: stage12 measurements (pinned image)
+    name: mesh + scan measurements (12A-12C, pinned image)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container:
@@ -745,24 +746,24 @@ jobs:
       # the recorded image measurement). Selecting only the first would run the
       # half that does not need this image.
       - name: G12A.19 — parse + canonicalize + quality budget
-        run: uv run pytest tests/stage12a/test_g12a_boundary_cli_and_ceilings.py -k budget -q -s
+        run: uv run pytest tests/mesh_scan/admission/test_g12a_boundary_cli_and_ceilings.py -k budget -q -s
       - name: G12B.25 — the ShapeFix experiment
-        run: uv run pytest tests/stage12b/test_g12b_mesh_to_solid.py -k clause25 -q -s
+        run: uv run pytest tests/mesh_scan/mesh_to_solid/test_g12b_mesh_to_solid.py -k clause25 -q -s
       # clause 33 only, and not its committed-golden companion: that golden
       # records image_digest "unpinned" and is correctly invalid here.
       - name: G12B.33 — two-process sew determinism
-        run: uv run pytest tests/stage12b/test_g12b_goldens_and_determinism.py -k "clause33 and not committed_golden" -q -s
+        run: uv run pytest tests/mesh_scan/mesh_to_solid/test_g12b_goldens_and_determinism.py -k "clause33 and not committed_golden" -q -s
       - name: G12C.45/46 — round-trip identity and fidelity
-        run: uv run pytest tests/stage12c/test_g12c_roundtrip.py -q -s
+        run: uv run pytest tests/mesh_scan/scan_compare/test_g12c_roundtrip.py -q -s
       - name: archive the measurements
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: stage12-pinned-measurements
           path: |
-            tests/stage12a/evidence/
-            tests/stage12b/evidence/
-            tests/stage12c/evidence/
+            tests/mesh_scan/admission/evidence/
+            tests/mesh_scan/mesh_to_solid/evidence/
+            tests/mesh_scan/scan_compare/evidence/
           if-no-files-found: warn
 
   # ------------------------------------------------------- server + bridge --
@@ -910,7 +911,7 @@ jobs:
       # scripts/lint_repo.py::pinned_image_marker asserts that every marked module is
       # inside a path this lane names (J-mirrors-and-dx-18).
       - run: uv run pytest tests/render -m pinned_image -q
-      - run: uv run pytest tests/stage4/test_g4_section_golden.py -m pinned_image -q
+      - run: uv run pytest tests/web_workspace/test_g4_section_golden.py -m pinned_image -q
       # The Khronos glTF validator bonus lane (J-mirrors-and-dx-15). It SKIPS
       # until the image digest above is bumped to one built from the current
       # docker/ci/Dockerfile, which bakes the pinned validator; the same PR that
@@ -999,7 +1000,7 @@ jobs:
       # here is the J-mirrors-and-dx-25 regression and the require variable makes
       # it a failure with the resolution the guard attempted attached.
       - name: a sidecar-backed suite runs rather than skipping
-        run: uv run pytest tests/stage2 -q
+        run: uv run pytest tests/agent_runtime -q
 
   # ------------------------------------------------------------- stage 7H --
   # The fast half of the Stage 7H suite: sidecar resolution/integrity policy,
@@ -1015,7 +1016,7 @@ jobs:
   stage7h:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    name: stage7h packaging invariants
+    name: release packaging invariants (7H)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -1044,4 +1045,4 @@ jobs:
       # The `slow` half is the release matrix's job; `pinned_image` is the
       # golden lane's. Spelled in full because an explicit `-m` REPLACES
       # pyproject.toml's default expression rather than adding to it.
-      - run: uv run pytest tests/stage7h -q -m "not slow and not pinned_image"
+      - run: uv run pytest tests/release -q -m "not slow and not pinned_image"

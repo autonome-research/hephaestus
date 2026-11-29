@@ -143,7 +143,7 @@ $ node web/test/fixtures/record-normalized-events.mjs
 The output (`web/test/fixtures/normalized-events.json`) is committed with a
 provenance block. Re-recording is its own change, carrying the normalization
 change that caused it — the churn policy the render goldens use. It is **not**
-G4.11's event archive (`tests/stage4/goldens/events/`, server-side, over a real
+G4.11's event archive (`tests/web_workspace/goldens/events/`, server-side, over a real
 project); §14 forbids a browser-rendered golden family and this is not one.
 
 ## Implemented operator surfaces

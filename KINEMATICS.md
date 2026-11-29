@@ -351,7 +351,7 @@ are unchanged (§6).
 
 Stage 9 lands in three gated sub-stages, strictly ordered.
 
-**Gate G9A — joints and posed evaluation.** `uv run pytest tests/stage9a -q`
+**Gate G9A — joints and posed evaluation.** `uv run pytest tests/kinematics/joints -q`
 exits 0, covering: FK correctness per kind against hand-computed transforms
 (revolute about an off-origin axis, prismatic, cylindrical, fixed, chains of
 three, forest with a static part) to 1e-9, with the parent-frame rule
@@ -372,7 +372,7 @@ readable); the tool surface through dispatch on both profiles; `heph
 joints`; determinism (two processes, identical transforms). Existing suites
 stay green; geom boundary tests admit `kinematics` as a pure service.
 
-**Gate G9B — motion checks.** `uv run pytest tests/stage9b -q` exits 0,
+**Gate G9B — motion checks.** `uv run pytest tests/kinematics/motion_checks -q` exits 0,
 covering: each sweep kind on both sides of its threshold with all five
 verdict spellings (`holds_at_samples`, `satisfied`,
 `not_reached_at_samples`, `violated`, `unresolvable`) asserted verbatim and
@@ -395,7 +395,7 @@ verdict producing a blocking finding by rule (FakeModel harness); `heph
 motion` human + `--json`.
 
 **Gate G9C — couplings and the mechanism bench.** `uv run pytest
-tests/stage9c -q` exits 0, covering: coupling composition through FK,
+tests/kinematics/couplings -q` exits 0, covering: coupling composition through FK,
 dependent-parameter assignment refusal, `cyclic_coupling`;
 `read_couplings` returning withdrawn entries with reasons and the coupling
 table in `heph motion --json`; the three corpus v3 mechanism tasks graded

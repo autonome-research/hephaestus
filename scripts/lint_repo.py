@@ -10,10 +10,10 @@ that runs nowhere, a release lane quietly gutted, a pin copied into five files,
 a comment naming an enforcer that no longer exists. A green build cannot show
 any of them, so they are asserted here.
 
-They used to be pytest modules under ``tests/stage7h`` (and one under
-``tests/stage11c``). They live here so they run in the cheap ``docs + license
+They used to be pytest modules under ``tests/release`` (and one under
+``tests/component_store/corpus``). They live here so they run in the cheap ``docs + license
 headers`` CI job, which runs on every pull request including docs-only and
-web-only ones; ``tests/stage7h/test_lint_repo.py`` proves each rule fires.
+web-only ones; ``tests/release/test_lint_repo.py`` proves each rule fires.
 
 Usage::
 
@@ -52,8 +52,8 @@ _SKIP_PARTS = frozenset({"node_modules", ".git", ".venv", "__pycache__", "dist"}
 
 #: Modules excluded from the marker and ``@settings`` censuses, each with why.
 _CENSUS_EXEMPT: dict[str, str] = {
-    "tests/stage7h/test_lint_repo.py": "quotes the marker and decorator as fixture text",
-    "tests/stage7h/test_test_hygiene.py": "omits `deadline` on purpose to prove the profile",
+    "tests/release/test_lint_repo.py": "quotes the marker and decorator as fixture text",
+    "tests/release/test_test_hygiene.py": "omits `deadline` on purpose to prove the profile",
 }
 
 
@@ -562,19 +562,21 @@ def sidecar_digest_recorded(repo: Repo) -> list[str]:
 
 
 def stage11_lane(repo: Repo) -> list[str]:
-    """`stage gates 11A-11C` provisions bubblewrap, userns and Mesa, and
+    """`component store (11A-11C)` provisions bubblewrap, userns and Mesa, and
     deliberately no Node (PARTS_STORE.md §Gates)."""
     jobs = repo.workflow("ci.yml")["jobs"]
-    lane = next((j for j in jobs.values() if j.get("name") == "stage gates 11A-11C"), None)
+    lane = next((j for j in jobs.values() if j.get("name") == "component store (11A-11C)"), None)
     if lane is None:
-        return ["ci.yml has no job named `stage gates 11A-11C`"]
+        return ["ci.yml has no job named `component store (11A-11C)`"]
     out: list[str] = []
     body = script(lane)
     for needed in ("bubblewrap", "apparmor_restrict_unprivileged_userns", "libgl1-mesa-dri"):
         if needed not in body:
-            out.append(f"`stage gates 11A-11C` no longer provisions {needed}")
+            out.append(f"`component store (11A-11C)` no longer provisions {needed}")
     if any("setup-node" in u or "pnpm" in u for u in uses(lane)):
-        out.append("`stage gates 11A-11C` installs Node; add it only with the clause that needs it")
+        out.append(
+            "`component store (11A-11C)` installs Node; add it only with the clause that needs it"
+        )
     return out
 
 
@@ -785,16 +787,16 @@ def release_lanes(repo: Repo) -> list[str]:
         "lane-b must set up Node at ${{ env.NODE_VERSION }}",
     )
     _require(out, "heph build" in body and "heph check" in body, "lane-b lost build/check")
-    _require(out, "tests/stage7h" in body, "lane-b no longer runs the stage7h wheel suite")
+    _require(out, "tests/release" in body, "lane-b no longer runs the tests/release wheel suite")
     for line in body.splitlines():
-        if "pytest" in line and "tests/stage7h" in line:
+        if "pytest" in line and "tests/release" in line:
             _require(
                 out,
                 "-m " in line and "not slow" not in line,
                 "a release step inherits the `not slow` default and skips the wheel "
                 f"lanes: {line.strip()}",
             )
-    _require(out, "tests/stage3" in body, "lane-b lost the MCP smoke")
+    _require(out, "tests/mcp" in body, "lane-b lost the MCP smoke")
     for suite in (
         "core/tests/test_sandbox_base.py",
         "core/tests/test_sandbox_bwrap.py",
@@ -814,7 +816,7 @@ def release_lanes(repo: Repo) -> list[str]:
     _require(out, "command -v bwrap" in body, "lane-d does not verify bwrap is absent")
     for needle in (
         "sandbox_unavailable",
-        "tests/stage7h/test_lane_fail_closed.py",
+        "tests/release/test_lane_fail_closed.py",
         "heph build",
         "heph --version",
         "heph lint",
@@ -984,19 +986,19 @@ def bench_workflow(repo: Repo) -> list[str]:
 
 
 # ==========================================================================
-# rules: tests/stage7h/CI_ONLY.md
+# rules: tests/release/CI_ONLY.md
 
-CI_ONLY = "tests/stage7h/CI_ONLY.md"
+CI_ONLY = "tests/release/CI_ONLY.md"
 _ROW_RE = re.compile(r"`(\w+\.yml)`\s*→\s*`([\w-]+)`([^|\n]*)")
 _STEP_RE = re.compile(r"\*([^*]+)\*")
 #: Where CI_ONLY.md's named pinning checks may live.
-_PIN_HOMES = ("tests/stage7h/test_*.py", "scripts/lint_repo.py")
+_PIN_HOMES = ("tests/release/test_*.py", "scripts/lint_repo.py")
 
 
 def ci_only_map(repo: Repo) -> list[str]:
     """CI_ONLY.md's citations resolve to real workflow jobs and steps, every lane
     is accounted for, its named pins exist, the G6 KNOWN RED paragraph tracks
-    mission_plan.md, and no stage7h test skips with a CI-only reason."""
+    mission_plan.md, and no tests/release test skips with a CI-only reason."""
     out: list[str] = []
     doc = repo.text(CI_ONLY)
     citations = [
@@ -1057,7 +1059,7 @@ def ci_only_map(repo: Repo) -> list[str]:
                     out.append(f"{summary} no longer corroborates CI_ONLY.md's KNOWN RED entry")
 
     # No CI-only clause is also claimed as a local skip.
-    for path in sorted((repo.root / "tests" / "stage7h").glob("test_*.py")):
+    for path in sorted((repo.root / "tests" / "release").glob("test_*.py")):
         for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             stripped = line.strip()
             if stripped.startswith(("pytest.skip", "@pytest.mark.skip")) and re.search(

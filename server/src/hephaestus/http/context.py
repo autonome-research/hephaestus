@@ -63,7 +63,7 @@ reads the field.
 **Determinism.** The output is a pure function of ``(envelope, project state)``.
 Sections appear in a fixed order, maps are rendered in sorted key order, and no
 timestamp, path or process identity enters it — which is what makes
-``tests/stage4/goldens/context/<case>.txt`` a review diff rather than a
+``tests/web_workspace/goldens/context/<case>.txt`` a review diff rather than a
 coin flip.
 """
 

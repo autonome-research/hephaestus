@@ -379,7 +379,7 @@ interface Walk {
  * MARKER ENTRIES CONSUME NOTHING. A Pi `CustomEntry` is neither `message` nor
  * `compaction`, so it emits no event and advances no `seq`. Appending markers to
  * a session therefore changes no event identity — the property `history.test.ts`
- * pins and `tests/stage4/test_g4_event_archive.py` defends.
+ * pins and `tests/web_workspace/test_g4_event_archive.py` defends.
  */
 function walkEntries(entries: readonly SessionEntry[], runId: string): Walk {
   const events: HistoryEvent[] = [];
@@ -571,7 +571,7 @@ export function extractUserPrompts(entries: readonly SessionEntry[]): HistoryUse
  * reported. Nothing here consumes a `seq` or touches event identity — it is the
  * same walk `normalizeEntries` performs, projected a third way — so adding it
  * cannot move a historical event, which is the property
- * `tests/stage4/test_g4_event_archive.py` defends.
+ * `tests/web_workspace/test_g4_event_archive.py` defends.
  */
 export function readSessionActivity(entries: readonly SessionEntry[]): RecordedActivity {
   const walk = walkEntries(entries, "");

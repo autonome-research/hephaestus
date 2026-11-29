@@ -22,7 +22,7 @@
 // The output is committed. Re-recording is its own change, carrying the
 // normalization change that caused it — the same churn policy the render
 // goldens and §2.8's event archive use. This fixture is **not** that archive:
-// `tests/stage4/goldens/events/` is the G4.11 golden family over a real project
+// `tests/web_workspace/goldens/events/` is the G4.11 golden family over a real project
 // and is server-side; this is a browser-side component fixture, and the two are
 // separate on purpose (§14: "no browser-rendered golden family is created").
 //

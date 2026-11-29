@@ -20,7 +20,7 @@ process only reports what the snippet imported when nothing else has been
 imported first — in a full-suite run other tests have already loaded
 build123d, so an in-process assertion would measure the session, not the
 package boundary (see ``server/tests/test_http_boundary.py`` and
-``tests/stage0a/test_import_boundary.py`` for the same pattern). The ledger
+``tests/engine_boundaries/test_import_boundary.py`` for the same pattern). The ledger
 explicitly prefers this exact-and-CI-stable assertion over a wall-clock one
 ("Prefer the ``sys.modules`` assertion to a wall-clock one: it is exact and
 CI-stable" — J-cli-startup-1's Tests section), so no timing threshold is

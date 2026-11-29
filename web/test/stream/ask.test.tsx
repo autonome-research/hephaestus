@@ -10,7 +10,7 @@
 //    from `options` / `allow_free_text` / `multi` onto what may be offered, and
 //    the table below is that paragraph transcribed.
 // 2. **The submitted value is the server's `label`.** The cases come from
-//    `tests/stage4/goldens/ask/answer_namespace.json`, which
+//    `tests/web_workspace/goldens/ask/answer_namespace.json`, which
 //    `server/tests/test_cli_agent.py` reads too and answers with `heph agent`'s
 //    numbered prompt: one file, two surfaces, one value. That is the §7A.7
 //    tightening — before §19.29 the CLI answered an object option with a Python
@@ -57,7 +57,7 @@ interface NamespaceCase {
 /** The file `server/tests/test_cli_agent.py` pins the other surface against. */
 const namespace = JSON.parse(
   readFileSync(
-    join(repoRoot, "tests", "stage4", "goldens", "ask", "answer_namespace.json"),
+    join(repoRoot, "tests", "web_workspace", "goldens", "ask", "answer_namespace.json"),
     "utf8",
   ),
 ) as { readonly cases: readonly NamespaceCase[] };

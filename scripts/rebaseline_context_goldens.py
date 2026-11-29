@@ -1,6 +1,6 @@
 # Copyright 2026 The Hephaestus Authors
 # SPDX-License-Identifier: Apache-2.0
-"""Re-baseline ``tests/stage4/goldens/context/`` (``INTERFACE.md`` §7A.3, §19.19).
+"""Re-baseline ``tests/web_workspace/goldens/context/`` (``INTERFACE.md`` §7A.3, §19.19).
 
 Run it, then **read the diff**. The context block is the one artefact in this
 system that reaches a model's context window without a human reading it first,
@@ -9,7 +9,7 @@ agent is told is a diff in a review rather than a change nobody can see". A
 re-baseline that is not reviewed defeats the entire mechanism.
 
 It materializes and builds the public workspace fixture — the same one
-``tests/stage4/conftest.py`` uses — and writes one ``<case>.txt`` per case in
+``tests/web_workspace/conftest.py`` uses — and writes one ``<case>.txt`` per case in
 :data:`hephaestus.testing.workspace_fixture.CONTEXT_GOLDEN_CASES`, which is the
 same table the test reads, so the script and the test cannot disagree about
 which cases exist.

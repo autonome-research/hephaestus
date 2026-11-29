@@ -83,7 +83,7 @@ audit still records its edge count as zero. The
 SDK that *is* in the bundle arrives via `@earendil-works/pi-ai`'s provider
 adapters — pi's own OpenAI-compatible transport, which the fake-model lane
 exercises deliberately, and which loads through lazy dynamic imports.
-`tests/stage7h/test_packaged_sidecar.py` asserts both facts off `AUDIT.json`.
+`tests/release/test_packaged_sidecar.py` asserts both facts off `AUDIT.json`.
 
 ## Data files that had to become package data
 
@@ -104,4 +104,4 @@ is committed under any `src/`.
 Every distribution and `agent/package.json` declare `0.1.0`; the runtime source
 of truth for `heph --version` is installed distribution metadata
 (`hephaestus.core.version`), never a literal.
-`tests/stage7h/test_version_coherence.py` keeps the declarations coordinated.
+`tests/release/test_version_coherence.py` keeps the declarations coordinated.

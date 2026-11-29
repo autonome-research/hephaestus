@@ -78,7 +78,7 @@ __all__ = [
 #: multiple, the second costs orders of magnitude — and mission rule 4's own
 #: reason for making performance a gate is the second, not the first. It is also
 #: the largest band that keeps every ceiling derived from it **below** the
-#: ceiling that stood before the image measured anything (``tests/stage12a``'s
+#: ceiling that stood before the image measured anything (``tests/mesh_scan/admission``'s
 #: ``PRE_MEASUREMENT_CEILING_S``): budgets tighten, never loosen, and a
 #: re-measurement that raised one would be a regression wearing a measurement's
 #: clothes.
@@ -162,7 +162,7 @@ def pinned_stamp(repo: Path, *, image_ref: str | None = None) -> dict[str, str]:
             f"{UNPINNED_IMAGE!r}. A measurement taken here is a developer-host "
             "measurement and may not be archived as an image one (MESH_INGEST.md §8, "
             "mission rule 4). Run it in the pinned image — `ci.yml` job "
-            "`stage12 measurements (pinned image)`, or the local build "
+            "`mesh + scan measurements (12A-12C, pinned image)`, or the local build "
             "`docker/ci/README.md` documents — and export the digest."
         )
     return {

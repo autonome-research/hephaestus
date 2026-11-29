@@ -146,7 +146,7 @@ core/src/hephaestus/core/      hephaestus/ level; core/ has __init__.py)
                              process, PARAMS shadowing an hc name (error)
 core/schemas/build_result.schema.json
 core/tests/                  unit tests per module (test_<module>.py)
-tests/stage0b/               gate tests (see Gate section)
+tests/executor/               gate tests (see Gate section)
 corpus/public_fixtures/      independently authored clean-room projects
 ```
 
@@ -197,7 +197,7 @@ corpus/public_fixtures/      independently authored clean-room projects
   equivalent no-op refactor does not; selector-swap (symmetric neighbor)
   documents the false-negative limit without identity claims.
 
-## Gate G0B (tests/stage0b/) — every clause of mission_plan G0B becomes a test
+## Gate G0B (tests/executor/) — every clause of mission_plan G0B becomes a test
 
 failure fixture full-field reproduction incl. mutation tests (corrupt each
 field -> assertion bites); param bounds at part+project scope with stale

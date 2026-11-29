@@ -120,7 +120,7 @@ Four rules this surface enforces rather than documents:
 - **No external data is ever committed.** The dataset is ODC-BY (geometry
   courtesy of Mecado) and is cached outside the repository; a `--dest` inside
   the working tree is refused. The committed fixtures under
-  `tests/stage8d/fixtures/` are synthetic mini-samples in the same layout.
+  `tests/bench_harness/fixtures/` are synthetic mini-samples in the same layout.
 - **A malformed sample is refused by name, never skipped.** `convert` exits
   non-zero and names every refusal, and `run` will not proceed on a partial
   corpus.

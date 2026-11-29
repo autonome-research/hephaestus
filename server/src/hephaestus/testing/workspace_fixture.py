@@ -7,7 +7,7 @@
 project the browser gate opens. Three things need it and must agree byte for
 byte about what "it" means: the transcript recorder
 (``scripts/record_workspace_transcript.py``), the server-side Stage 4 pytests
-(``tests/stage4/``), and the Playwright harness that runs a real
+(``tests/web_workspace/``), and the Playwright harness that runs a real
 ``heph serve --web`` for ``pnpm --dir web test:e2e``. This module is that one
 definition; nothing else knows the fixture's layout, its session ids, or where
 its goldens live.
@@ -110,8 +110,8 @@ def fixture_source() -> Path:
 
 
 def stage4_goldens() -> Path:
-    """``tests/stage4/goldens`` — the Stage 4 golden families."""
-    return repo_root() / "tests" / "stage4" / "goldens"
+    """``tests/web_workspace/goldens`` — the Stage 4 golden families."""
+    return repo_root() / "tests" / "web_workspace" / "goldens"
 
 
 #: G4.11's archive: normalized **historical** events, one JSON object per line.
@@ -141,7 +141,7 @@ SECTION_GOLDEN_SPEC = GoldenSpec(
 
 #: §7A.3's golden family: the composed context block, one file per case.
 #:
-#: "Goldened at ``tests/stage4/goldens/context/<case>.txt`` **so a change to
+#: "Goldened at ``tests/web_workspace/goldens/context/<case>.txt`` **so a change to
 #: what the agent is told is a diff in a review rather than a change nobody can
 #: see**". The block is the one artefact in this system that reaches a model's
 #: context window without a human reading it first, which is the whole argument

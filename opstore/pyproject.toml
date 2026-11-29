@@ -7,7 +7,7 @@ description = "Generic durability substrate: WAL, idempotency, CAS blobs, leases
 # decision to bound the upper end; the bound is about the CONSUMER's
 # environment, not about this package's (empty) dependency list, so declaring
 # no dependencies never made it exempt. PACKAGING.md states the rule and
-# tests/stage7h/test_version_coherence.py asserts it across every member.
+# tests/release/test_version_coherence.py asserts it across every member.
 requires-python = ">=3.11,<3.15"
 license = "Apache-2.0"
 dependencies = []

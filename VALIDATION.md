@@ -588,7 +588,7 @@ model-agnostic; the bench decides and the leaderboard publishes the split.
 
 ## Gate G2V
 
-`uv run pytest tests/stage2v -q` exits 0, covering: ledger CRUD + generations +
+`uv run pytest tests/validation_ladder -q` exits 0, covering: ledger CRUD + generations +
 lint rules (unsourced constant, unquoted `specified`); the clarification gate
 (material assumption blocks `build_part` with the discriminated result;
 resolution unblocks; non-committal answer keeps `assumed` + `asked`);

@@ -34,8 +34,10 @@ corpus/     public_fixtures/ contains clean-room CAD contract/e2e projects;
             autonome-research/hephaestus-fixtures (recovered scripts + globals,
             pending legal review) and remains gitignored. Private benchmark
             tasks live in autonome-research/hephaestus-corpus-private.
-tests/      stage0a, stage0b, stage1…stage7 mirror mission gates; opstore also
-            has package-local tests; render/ goldens carry provenance sidecars.
+tests/      feature-named suites (executor/, kinematics/, placement/, …) that
+            carry the mission gates (gate ids live in the test file names and
+            the CI job names); opstore also has package-local tests; render/
+            goldens carry provenance sidecars.
 *.md        normative design/mission documents live at repo root in v0.1.
 docs/       Hand-written user/operator guides and the documentation index;
             historical plans are retained there but are explicitly non-normative.

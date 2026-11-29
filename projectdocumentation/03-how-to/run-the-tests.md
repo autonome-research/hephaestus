@@ -49,7 +49,7 @@ Name the directory or file you are working in:
 
 ```console
 $ uv run pytest server/tests -q
-$ uv run pytest tests/stage7h -q
+$ uv run pytest tests/release -q
 $ uv run pytest core/tests/test_executor_worker.py -q
 ```
 
@@ -64,23 +64,23 @@ same way CI's stock lanes are.
 | `core/tests` | 85 | the CAD engine |
 | `server/tests` | 88 | HTTP, MCP, bridge, dispatch — **sharded 3 ways in CI** |
 | `contract/tests` | 2 | the tool declaration and its generated artifacts |
-| `tests/stage*` | 183 | the staged gate clauses, across 25 stage directories |
+| `tests/<feature>/` | 183 | the staged gate clauses, across 25 feature-named suite directories (e.g. `tests/kinematics/joints`) |
 
 A **gate clause is a testable sentence**, which is why the stage suites are
-organised by gate rather than by module: the question they answer usually crosses
+organised by feature and gate rather than by module: the question they answer usually crosses
 three modules.
 
 ### Two structural lanes worth knowing by name
 
 Both assert something no functional test can see.
 
-`tests/stage0a/test_cli_startup_budget.py` pins the CLI's **import closure**:
+`tests/engine_boundaries/test_cli_startup_budget.py` pins the CLI's **import closure**:
 registering a verb may not pull the CAD kernel, the mesh or raster stacks, the
 solver's numerics, or the MCP and web servers. The assertion is on **module names
 in a subprocess, never on wall time** — wall time measures the runner, not the
 boundary.
 
-`tests/stage7h/` holds the configuration's own invariants: what is linted, what
+`tests/release/` holds the configuration's own invariants: what is linted, what
 is type-checked, where the pnpm pin comes from, and which directories a bare
 `pytest` reaches.
 

@@ -537,7 +537,7 @@ def test_a_review_hook_outcome_is_archived_and_scored(
 ) -> None:
     """``VALIDATION.md`` §5/§6: a review outcome enters the archive, and §8 reads it.
 
-    The ladder itself is exercised in ``tests/stage2v``; what is pinned here is
+    The ladder itself is exercised in ``tests/validation_ladder``; what is pinned here is
     the harness contract — the hook runs at the stop state, its outcome lands in
     ``review.json`` *and* in the run record, and the §8 metrics that need a review
     are computed from it rather than from anything the model said.

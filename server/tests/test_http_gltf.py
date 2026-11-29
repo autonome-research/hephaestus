@@ -1,7 +1,7 @@
 # Copyright 2026 The Hephaestus Authors
 # SPDX-License-Identifier: Apache-2.0
 # pygltflib ships no type stubs; the same file-level relaxations
-# `tests/stage1/test_gltf_gate.py` declares, for the same reason.
+# `tests/observation/test_gltf_gate.py` declares, for the same reason.
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
 # pyright: reportUnknownArgumentType=false, reportMissingTypeStubs=false
 """§5.1/§5.2 — the geometry wire: GLB publication and the explode displacement.
@@ -28,7 +28,7 @@ byte-equivalence: for every solid and every ``t``, the client's
 explode/section golden family drift silently, and the drift first surfaces as a
 golden mismatch in an unrelated stage.
 
-**Validation follows the Stage 1 precedent** (``tests/stage1/test_gltf_gate.py``,
+**Validation follows the Stage 1 precedent** (``tests/observation/test_gltf_gate.py``,
 ``gltf.py``'s module docstring): ``validate_gltf`` asserts the structural
 invariants the gate names without requiring the Khronos ``gltf-validator``, which
 is a separate non-Python tool. Where that binary *is* installed, one extra test

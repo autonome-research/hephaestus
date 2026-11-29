@@ -184,7 +184,7 @@ test("the properties panel's fields are exactly the projection's keys (G4.3)", a
   // satisfied by rendering one field, which is the degenerate pass mission
   // rule 1 requires be closed. The other direction — that the projection is the
   // enumerated `part.*` contract and not a thin subset — is
-  // `tests/stage4/test_g4_fixture.py`, because a browser cannot see it.
+  // `tests/web_workspace/test_g4_fixture.py`, because a browser cannot see it.
   const fields = await page
     .locator("[data-inspector-panel='properties'] [data-field]")
     .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-field")));

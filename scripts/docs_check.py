@@ -74,7 +74,7 @@ EXCLUDED_DOCS: Final[dict[str, str]] = {
     "CAM.md": "forward-looking design; describes surfaces not yet built",
     # Recorded evidence, not documentation: the bytes are the fixture.
     "server/tests/fixtures/README.md": "recorded evidence; reformatting it edits it",
-    "tests/stage11a/fixtures/pre_item19_parts/README.md": (
+    "tests/component_store/records/fixtures/pre_item19_parts/README.md": (
         "frozen legacy registry content pinned by a Merkle root"
     ),
 }

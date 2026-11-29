@@ -14,7 +14,7 @@ more than it counted; here the kernel is asked to turn a scan into a *solid*,
 and OCCT will happily hand back a plausible-looking, catastrophically wrong one.
 
 The load-bearing measurement, reproduced on this repository's pinned OCCT 7.9.3
-and archived at ``tests/stage12b/evidence/`` (``MESH_INGEST.md`` §4.2):
+and archived at ``tests/mesh_scan/mesh_to_solid/evidence/`` (``MESH_INGEST.md`` §4.2):
 
 * a clean tessellated R20 sphere (2004 triangles) sews in ~0.34 s into ONE
   closed shell; :func:`hephaestus.geom.metrics.is_sealed` on the resulting solid
@@ -108,7 +108,7 @@ SEW_TOLERANCE_MM: Final[float] = 1e-6
 #: unwelded one, the only one that needs repairing) on the pinned OCCT 7.9.3;
 #: all three completed **well inside** the §4.1 ceiling (0.3135 s / 0.2466 s /
 #: 0.2426 s, from the archived record in
-#: ``tests/stage12b/evidence/shapefix_experiment.json`` — the pinned image's own
+#: ``tests/mesh_scan/mesh_to_solid/evidence/shapefix_experiment.json`` — the pinned image's own
 #: run, which is the only figure this comment is allowed to quote; the numbers
 #: here were the pre-image venv's until the third repair pass) and **none of
 #: them reached** ``IsValid()`` — every one came back

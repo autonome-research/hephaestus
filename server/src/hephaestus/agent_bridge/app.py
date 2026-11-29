@@ -1681,7 +1681,7 @@ class BridgeRuntime:
         Argument order mirrors :meth:`Supervisor.call` — ``(method, params,
         timeout=)`` — because this *is* that call plus a re-adoption; the
         session is the healing context and rides as a keyword. The mirroring is
-        also what keeps ``tests/stage2/test_workflow_history.py``'s "Python
+        also what keeps ``tests/agent_runtime/test_workflow_history.py``'s "Python
         reaches a transcript only through an RPC" guard able to see which method
         each literal names: that check reads the FIRST positional argument of
         every call, so a method name demoted to second position would leave it

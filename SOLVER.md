@@ -169,8 +169,8 @@ touched anything.
 - `docs/cli.md:542-545` — "no solver **in"
 - `bench/src/hephaestus/bench/scoring.py:282-304` — "def split_name"
 - `contract/tests/test_toolgen.py:98-115` — "declared additions, not drift"
-- `tests/stage2/test_g2_contract_drift.py:357` — "solve_pose"
-- `tests/stage2/test_g2_contract_drift.py:270-305` — "def test_documented_signature_matches_declared_parameters"
+- `tests/agent_runtime/test_g2_contract_drift.py:357` — "solve_pose"
+- `tests/agent_runtime/test_g2_contract_drift.py:270-305` — "def test_documented_signature_matches_declared_parameters"
 
 A row may be added here at any time and costs nothing but the anchor holding;
 a row may be **removed** only with the clause that stopped leaning on it.
@@ -250,7 +250,7 @@ holds it.*
   earlier and the heading did not move with it, because the two halves are
   not symmetric. Scoping a false sentence early leaves the document *more*
   accurate, while adding a heading for a tool that does not exist would break
-  `tests/stage2/test_g2_contract_drift.py`'s declaration ⇄ heading equality —
+  `tests/agent_runtime/test_g2_contract_drift.py`'s declaration ⇄ heading equality —
   so the sentence is scoped now and says in its own text that no Stage 13 tool
   has a heading yet. What the row was protecting is untouched: a normative
   tool document that carries a `solve_pose` signature block and the un-scoped
@@ -1428,14 +1428,14 @@ solve**, because a solve is an unbounded number of kernel evaluations.
 The base is 54, not the 53 an earlier draft carried: Stage 12C's
 `compare_to_scan` landed one tool, and the pins now read 54
 (`contract/tests/test_toolgen.py:98-115`,
-`tests/stage2/test_g2_contract_drift.py:357`). Because the pins are
+`tests/agent_runtime/test_g2_contract_drift.py:357`). Because the pins are
 `assert len(...) == N` on an *existing* suite, **each sub-stage repoints them
 as it lands** — 13A to 55, 13B to 57 — or "existing suites stay green" fails
 on the sub-stage that adds the tool. Tool count is a design constraint at this
 size: each tool costs five generated, drift-tested artifacts, a per-profile
 decision, dispatch tests on both profiles, and a `tool_schema.md` heading
 under one drift gate (`contract/tests/test_toolgen.py:98-115`,
-`tests/stage2/test_g2_contract_drift.py:357`). The 8A/8B lever applies — put
+`tests/agent_runtime/test_g2_contract_drift.py:357`). The 8A/8B lever applies — put
 the capability in the script or an existing enum, not on the surface — so
 2C is an **enum value on an existing tool**, not a fourth tool.
 
@@ -1637,7 +1637,7 @@ already exists.
     their five generated artifacts each, profile rows, dispatch tests, and
     the pins repointed **per sub-stage** — 54 → 55 at 13A, 55 → 57 at 13B
     (`contract/tests/test_toolgen.py:98-115`,
-    `tests/stage2/test_g2_contract_drift.py:357`).
+    `tests/agent_runtime/test_g2_contract_drift.py:357`).
 23. **CLI**: `heph solve pose|placement|params`, `heph proposals`, human and
     `--json`.
 24. **Reviewer context extension**: proposals delivered as labeled
@@ -1659,7 +1659,7 @@ already exists.
     at the sub-stage that adds a heading, not one later, that no un-scoped
     "There is no solver." survives alongside a `solve_pose` heading and that
     every declared tool name has a normative heading (the
-    `tests/stage2/test_g2_contract_drift.py:270-305` shape, re-run at 13A).
+    `tests/agent_runtime/test_g2_contract_drift.py:270-305` shape, re-run at 13A).
 28. **Bench**: the `solve-*` family, its `proposal_requirements` acceptance
     vocabulary and grader half, its coverage constant and its own splits, and
     dual independent solutions per task.
@@ -1741,7 +1741,7 @@ do.
 
 ### Gate G13A — pose solving
 
-`uv run pytest tests/stage13a -q` exits 0, covering:
+`uv run pytest tests/placement/pose_solve -q` exits 0, covering:
 
 1. **Forward kinematics, as a pure function.** `forward_kinematics` at
    *fixed given* joint values reproduces the hand-computed transform of a
@@ -1825,7 +1825,7 @@ do.
     `check_assembly` occurrence at `tool_schema.md:1076` now reads the amended
     `ASSEMBLY.md` §1 wording); every name in `TOOL_NAMES` has a matching
     normative heading with a parseable signature block (the
-    `tests/stage2/test_g2_contract_drift.py:270-305` shape, re-run here);
+    `tests/agent_runtime/test_g2_contract_drift.py:270-305` shape, re-run here);
     `ASSEMBLY.md` §1's last bullet is titled `NO SOLVER MOVES GEOMETRY` and
     carries the amended text verbatim; `KINEMATICS.md` §0's first bullet
     carries the Stage 13 sentence; and `docs/cli.md`'s `heph joints` section
@@ -1835,7 +1835,7 @@ do.
     it documents is the same defect in a different file. The tool-count pins
     are repointed 54 → 55
     (`contract/tests/test_toolgen.py:98-115`,
-    `tests/stage2/test_g2_contract_drift.py:357`) — 13A adds a tool, so the
+    `tests/agent_runtime/test_g2_contract_drift.py:357`) — 13A adds a tool, so the
     existing `assert len(...) == 54` fails here unless it moves, and clause
     17's "existing suites stay green" is what would otherwise catch it late.
     `mission_plan.md`'s Stage 13 heading carries the **writeback refusal in
@@ -1844,9 +1844,9 @@ do.
     the operator directed on 2026-08-29 and a gate that accepted a pointer
     would let the plan say nothing. **And the plan's own G13A gate summary
     carries clause 17's delta, not the absolute it superseded** — the delta
-    named (`tests/stage9a` and `tests/stage9b` untouched, `tests/stage9c`'s
+    named (`tests/kinematics/joints` and `tests/kinematics/motion_checks` untouched, `tests/kinematics/couplings`'s
     corpus-count pin repointed 23 → 25), and every occurrence of the string
-    "`tests/stage9a`–`stage9c` unchanged" anywhere in `mission_plan.md`
+    "`tests/kinematics/joints`–`tests/kinematics/couplings` unchanged" anywhere in `mission_plan.md`
     quoted, so it survives only as the dated record of what was replaced and
     never again as a live claim. *Added 2026-09-01 under mission rule 1, and
     it is the clause closing on itself:* clause 17's tightening landed in this
@@ -1870,15 +1870,15 @@ do.
     returned and **no pose is declared** as a side effect (pose-set
     generation unchanged).
 16. `heph solve pose` human and `--json`.
-17. Existing suites stay green; **Stage 13 leaves `tests/stage9a` and
-    `tests/stage9b` untouched, and its only edit anywhere under
-    `tests/stage9c` is the corpus-count pin G13C clause 54 repoints, 23 → 25,
+17. Existing suites stay green; **Stage 13 leaves `tests/kinematics/joints` and
+    `tests/kinematics/motion_checks` untouched, and its only edit anywhere under
+    `tests/kinematics/couplings` is the corpus-count pin G13C clause 54 repoints, 23 → 25,
     carrying this stage's citation**; the geom boundary suites admit `solve`
     as a pure service.
 
     **Tightened 2026-09-01, under mission rule 1
     (`mission_plan.md:1943-1946`), and the tightening is the whole point.**
-    This clause read "`tests/stage9a`–`stage9c` unchanged". The shipped tree
+    This clause read "`tests/kinematics/joints`–`tests/kinematics/couplings` unchanged". The shipped tree
     contradicts it: 13C's corpus family adds two public tasks, so stage9c's
     count pin had to move with them or "existing suites stay green" — the
     conjunct immediately before it — would have failed on the sub-stage that
@@ -1887,15 +1887,15 @@ do.
     which is exactly the drift shape clause 14 exists to catch, arriving in
     the gate text instead of in a citation. The absolute was both false and
     unassertable; the delta is neither, and G13A now asserts it: nothing under
-    `tests/stage9a` or `tests/stage9b` mentions this stage at all, and the one
-    file under `tests/stage9c` that does mentions it only at the repointed
+    `tests/kinematics/joints` or `tests/kinematics/motion_checks` mentions this stage at all, and the one
+    file under `tests/kinematics/couplings` that does mentions it only at the repointed
     pin, whose number is held equal to the public corpus on disk. Nothing was
     deleted and nothing was relaxed — the clause now says what the tree does,
     and a gate now says it too.
 
 ### Gate G13B — placement proposal, transform space
 
-`uv run pytest tests/stage13b -q` exits 0, covering:
+`uv run pytest tests/placement/proposals -q` exits 0, covering:
 
 18. **Each analytic objective kind on a FULL-COLUMN-RANK fixture.** For
     `coincident`, `concentric`, `parallel`, `perpendicular`: a fixture built
@@ -2046,7 +2046,7 @@ do.
 40. Tool-count pins repointed **55 → 57** with this stage cited (13A already
     took 54 → 55, §11), and the five generated artifacts drift-clean
     (`contract/tests/test_toolgen.py:98-115`,
-    `tests/stage2/test_g2_contract_drift.py:357`); the clause-14 heading gate
+    `tests/agent_runtime/test_g2_contract_drift.py:357`); the clause-14 heading gate
     re-runs over the 13B headings. `propose_placement`'s `space` enum at 13B
     admits **`"transform"` only** — `"parameters"` is 13C's extension
     (clause 51), so a 13B schema already listing it would make that clause
@@ -2059,7 +2059,7 @@ do.
 
 ### Gate G13C — parameter space, and the bench
 
-`uv run pytest tests/stage13c -q` exits 0, covering:
+`uv run pytest tests/placement/params -q` exits 0, covering:
 
 44. A parameter solve over a two-`Param` fixture reaches a hand-computed
     optimum — the parameter values asserted to `PARAM_MATCH_EPS`

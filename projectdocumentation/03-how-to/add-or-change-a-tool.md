@@ -157,7 +157,7 @@ response field. The lint rejects a computed source, a derived value, or
 
 ```console
 $ uv run pytest contract/tests -q                     # declaration + generated artifacts
-$ uv run pytest tests/stage2 -q                       # the bridge gates, incl. the limits census
+$ uv run pytest tests/agent_runtime -q                       # the bridge gates, incl. the limits census
 $ uv run pytest server/tests -q -k dispatch           # profile gate and object scope
 $ (cd agent && pnpm typecheck && pnpm test)           # schema.gen.ts compiles and is used
 ```
@@ -178,7 +178,7 @@ and a nameless `scope="project"` call must be refused too.
 - [ ] idempotency or a discriminated conflict result, if it mutates
 - [ ] HTTP route row and key-policy row, if it has one
 - [ ] client refusal sentence, if the browser can see the reason
-- [ ] contract, stage2, dispatch and agent suites green
+- [ ] contract, `tests/agent_runtime`, dispatch and agent suites green
 
 ## Related
 

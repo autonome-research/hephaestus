@@ -102,7 +102,7 @@ __all__ = [
 #: ``selection-edge``", and §2.6 says the same. The shipped producer disagrees:
 #: ``core/render/bundle.py``:62 defines ``SELECTION_PASS_KIND = "selection-pass"``
 #: and mints **all three** layers under it (:meth:`RenderStore.
-#: publish_selection_bundle`, lines 223-225), which ``tests/stage1/
+#: publish_selection_bundle`, lines 223-225), which ``tests/observation/
 #: test_cli_no_node_gate.py``:122 pins. So this route enumerates three kinds
 #: nothing produces and refuses the one kind that exists: **no real selection
 #: pass is servable through ``/bytes`` today**, and G4.5 / G5.9 / G5.10 — every

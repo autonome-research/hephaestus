@@ -3,7 +3,7 @@
 This package ships inside ``hephaestus-server`` only so that the three suites
 which need the same harness can import it by name instead of reaching across
 directories with ``sys.path`` tricks: ``server/tests`` (unit/integration),
-``tests/stage2`` (the Gate G2 bridge suite) and any future consumer. Nothing in
+``tests/agent_runtime`` (the Gate G2 bridge suite) and any future consumer. Nothing in
 the product imports it, no compatibility promise is made about it, and it must
 never be imported from ``hephaestus.core``, ``hephaestus.agent_bridge``,
 ``hephaestus.bench`` or ``hephaestus.mcp``.
@@ -24,7 +24,7 @@ What lives here is exactly what more than one suite needs:
 * :mod:`~hephaestus.testing.stream_assertions` — turn scripting plus the public
   event-stream invariants.
 
-Suite-specific helpers stay in their suite. Note that ``tests/stage3`` is
+Suite-specific helpers stay in their suite. Note that ``tests/mcp`` is
 deliberately absent: the Gate G3 client toolkit must import no ``hephaestus``
 code at all, and a test enforces that structurally.
 """

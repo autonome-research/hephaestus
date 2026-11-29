@@ -9,15 +9,15 @@ SPDX-License-Identifier: Apache-2.0
 INTERFACE`. Five capability drafts were authored in parallel on 2026-08-28 and
 four of them self-assigned document `13`; three self-assigned Stage `11`. Two
 specs cannot both be Stage 11: mission rule 1 makes a gate a *command*
-(`mission_plan.md`), and two documents issuing `uv run pytest tests/stage11a -q`
+(`mission_plan.md`), and two documents issuing `uv run pytest tests/component_store/records -q`
 over different suites makes both unsatisfiable. The maintainer resolved this by
 `docs/frontier-staging-proposal.md` decision D4 option (a) — number equals the
 recommended execution order, allocated once across all five while every one was
 still a draft and no gate had ever run: `13 PARTS_STORE` (Stage 11), `14
 MESH_INGEST` (Stage 12), `15 SOLVER` (Stage 13), `16 CAM` (Stage 14), `17
 PHYSICS` (Stage 15). This document therefore holds document number `14`, stage
-`12`, the gate names `G12A`/`G12B`/`G12C` and the suites `tests/stage12a`,
-`tests/stage12b`, and `tests/stage12c`.
+`12`, the gate names `G12A`/`G12B`/`G12C` and the suites `tests/mesh_scan/admission`,
+`tests/mesh_scan/mesh_to_solid`, and `tests/mesh_scan/scan_compare`.
 No draft may renumber unilaterally once any of the five is normative; a
 reordering is an amendment that moves every affected header together. Every
 cross-document clause below is written **relative** to whatever the predecessor
@@ -56,7 +56,7 @@ constant a gate clause enforces is different**: mission rule 4
 say "in the pinned image" — G12A.19's budget, G12B.25's disposition, G12B.33's
 sew counts and G12C.45's two §6.6 constants — are **derived at import from a
 recorded pinned-image measurement** archived at
-`evidence/pinned_measurements.json` in each of `tests/stage12a`, `tests/stage12b` and `tests/stage12c` (2026-08-30,
+`evidence/pinned_measurements.json` in each of `tests/mesh_scan/admission`, `tests/mesh_scan/mesh_to_solid` and `tests/mesh_scan/scan_compare` (2026-08-30,
 Python 3.13.11 in the image, `cadquery-ocp-novtk 7.9.3.1.1`). A record taken
 outside a pinned image is refused by name rather than accepted, what counts as
 "the pinned image" is defined and mechanically checked (§What 12C actually
@@ -199,9 +199,9 @@ exactly what made the other one easy to miss: one of the two was wrong and
 neither looked it.
 
 **Two documentation inaccuracies, corrected rather than left standing.**
-`tests/stage12a/_g12a.py` claimed the exhaustive unit coverage lived in
+`tests/mesh_scan/admission/_g12a.py` claimed the exhaustive unit coverage lived in
 `core/tests`; there are no mesh tests there at all, and every assertion about
-`geom.mesh` in this repository is in `tests/stage12a`. `COMPARE.md` §4 said the
+`geom.mesh` in this repository is in `tests/mesh_scan/admission`. `COMPARE.md` §4 said the
 FEA-mesh rule was "carried forward verbatim from the replaced sentence"; the
 replaced sentence never contained it, and the rule comes from `PHYSICS.md` §9's
 reading of it. The mission-plan requirement (the exclusion survives the rewrite)
@@ -225,7 +225,7 @@ did **not** pass the stage. Recorded here for the reason the section above is:
 the findings are more useful than the fixes.
 
 **One blocking finding, and it was a gate this stage broke.**
-`tests/stage7h::test_the_prior_gate_check_names_every_ci_job` asserts *set
+`tests/release::test_the_prior_gate_check_names_every_ci_job` asserts *set
 equality* between `ci.yml`'s published check names and `release.yml`'s
 prior-gate list — "a new ci job that nobody added here would be a gate the
 release never checked". The repair pass added the
@@ -464,7 +464,7 @@ waiver). The first two are the ones a later agent must not re-litigate.
 `MESH_TESSELLATION_VOLUME_BIAS`) were previously set in the **repository venv**
 and this paragraph recorded the debt as outstanding. They are now **derived at
 import from a recorded pinned-image measurement**
-(`tests/stage12c/evidence/pinned_measurements.json`): identity **9.3686e-7 mm**,
+(`tests/mesh_scan/scan_compare/evidence/pinned_measurements.json`): identity **9.3686e-7 mm**,
 volume bias **0.70650 %** at the pinned 0.1 mm deflection, taken 2026-08-30 in
 the image by `scripts/stage12_pinned_measure.py --write`, which refuses to write
 outside one. Deriving rather than transcribing is the point — a number typed in
@@ -495,7 +495,7 @@ sew golden. This is the §8 Tier 3 provenance rule applied to a measurement
 rather than to a golden.
 
 **And the re-measurement is a standing command, not a one-off.** The
-`stage12 measurements (pinned image)` lane in `.github/workflows/ci.yml` runs
+`mesh + scan measurements (12A-12C, pinned image)` lane in `.github/workflows/ci.yml` runs
 `scripts/stage12_pinned_measure.py --check` **inside the pinned image by
 digest**, which re-takes every recorded figure and fails if the committed
 numbers no longer describe that image, and then runs G12A.19, G12B.25, G12B.33
@@ -568,7 +568,7 @@ waiver).
 7. **The G12A.19 performance budget is DERIVED from the pinned image's own
    measurement.** It was previously set in the repository venv and this entry
    recorded the debt. The image measured **6.1365 s** for 20 480 triangles
-   (`tests/stage12a/evidence/pinned_measurements.json`, 2026-08-30), and
+   (`tests/mesh_scan/admission/evidence/pinned_measurements.json`, 2026-08-30), and
    `SCAN_BUDGET_S` is computed from that figure at import — three times it,
    **18.4 s** — rather than typed in beside it. Two properties are asserted with
    it: the record was taken inside a pinned image (a host run cannot produce the
@@ -577,7 +577,7 @@ waiver).
    headroom buys is unchanged and is the thing orders of magnitude are
    load-bearing for: an implementation that went quadratic in the triangle count
    fails by a wide margin rather than squeaking past. The
-   `stage12 measurements (pinned image)` CI lane re-takes the figure on every PR
+   `mesh + scan measurements (12A-12C, pinned image)` CI lane re-takes the figure on every PR
    and fails if the record no longer describes the image.
 
 Two further notes a later agent will want. `heph scan` resolves its path under
@@ -706,7 +706,7 @@ first is the largest single finding of the stage.
    rather than one: the live run, which happens wherever the suite runs and is
    what keeps the disposition true as the code moves, and the archived record,
    which is what makes it true about a kernel.
-   * **Clause 25.** `tests/stage12b/evidence/shapefix_experiment.json` carries a
+   * **Clause 25.** `tests/mesh_scan/mesh_to_solid/evidence/shapefix_experiment.json` carries a
      `provenance` stamp — `(image digest, OCCT version)`, written by
      `write_evidence` itself so a caller cannot forget it — and the clause
      asserts that stamp is a **pinned** digest. In the image: all three fixers
@@ -714,7 +714,7 @@ first is the largest single finding of the stage.
      The second branch holds. `offset_finding.json` gained the same stamp (the
      §4.2 measurement re-took at **29.91 s** in the image against 30.83 s in the
      venv, same volume to every digit).
-   * **Clause 33.** `tests/stage12b/evidence/pinned_measurements.json` carries
+   * **Clause 33.** `tests/mesh_scan/mesh_to_solid/evidence/pinned_measurements.json` carries
      **both children's** projections from a two-process run inside the image, so
      a reader sees the equality rather than taking it, and the clause asserts
      the field set is counts-and-verdict with no bytes. It deliberately does not
@@ -729,13 +729,13 @@ first is the largest single finding of the stage.
    is a re-baseline PR, not a rewrite, and it is not what these two clauses
    needed.
    **The consequence, measured and stated so nobody rediscovers it as a bug:**
-   running the *whole* `tests/stage12b` suite inside the image yields exactly
+   running the *whole* `tests/mesh_scan/mesh_to_solid` suite inside the image yields exactly
    two refusals — `test_clause32_a_sew_golden_carries_its_image_and_occt_pair`
    and `test_clause33_the_committed_golden_matches_this_process` — both
    `SewGoldenProvenanceError`, both saying the golden was recorded for
    `image_digest="unpinned"`. That is the mechanism working, not a failure: a
    golden is valid for one pair, and the gate command G12B names
-   (`uv run pytest tests/stage12b -q`) is a **stock-runner** command, which is
+   (`uv run pytest tests/mesh_scan/mesh_to_solid -q`) is a **stock-runner** command, which is
    the world the committed pair records. The pinned lane runs the named subset
    that does not depend on it. Measured 2026-08-30: 302 passed and those 2
    refusals in the image; 304 passed on the stock host.
@@ -1797,7 +1797,7 @@ requires the *other* direction.
   second, independent re-import of the same bytes, in a separate process.
 
 **Where the two constants' values live.** Both are **derived at import** from
-`tests/stage12c/evidence/pinned_measurements.json` — the pinned image's own
+`tests/mesh_scan/scan_compare/evidence/pinned_measurements.json` — the pinned image's own
 measurement of this loop, taken by `scripts/stage12_pinned_measure.py --write`,
 which refuses to write outside a pinned image — rather than transcribed into the
 test module beside a claim about their origin. `MESH_ROUNDTRIP_EPS_MM` is the
@@ -1817,11 +1817,11 @@ injected-name list (`script_contract.md:38-42`). Both are terms, not tools — t
 8A precedent, which is also the tool-count lever: `import_step` never became a
 tool (`INGEST.md:17-22`), and at a tool surface pinned in two places
 (`contract/tests/test_toolgen.py:98,109`,
-`tests/stage2/test_g2_contract_drift.py:354`) the capability belongs in the
+`tests/agent_runtime/test_g2_contract_drift.py:354`) the capability belongs in the
 script. The pin's value where this stage opens is **53**, and that is a verified
 measurement rather than an assumption: Stage 11 (`PARTS_STORE.md`, landed) adds
 no tool, so `test_toolgen.py:98,109` and
-`tests/stage2/test_g2_contract_drift.py:354` both read 53 today. This stage is
+`tests/agent_runtime/test_g2_contract_drift.py:354` both read 53 today. This stage is
 the **first** of the five drafts to move it, to **54**. `PHYSICS.md` repoints it
 again later, at 15C — *after* this stage, not before, so this spec does not
 inherit a moved pin from anyone.
@@ -2318,7 +2318,7 @@ resolved by tightening the clause, never by waiving it
 25, 33, 45 — a tightening added by the second repair pass, because the phrase
 was doing load-bearing work with no definition behind it). Such a clause is
 satisfied by a **recorded measurement** archived at
-`evidence/pinned_measurements.json` in each of `tests/stage12a`, `tests/stage12b` and `tests/stage12c`, and a recorded
+`evidence/pinned_measurements.json` in each of `tests/mesh_scan/admission`, `tests/mesh_scan/mesh_to_solid` and `tests/mesh_scan/scan_compare`, and a recorded
 measurement is one that (i) carries the `image_digest` the process actually ran
 under — a run outside a pinned image cannot produce a record, because
 `hephaestus.testing.pinned_image.pinned_stamp` refuses; (ii) names how that
@@ -2336,7 +2336,7 @@ re-takes it in CI.
 
 ### Gate G12A — admission, canonicalization, facts
 
-`uv run pytest tests/stage12a -q` exits 0, covering:
+`uv run pytest tests/mesh_scan/admission -q` exits 0, covering:
 
 1. Happy-path `import_mesh` for each of `.stl` (binary **and** ASCII), `.ply`
    (binary and ASCII), `.obj`, `.off`, and `import_point_cloud` for `.xyz` —
@@ -2449,7 +2449,7 @@ re-takes it in CI.
 
 ### Gate G12B — mesh → B-rep, sections, the socket path
 
-`uv run pytest tests/stage12b -q` exits 0, covering:
+`uv run pytest tests/mesh_scan/mesh_to_solid -q` exits 0, covering:
 
 21. `mesh_to_solid` on a clean tessellated-sphere fixture: the sew runs,
     `BRepCheck_Analyzer.IsValid()` is evaluated, and the verdict is asserted —
@@ -2508,7 +2508,7 @@ re-takes it in CI.
 
 ### Gate G12C — scan scoring, surface, corpus
 
-`uv run pytest tests/stage12c -q` exits 0, covering:
+`uv run pytest tests/mesh_scan/scan_compare -q` exits 0, covering:
 
 34. Direction A exactness: `scan_to_part_*` against an analytic target equals
     hand-computed distances to 1e-9 for a fixture whose true distances are known
@@ -2542,7 +2542,7 @@ re-takes it in CI.
     of the five (header), and **absolutely** so a silently moved pin cannot hide
     inside the relative rule. Both halves are asserted:
     (a) the tool-count pin in both places (`contract/tests/test_toolgen.py:98,109`,
-    `tests/stage2/test_g2_contract_drift.py:354`) **increments by exactly one
+    `tests/agent_runtime/test_g2_contract_drift.py:354`) **increments by exactly one
     from the value standing when this stage opened**, that pre-stage value being
     recorded as a named constant in the stage-12 test module at gate-authoring
     time — not re-derived from git history at test time, which would make the

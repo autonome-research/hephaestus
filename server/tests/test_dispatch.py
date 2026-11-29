@@ -308,7 +308,7 @@ _ARGS: dict[str, dict[str, object]] = {
     "run_dfm": {"name": "widget"},
     # COMPARE.md §2: a bound part session compares its OWN part, so the matrix
     # entry names widget on both sides (a cross-part target is scope_denied,
-    # which tests/stage8b asserts on its own).
+    # which tests/compare asserts on its own).
     "compare_solids": {"part": "widget", "target": "part:widget"},
     # MESH_INGEST.md §6/§7.2: the scan half, on the same terms. ``units`` is in
     # the matrix because it is REQUIRED — STL carries none and the engine is

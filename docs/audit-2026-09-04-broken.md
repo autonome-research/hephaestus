@@ -17,7 +17,7 @@ should refuse — a red verification signal for a correct design. B-8 has two
 independent causes, and fixing the one the audit named leaves the dialog
 unreadable.
 
-One item is a mechanism, not a bug: the Stage-2 gate harness `tests/stage2/_g2.py`
+One item is a mechanism, not a bug: the Stage-2 gate harness `tests/agent_runtime/_g2.py`
 is a subclass of the shipped `BridgeRuntime` that injects exactly the wiring
 production never does, so every G2 gate exercises a runtime that does not ship.
 B-2 and B-3 are both downstream of that, and neither fix is finished until the
@@ -63,9 +63,9 @@ they are the only real sequencing constraints in the set.
 | --- | --- | --- |
 | A — CLI surface | B-4, B-10 | `core/src/hephaestus/core/part_templates.py`, `core/src/hephaestus/core/cli.py`, `core/src/hephaestus/core/cli_cam.py`, `core/src/hephaestus/core/cli_render.py`, `core/src/hephaestus/core/cli_init.py`, `core/src/hephaestus/core/render/goldens.py`, `core/tests/test_cli_authoring.py`, `core/tests/test_cli_cam.py`, `core/tests/test_cli_init.py`, `core/tests/test_render_inspect_cli.py`, `docs/cli.md` |
 | B — Engine addressing | B-1 | `core/src/hephaestus/core/executor/artifact_geometry.py`, `core/src/hephaestus/core/assembly.py`, `core/src/hephaestus/core/render/inspect.py`, `core/src/hephaestus/core/checks/report.py`, `core/src/hephaestus/core/placement.py`, `core/src/hephaestus/core/project_store/publication.py`, `core/src/hephaestus/core/project_store/projections.py`, `server/src/hephaestus/agent_bridge/cad_ops/_base.py`, `server/src/hephaestus/agent_bridge/cad_ops/_measure.py`, `server/src/hephaestus/agent_bridge/cad_ops/_checks.py`, `core/tests/test_artifact_geometry.py` |
-| C — Agent wiring | B-2, B-3 | `server/src/hephaestus/agent_bridge/dispatch.py`, `server/src/hephaestus/agent_bridge/app.py`, `agent_bridge/workflows.py` (removed 2026-11-27), `server/src/hephaestus/agent_bridge/delegation.py`, `server/src/hephaestus/http/runtime.py`, `server/src/hephaestus/mcp/app.py`, `server/src/hephaestus/testing/tools_fixture.py`, `tests/stage2/_g2.py`, `test_workflows.py` (removed 2026-11-27) |
+| C — Agent wiring | B-2, B-3 | `server/src/hephaestus/agent_bridge/dispatch.py`, `server/src/hephaestus/agent_bridge/app.py`, `agent_bridge/workflows.py` (removed 2026-11-27), `server/src/hephaestus/agent_bridge/delegation.py`, `server/src/hephaestus/http/runtime.py`, `server/src/hephaestus/mcp/app.py`, `server/src/hephaestus/testing/tools_fixture.py`, `tests/agent_runtime/_g2.py`, `test_workflows.py` (removed 2026-11-27) |
 | D — HTTP envelope and session refusals | B-6, B-11 | `server/src/hephaestus/http/app.py`, `server/src/hephaestus/http/errors.py`, `server/src/hephaestus/http/sessions.py`, `server/src/hephaestus/testing/fake_agent.py`, `agent/src/session/manager.ts`, `agent/src/session/history.ts`, `agent/src/main.ts`, `server/tests/test_http_errors.py`, `server/tests/test_http_sessions.py` |
-| E — Sidecar context | B-12 | `agent/src/session/context.ts`, `agent/test/session/context.test.ts`, `tests/stage2/test_g2_context.py` |
+| E — Sidecar context | B-12 | `agent/src/session/context.ts`, `agent/test/session/context.test.ts`, `tests/agent_runtime/test_g2_context.py` |
 | F — Build-state honesty | B-5 | `server/src/hephaestus/http/projections.py`, `server/src/hephaestus/http/context.py`, `server/src/hephaestus/agent_bridge/cad_ops/_build.py`, `core/src/hephaestus/core/types.py`, `core/src/hephaestus/core/cli_authoring.py`, `web/src/api/types.ts`, `web/src/components/BuildStateChip.tsx`, `server/tests/test_http_reads.py` |
 | G — Web layout and strip | B-7, B-8, B-9 | `web/src/components/stage/viewport/ViewCube.tsx`, `web/src/components/stage/viewport/ViewCube.module.css`, `web/src/viewport/cameras.ts`, `web/src/system/Popover.module.css`, `web/src/system/Panel.module.css`, `web/src/system/Panel.tsx`, `web/src/system/DataTable.tsx`, `web/src/components/stream/StreamPanel.tsx`, `web/src/stream/thread.ts`, `web/src/api/sessions.ts`, `web/src/copy.ts`, `web/test/viewportChrome.test.tsx`, `web/e2e/viewport.spec.ts`, `web/e2e/chrome.spec.ts`, `web/e2e/stream.spec.ts` |
 
@@ -452,7 +452,7 @@ Record what the worker already knows, and let the parent side join on it.
    no longer has anything to drop, and the filter added for B-1 becomes a no-op
    rather than a special case.
 
-A binding that never reaches `part.geometry` — `tests/stage8c/_g8c.py`'s
+A binding that never reaches `part.geometry` — `tests/assembly_constraints/_g8c.py`'s
 `spare_rib` is the in-tree instance — must stay `unaddressable_anchor` either
 way. The point of the mapping is to distinguish "bound to geometry that was
 published" from "bound to something that never got there", which today are the
@@ -473,7 +473,7 @@ retired **together with** the code, not before it.
   B-1 assertions invert: a refusal's candidates and its message may now name a
   binding. Whoever lands this must update those pins in the same change, or the
   two items contradict each other.
-- `tests/stage8c/_g8c.py`'s `spare_rib` stays `unaddressable_anchor`; that is the
+- `tests/assembly_constraints/_g8c.py`'s `spare_rib` stays `unaddressable_anchor`; that is the
   assertion that keeps this from becoming a guess.
 
 ### Notes
@@ -533,7 +533,7 @@ lists none of them.
 `delegation`, `delegation_runner`, `snapshot_caller` and `budget_ledger` as
 optional keyword injections defaulting to `None`, and each family fails closed
 when its injection is absent. No shipped code path supplies any of them. The
-injections are exercised only by `tests/stage2/_g2.py:418`, a `BridgeRuntime`
+injections are exercised only by `tests/agent_runtime/_g2.py:418`, a `BridgeRuntime`
 **subclass** that supplies all four, and by
 `testing/workflow_harness.py:125` (removed 2026-11-27).
 
@@ -569,7 +569,7 @@ secure backend, which is a sandbox decision and not a registry one; that the
 delegation third cannot be wired into `BridgeRuntime` at all until `py.*`
 dispatch moves off the reader thread; that `DelegationService`'s default gate is
 permissive, so delegation would go live accepting parts that do not exist; and
-that the reason the gate never caught any of this is `tests/stage2/_g2.py`'s
+that the reason the gate never caught any of this is `tests/agent_runtime/_g2.py`'s
 subclass — leave that in place and the next capability is added the same way.
 
 ### Fix
@@ -629,8 +629,8 @@ construction.
    that asymmetry with a test so it stays deliberate.
 6. `server/src/hephaestus/agent_bridge/app.py:1260` — route `py.delegate` into
    the dispatcher (this is B-3's routing step; the three lines already exist, in
-   `tests/stage2/_g2.py`).
-7. `tests/stage2/_g2.py:418` — **delete** the `delegation`, `registry` and
+   `tests/agent_runtime/_g2.py`).
+7. `tests/agent_runtime/_g2.py:418` — **delete** the `delegation`, `registry` and
    `snapshot` construction from `G2Runtime.__init__`. Keep only the recording
    decorator and the scripted snapshot caller, passed through `bind_runtime`, so
    the gate proves the shipped path with a scripted vision child rather than a
@@ -668,7 +668,7 @@ durable terminal instead of inventing a completion", which is already better tha
 - Same file — a project whose registry pin no longer matches yields a dispatcher
   with `registry=None` and a typed `not_implemented`, and does **not** raise out
   of `build_dispatcher`.
-- `tests/stage2/test_g2_tool_surface_e2e.py` — extend the surface sweep so every
+- `tests/agent_runtime/test_g2_tool_surface_e2e.py` — extend the surface sweep so every
   one of the 57 declared tools is driven through the un-subclassed harness and
   asserted **not** to return `not_implemented`. This is the gate that would have
   caught B-2 on day one.
@@ -747,14 +747,14 @@ by the delegation coordinator; the runtime-core slice rejects rather than
 fabricating a child." It is a Stage-2A placeholder. Stage 2B — 5329250, the very
 next day — built `DelegationService`, `SessionDelegationRunner` and the whole
 thread-phase layer, and never came back to replace it. It survived because
-`tests/stage2/_g2.py` overrides `_on_py_request` with the production code that is
+`tests/agent_runtime/_g2.py` overrides `_on_py_request` with the production code that is
 missing, so no gate test ever sees the stub; and because
 `test_workflows.py:213` (removed 2026-11-27) asserts the invalid payload as a raw Python
 dict, **pinning** it, with no cross-validation against the committed schema.
 
 Spec. **The code is wrong on both counts** — an illegal `null` and a reason that
 misdescribes what happened — and the spec needs no change.
-`tests/stage2/test_g2_capabilities.py:41` already contains the validator that
+`tests/agent_runtime/test_g2_capabilities.py:41` already contains the validator that
 would have caught this (`jsonschema.validate(result, _result_schema(tool))`
 against the committed schema); it is applied to two tools.
 
@@ -778,7 +778,7 @@ Three changes, smallest first, so a partial landing is still an improvement.
 3. `server/src/hephaestus/agent_bridge/app.py:1260` — replace the stub with a
    `_handle_delegate` that resolves the principal from the invocation's session
    id, builds the tool arguments and dispatches under the parent run id. That
-   method already exists, in `tests/stage2/_g2.py`; lift it into
+   method already exists, in `tests/agent_runtime/_g2.py`; lift it into
    `BridgeRuntime` verbatim and delete the harness override, so the gate stops
    testing code that does not ship.
 
@@ -801,12 +801,12 @@ B-2's blast radius and inherits B-2's dependency on the reader-thread fix for
 - A contract-level parity test over every hand-built tool-result payload emitted
   outside `ToolDispatcher` — the `py.delegate` reply, the workflow rejections,
   the dispatcher's `capability_error` literals — validated against its committed
-  schema. Generalizes `tests/stage2/test_g2_capabilities.py:41` from two tools to
+  schema. Generalizes `tests/agent_runtime/test_g2_capabilities.py:41` from two tools to
   all of them.
 - `agent/test/tools_proxy.test.ts` — feeding `{status, reason, part_session_id: null}`
   through the proxy is rejected, pinning the TypeBox half so a future contract
   edit that widens the type is a deliberate act.
-- `tests/stage2/test_delegation_bridge.py` — assert the model-visible tool
+- `tests/agent_runtime/test_delegation_bridge.py` — assert the model-visible tool
   **text** on the happy path. Today it asserts only that the run completed and
   never looks at the tool result, which is why the delegation gate is green while
   the tool is broken.
@@ -2191,7 +2191,7 @@ History. `git log -S"stubSummary" --oneline -- agent/src/main.ts` returns exactl
 one commit, 7b9c89b "feat(agent): Stage 2A runtime core — bridge, sidecar, tool
 codegen, heph agent". It was authored as a stub on day one and never revisited
 across Stage 2B, Stage 4 and four web amendments. It survived the gate because of
-how the gate test is written: `tests/stage2/test_g2_context.py:42` defines the
+how the gate test is written: `tests/agent_runtime/test_g2_context.py:42` defines the
 required sections as the five **heading strings** and asserts only that each
 appears in the summarisation request body. The formatter emits all five headings
 unconditionally, so the assertion passes on an empty summary. The test's one
@@ -2251,7 +2251,7 @@ every input is already in the transcript the sidecar owns.
    to today's stub. A bookkeeping failure must not fail a compaction, the same
    posture the turn marker already takes.
 4. Same file — both call sites use it.
-5. `tests/stage2/test_g2_context.py:42` — **the gate fix**: the assertion moves
+5. `tests/agent_runtime/test_g2_context.py:42` — **the gate fix**: the assertion moves
    from headings to content. Assert the pre-compaction decision appears **inside**
    the pinned-summary delimiters, not merely somewhere in the request body. This
    is the assertion the gate clause actually asks for.
@@ -2285,7 +2285,7 @@ The one real risk is size, which the caps address.
   the block under the byte cap).
 - Same file — an entry list that throws on read does not throw out of `summarize`,
   and the fallback keeps compaction working.
-- `tests/stage2/test_g2_context.py` — the pre-compaction decision is inside the
+- `tests/agent_runtime/test_g2_context.py` — the pre-compaction decision is inside the
   pinned-summary span. **This fails today** and is the assertion the gate clause
   requires.
 - Same file — after a parameter change and a failing check, the pinned span

@@ -106,23 +106,23 @@ cancelled per ref.
 | --- | --- |
 | `lint + type` | ruff, pyright |
 | `docs + license headers` | `docs_check.py`, license headers, bench leaderboard, `bootstrap.sh --check` |
-| `opstore + stage0a` | the durability substrate |
+| `opstore + engine boundaries (0A)` | the durability substrate |
 | `contract` | the tool declaration and its generated artifacts |
 | `core engine` | the CAD engine |
-| `stage0b adapter gate` | the Node adapter boundary |
-| `stage gates 1-6` | … |
-| `stage gates 8A-8D` | … |
-| `stage gates 9A-9C` | … |
-| `stage gates 11A-11C` | … |
-| `stage gates 12A-12C` | … |
-| `stage gates 13A-13C` | solver and determinism |
-| `stage12 measurements (pinned image)` | measurement stability under a pinned image |
+| `executor adapter gate (0B)` | the Node adapter boundary |
+| `observation, agent, mcp, workspace, manufacturing (1-6)` | … |
+| `imports, compare, assemblies, bench (8A-8D)` | … |
+| `kinematics (9A-9C)` | … |
+| `component store (11A-11C)` | … |
+| `mesh + scan (12A-12C)` | … |
+| `placement (13A-13C)` | solver and determinism |
+| `mesh + scan measurements (12A-12C, pinned image)` | measurement stability under a pinned image |
 | `server (shard 1..3/3)` | the server suite, sharded |
 | `agent (node)` | the sidecar's own tests |
 | `render goldens (pinned image)` | golden images **and the Playwright e2e** — the web e2e suite runs here, not in the `web (node)` job, because it needs the pinned rasterizer |
 | `web (node)` | typecheck, eslint, vitest, `vite build` — **no e2e** |
 | `bootstrap (bare checkout)` | a fresh clone builds |
-| `stage7h packaging invariants` | the wheel's own properties |
+| `release packaging invariants (7H)` | the wheel's own properties |
 
 The two **pinned image** jobs exist because a render or a measurement compared
 against a golden is only meaningful against a fixed rasterizer and a fixed

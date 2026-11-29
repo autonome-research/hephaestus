@@ -169,7 +169,7 @@ corpus/tasks/ + corpus/solutions/        public bench split v0 (8 tasks)
 bench/                    workspace member hephaestus-bench (hephaestus.bench):
                           src/ holds runner + Wilson bound scoring; results/
                           holds the results JSON and run archives
-tests/stage2/             gate tests (pytest side)
+tests/agent_runtime/             gate tests (pytest side)
 ```
 
 ## Wire protocol (frozen names; both sides implement exactly these)
@@ -253,7 +253,7 @@ credential file, and names the path when the target is missing.
 ## Quality bars (G2)
 
 `pnpm --dir agent test`, `pnpm --dir agent typecheck` (tsc strict), eslint
-clean, `uv run pytest tests/stage2 -q` exit 0; server/ ruff + pyright strict;
+clean, `uv run pytest tests/agent_runtime -q` exit 0; server/ ruff + pyright strict;
 no test may resolve a global pi/thread-phase install (isolation tests plant
 hostile globals); schema drift tests across Python decl / committed JSON /
 TypeBox / tool_schema.md names.

@@ -194,7 +194,7 @@ A–G, **this lane runs after it**, item by item:
 | L6 | B, C, F | `cad_ops/_base.py`, `_measure.py`, `_checks.py`, `dispatch.py`, `core/types.py` |
 | L7 | F, G | `web/src/system/`, `web/src/components/stream/`, `web/src/viewport/`, `web/src/copy.ts`, `web/e2e/` |
 | L8 | — (after L4, L5, L7, so after the broken plan transitively) | `schemas/`, the generated modules |
-| L9 | A, C, D, E | `docs/cli.md`, `server/src/hephaestus/testing/`, `tests/stage2/` |
+| L9 | A, C, D, E | `docs/cli.md`, `server/src/hephaestus/testing/`, `tests/agent_runtime/` |
 
 Where a lane below names a `B-<n>` item, that item is **owned by the broken
 ledger** and is listed only to say what else lands in the same files and in what
@@ -526,14 +526,14 @@ fixes the two oldest never received, and all four answer a crashed child with th
 members that no call site implements — `timeouts.cad_build_seconds`,
 `binary.max_binary_bytes`, `admission.queued_prompts`, and the paging contract on
 three read tools — while `architecture.md`, `agent/STAGE2_DIGEST.md` and
-`tool_schema.md` state them as fact. `tests/stage2/test_bridge_bounds_limits.py`
+`tool_schema.md` state them as fact. `tests/agent_runtime/test_bridge_bounds_limits.py`
 institutionalised three of them as a pinned exception list rather than a failing
 gate. Produces J-http-limits-3, -8, -9, -10, J-http-envelope-16.
 
 **RC-10 — a gate that passes degenerately.** §5.5 C19's e2e selects the whole
 section plate instead of its header and never mounts one, so it asserts nothing;
-`tests/stage2/_g2.py` subclasses the shipped runtime and injects the wiring
-production omits; `tests/stage7h/test_docs_set.py` asserts a verb *appears* in
+`tests/agent_runtime/_g2.py` subclasses the shipped runtime and injects the wiring
+production omits; `tests/release/test_docs_set.py` asserts a verb *appears* in
 the documentation and never executes an example; the renderer-pinned goldens are
 excluded from CI by a hand-maintained path list rather than a marker. Produces
 J-web-viewport-2, J-cli-robustness-18, -19, J-mirrors-and-dx-18, and the shape of
@@ -5662,7 +5662,7 @@ in which every sidecar-backed test skips, because the script's preferred route r
 through a package runner and the guards test for a `pnpm` on PATH.
 
 **Reproduction.** The bootstrap's check mode reports the pnpm route as a downloaded-on-
-demand runner invocation; `which pnpm` finds nothing; and `tests/stage2` alone then reports
+demand runner invocation; `which pnpm` finds nothing; and `tests/agent_runtime` alone then reports
 **357 passed, 32 skipped**, every skip reading that node or pnpm is unavailable and the
 bridge tests need the packaged sidecar. The guard is one predicate at
 `server/src/hephaestus/testing/sidecar.py:119`, repeated at about twenty call sites across
@@ -6264,7 +6264,7 @@ other is a well-engineered derived ceiling the audit lumps in with it.
 
 **Reproduction.** `core/tests/test_fixtures_build.py:48` is a bare per-part budget whose only
 comment names a brief — no measurement behind it and no headroom factor, so on a slow runner it
-is a flake with a misleading name. `tests/stage12a/test_g12a_boundary_cli_and_ceilings.py:77`
+is a flake with a misleading name. `tests/mesh_scan/admission/test_g12a_boundary_cli_and_ceilings.py:77`
 is a rounded product of a headroom multiplier and a pinned measurement taken inside the image
 by a recording script, re-measured on every run by its own CI lane, with a provenance comment
 naming the date, the value, the triangle count and the container. **That one is exemplary, not
@@ -6736,7 +6736,7 @@ none of these is a behaviour change, and three of them would be regressions if "
 `heph registry components`, **is** documented, with a worked example and a machine-form
 example, in `docs/registry-pinning.md:56-77` — the auditor checked `docs/cli.md` alone. The
 remaining four genuinely appear nowhere in the documentation set, and that is a written
-policy rather than drift: `tests/stage7h/test_docs_set.py:24-27` states it in the test's own
+policy rather than drift: `tests/release/test_docs_set.py:24-27` states it in the test's own
 docstring — it does not check option flags, because flag-level drift is what the help output
 is for and mirroring every flag into prose creates a second, staler help text. The gate
 enforces *verb* coverage over the whole documentation tree, deriving every verb and

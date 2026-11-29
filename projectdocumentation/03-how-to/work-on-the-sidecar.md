@@ -161,8 +161,8 @@ See [the bridge protocol](../04-reference/bridge-protocol.md).
 
 ```console
 $ uv run pytest server/tests -q -k bridge
-$ uv run pytest tests/stage2 -q
-$ HEPHAESTUS_REQUIRE_SIDECAR=1 uv run pytest tests/stage8a -q
+$ uv run pytest tests/agent_runtime -q
+$ HEPHAESTUS_REQUIRE_SIDECAR=1 uv run pytest tests/imports_and_references -q
 ```
 
 Wrap long runs in `keepawake`.

@@ -15,14 +15,14 @@
 //          present in its result document (§7.2).
 //
 // THE ARCHIVE IS COMMITTED AND THIS SUITE ONLY READS IT. Nothing here records,
-// re-baselines, or regenerates `tests/stage4/goldens/events/`. A drift is a
+// re-baselines, or regenerates `tests/web_workspace/goldens/events/`. A drift is a
 // failure, and the fix is `scripts/record_workspace_transcript.py` as its own
 // change carrying the normalization change that caused it.
 //
 // THE RESTART HALF OF G4.11 IS A PYTEST, NOT THIS FILE. §2.8 asks that the
 // identities hold "across a sidecar restart"; a browser cannot restart the
 // sidecar, because the serving process owns it (§2.1). That half is
-// `tests/stage4/test_g4_event_archive.py`. This file proves the archived
+// `tests/web_workspace/test_g4_event_archive.py`. This file proves the archived
 // identities reach the DOM, which that one cannot see.
 
 import { spawn } from "node:child_process";
@@ -37,12 +37,12 @@ const ORCHESTRATOR = "sess-workspace-orchestrator";
 const QUICK_EDIT = "sess-workspace-quickedit";
 const PART = "tread";
 
-/** `tests/stage4/goldens/events/workspace.jsonl`, from `web/`. */
+/** `tests/web_workspace/goldens/events/workspace.jsonl`, from `web/`. */
 const ARCHIVE_PATH = join(
   process.cwd(),
   "..",
   "tests",
-  "stage4",
+  "web_workspace",
   "goldens",
   "events",
   "workspace.jsonl",
