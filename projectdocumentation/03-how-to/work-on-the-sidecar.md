@@ -92,7 +92,7 @@ CI stages by invoking `scripts/stage_sidecar.py`, which knows nothing about this
 record, so the workflow calls `python -m hephaestus.testing.sidecar` immediately
 afterwards. Without that step, every job setting `HEPHAESTUS_SKIP_SIDECAR_BUILD=1`
 takes the *unknown* branch and the guard is inert exactly where it matters most.
-`tests/stage7h/test_sidecar_toolchain.py` asserts the pairing.
+`scripts/lint_repo.py` (rule `sidecar-digest`) asserts the pairing.
 
 ## Skips are loud
 

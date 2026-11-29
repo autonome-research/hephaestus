@@ -219,7 +219,7 @@ def pnpm_pin() -> str | None:
 
     The manifest field is the single source (``docs/install.md``); the workflow
     variable is the documented fallback and is asserted equal to it by
-    ``tests/stage7h/test_tooling_config.py``.
+    ``scripts/lint_repo.py`` (rule ``pnpm-pin``).
     """
     manifest = agent_dir() / "package.json"
     if not manifest.is_file():
@@ -296,7 +296,7 @@ def record_staged_source_digest() -> None:
     ``HEPHAESTUS_SKIP_SIDECAR_BUILD=1`` takes :func:`_check_staged_is_fresh`'s
     warn-once *unknown* branch and the freshness guard is inert exactly where it
     matters most (J-mirrors-and-dx-17).
-    ``tests/stage7h/test_sidecar_toolchain.py`` asserts the pairing.
+    ``scripts/lint_repo.py`` (rule ``sidecar-digest``) asserts the pairing.
     """
     files = _source_files()
     if files is None:

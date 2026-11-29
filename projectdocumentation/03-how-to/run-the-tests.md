@@ -29,8 +29,8 @@ opstore/tests   core/tests   server/tests   contract/tests   tests/
 ```
 
 `bench` is deliberately absent until it has tests, and
-`tests/stage7h/test_test_hygiene.py` fails if any directory holding tests falls
-outside that list. That test is what makes `testpaths` a guarantee rather than a
+`scripts/lint_repo.py` (rule `test-dirs-collected`) fails if any directory holding tests falls
+outside that list. That check is what makes `testpaths` a guarantee rather than a
 hope.
 
 **Budget it in hours.** Around 6000 tests are selected by default and a great

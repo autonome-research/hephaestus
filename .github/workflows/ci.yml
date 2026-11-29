@@ -54,7 +54,7 @@ env:
   # that precedence and `scripts/bootstrap.sh` implements it by reading the
   # manifest. A workflow `env:` value cannot reference a file, so the number is
   # restated here — and
-  # tests/stage7h/test_tooling_config.py::test_the_pnpm_pin_agrees_everywhere
+  # scripts/lint_repo.py::pnpm_pin_agrees
   # asserts that both manifests and all three workflow variables carry the
   # identical string, so a copy can no longer drift from its source
   # (J-mirrors-and-dx-34).
@@ -175,9 +175,8 @@ jobs:
       # configuration claims. `uv run pyright opstore core server` used to spell
       # three of the five directories `[tool.pyright] include` lists, and the two
       # it dropped (contract, bench/src) were unenforced-clean for months.
-      # tests/stage7h/test_tooling_config.py
-      # ::test_the_lint_and_type_steps_take_no_path_arguments asserts both steps
-      # stay argument-free.
+      # scripts/lint_repo.py::lint_steps_take_no_paths asserts both steps stay
+      # argument-free.
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pyright
@@ -204,6 +203,13 @@ jobs:
         run: uv run python scripts/docs_check.py
       - name: Apache-2.0 headers on the governed file set
         run: uv run python scripts/license_headers.py --check
+      # CI configuration and repository hygiene: every test directory collected
+      # and gated, the pinned-image marker, release.yml's lanes and prior-gate
+      # list (== this file's check names), pins, require-variables, CI_ONLY.md.
+      # Here rather than in a test lane so docs-only and web-only PRs run it too.
+      # `--list` prints the rules.
+      - name: repository structure lint
+        run: uv run python scripts/lint_repo.py
       # The leaderboard is generated from bench/results/; --check writes nothing
       # and fails if the committed page disagrees with the committed artifacts.
       - name: leaderboard page is current
@@ -250,15 +256,13 @@ jobs:
           server/tests/test_http_boundary.py
           tests/stage0a/test_readme_examples.py
           tests/stage2/test_g2_contract_drift.py
-          tests/stage7h/test_ci_only_map.py
           tests/stage7h/test_docs_build.py
           tests/stage7h/test_docs_checker_unit.py
           tests/stage7h/test_docs_examples.py
           tests/stage7h/test_docs_set.py
           tests/stage7h/test_leaderboard.py
+          tests/stage7h/test_lint_repo.py
           tests/stage7h/test_register_freshness.py
-          tests/stage7h/test_release_lanes.py
-          tests/stage7h/test_tooling_config.py
           tests/stage11a/test_g11a_contract_and_protocol.py
           tests/stage11b/test_g11b_contract.py
           tests/stage11c/test_g11c_corpus.py
@@ -294,10 +298,10 @@ jobs:
   # the Stage 2 drift suite, which does run; these two are not.
   #
   # A lane of its own rather than a line on another job: 11 tests, ~3.5 s, no
-  # Node, no bubblewrap, no Mesa. tests/stage7h/test_test_hygiene.py
-  # ::test_every_test_directory_is_named_by_a_ci_job asserts that every
-  # directory holding tests is named by a CI job or documented, and
-  # ::test_every_test_directory_is_collected asserts `testpaths` reaches them.
+  # Node, no bubblewrap, no Mesa. scripts/lint_repo.py::test_dirs_gated
+  # asserts that every directory holding tests is named by a CI job or
+  # documented, and scripts/lint_repo.py::test_dirs_collected asserts
+  # `testpaths` reaches them.
   contract:
     needs: changes
     if: needs.changes.outputs.python == 'true'
@@ -696,8 +700,7 @@ jobs:
   #
   # It IS in release.yml's prior-gate list, like every other ci.yml job. The
   # earlier draft of this lane argued itself out of that list;
-  # tests/stage7h/test_release_lanes.py
-  # ::test_the_prior_gate_check_names_every_ci_job asserts set equality between
+  # scripts/lint_repo.py::release_prior_gates asserts set equality between
   # ci.yml's published check names and that list, and went red the moment this
   # job was added. Under mission rule 1 the resolution is a tightening, and the
   # argument was wrong on its own terms besides: this lane takes a measurement
@@ -904,7 +907,7 @@ jobs:
       # `-m pinned_image` SELECTS what every stock lane deselects, so this lane
       # cannot silently stop running a renderer-pinned module: a new one is
       # collected here the moment it carries the marker, and
-      # tests/stage7h/test_test_hygiene.py asserts that every marked module is
+      # scripts/lint_repo.py::pinned_image_marker asserts that every marked module is
       # inside a path this lane names (J-mirrors-and-dx-18).
       - run: uv run pytest tests/render -m pinned_image -q
       - run: uv run pytest tests/stage4/test_g4_section_golden.py -m pinned_image -q
@@ -1000,8 +1003,9 @@ jobs:
 
   # ------------------------------------------------------------- stage 7H --
   # The fast half of the Stage 7H suite: sidecar resolution/integrity policy,
-  # version coherence, the docs set, the leaderboard page, and the structural
-  # assertions over release.yml's lanes (a)-(d). ~6 s.
+  # version coherence, the docs set, the leaderboard page, and the unit tests
+  # of scripts/lint_repo.py (whose rules over release.yml's lanes (a)-(d) run
+  # in the docs job). ~6 s.
   #
   # The `slow` half (build every wheel, install into a throwaway venv, spawn the
   # packaged sidecar) is the release matrix's job — release.yml runs it on the
