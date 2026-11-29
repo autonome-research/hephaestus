@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from _g13a import open_arm_project
+from _shared.projects import open_handle
 
 if TYPE_CHECKING:
     from hephaestus.core.project_store.layout import ProjectLayout
@@ -45,11 +46,5 @@ def arm_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture
 def arm(arm_root: Path) -> Iterator[tuple[ProjectLayout, OpStore]]:
     """A fresh handle on the session project (the store is not shared)."""
-    from hephaestus.core.project_store.layout import load_project, open_store
-
-    layout = load_project(arm_root)
-    store = open_store(layout)
-    try:
-        yield layout, store
-    finally:
-        store.close()
+    with open_handle(arm_root) as handle:
+        yield handle

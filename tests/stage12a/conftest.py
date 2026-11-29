@@ -9,24 +9,11 @@ buy nothing and cost a trimesh export per case.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from pathlib import Path
-
 import pytest
 from _g12a import MeshFixtures, make_mesh_fixtures
-from hephaestus.testing.tools_fixture import Project, make_project
+from _shared.fixtures import project as project
 
 
 @pytest.fixture(scope="session")
 def meshes() -> MeshFixtures:
     return make_mesh_fixtures()
-
-
-@pytest.fixture
-def project(tmp_path: Path) -> Iterator[Project]:
-    """A real project + dispatcher, ledger seeded so builds are not gated."""
-    p = make_project(tmp_path / "proj")
-    try:
-        yield p
-    finally:
-        p.close()

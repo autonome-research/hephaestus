@@ -31,6 +31,7 @@ from typing import Any, cast
 
 import numpy as np
 import trimesh
+from _shared.tools import build_ok, install_import, write_script
 from hephaestus.testing.tools_fixture import Project
 
 __all__ = [
@@ -209,37 +210,7 @@ def make_fixtures() -> Fixtures:
 
 
 # --------------------------------------------------------------------------
-# project helpers (the same shape tests/stage12a uses, so the two read alike)
-
-
-def install_import(root: Path, name: str, data: bytes) -> Path:
-    """Put a file in the project's ``imports/`` the way an operator would."""
-    target = root / "imports" / name
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
-    return target
-
-
-def write_script(project: Project, name: str, script: str) -> None:
-    """Author a part through the model's own tools (create_part + write_part)."""
-    created = cast("dict[str, Any]", project.call("create_part", {"name": name}))
-    applied = cast(
-        "dict[str, Any]",
-        project.call(
-            "write_part",
-            {"name": name, "expected_hash": created["content_hash"], "script": script},
-        ),
-    )
-    assert applied["applied"] is True, applied
-
-
-def build_ok(project: Project, name: str, script: str | None = None) -> dict[str, Any]:
-    """Author (optionally) and build a part that must have succeeded."""
-    if script is not None:
-        write_script(project, name, script)
-    result = cast("dict[str, Any]", project.call("build_part", {"name": name}))
-    assert result["status"] == "ok", result
-    return result
+# project helpers (install_import / write_script / build_ok come from _shared.tools)
 
 
 def build_error(project: Project, name: str, script: str) -> dict[str, Any]:

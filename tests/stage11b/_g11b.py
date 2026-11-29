@@ -38,15 +38,14 @@ unchanged.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final, cast
 
-from hephaestus.agent_bridge.cad_ops import CadOps
-from hephaestus.agent_bridge.dispatch import Principal, ToolDispatcher
-from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
-from hephaestus.core.project_store.layout import load_project, open_store
-from hephaestus.core.project_store.store import ProjectStore
+from _shared.constraints import check, declare, outcome
+from _shared.projects import make_dispatch_project
+from _shared.tools import build_all, rewrite
+from hephaestus.agent_bridge.dispatch import Principal
 from hephaestus.core.registry import (
     MANIFEST_FILENAME,
     PartsIndex,
@@ -68,6 +67,8 @@ __all__ = [
     "RIG_INTERFACES",
     "RIG_SRC",
     "SEAT_POS",
+    "build_all",
+    "check",
     "component_tree",
     "declare",
     "fragment_for",
@@ -75,6 +76,7 @@ __all__ = [
     "ops_for",
     "outcome",
     "requires_bwrap",
+    "rewrite",
     "rig_component",
     "store_ops",
     "tag_names",
@@ -326,66 +328,4 @@ def make_join_project(root: Path, parts: Mapping[str, str]) -> Project:
     The ledger is seeded because ``VALIDATION.md`` §2 refuses ``build_part``
     without one — a precondition of these clauses, never their subject.
     """
-    from hephaestus.testing.ledger import seed_minimal_ledger
-
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "parts").mkdir(exist_ok=True)
-    (root / "checks").mkdir(exist_ok=True)
-    (root / "hephaestus.toml").write_text('[project]\nname = "gantry"\n', encoding="utf-8")
-    (root / "globals.py").write_text(GLOBALS_SRC, encoding="utf-8")
-    for name, script in parts.items():
-        (root / "parts" / f"{name}.py").write_text(script, encoding="utf-8")
-    layout = load_project(root)
-    store = open_store(layout)
-    cad = CadOps(layout, store, backend=UnsafeLocalBackend())
-    dispatcher = ToolDispatcher(ProjectStore(layout, store), cad=cad)
-    seed_minimal_ledger(cad)
-    return Project(root=root, layout=layout, store=store, cad=cad, dispatcher=dispatcher, _n=[0])
-
-
-def build_all(project: Project, *names: str) -> None:
-    for name in names:
-        result = cast("dict[str, Any]", project.call("build_part", {"name": name}))
-        assert result["status"] == "ok", result
-
-
-def rewrite(project: Project, part: str, script: str) -> None:
-    (project.root / "parts" / f"{part}.py").write_text(script, encoding="utf-8")
-
-
-def assumed(reason: str = "no requirement covers this interface yet") -> dict[str, Any]:
-    return {"assumed": True, "reason": reason}
-
-
-def declare(
-    project: Project,
-    constraint_id: str,
-    kind: str,
-    a: str,
-    b: str,
-    **values: Any,
-) -> dict[str, Any]:
-    entry: dict[str, Any] = {
-        "id": constraint_id,
-        "kind": kind,
-        "a": a,
-        "b": b,
-        "provenance": assumed(),
-    }
-    entry.update(values)
-    return cast("dict[str, Any]", project.call("declare_constraint", entry, principal=ORCH))
-
-
-def check(project: Project, ids: Sequence[str] | None = None) -> dict[str, Any]:
-    arguments: dict[str, Any] = {} if ids is None else {"ids": list(ids)}
-    result = cast("dict[str, Any]", project.call("check_assembly", arguments, principal=ORCH))
-    assert result["status"] == "ok", result
-    return cast("dict[str, Any]", result["assembly"])
-
-
-def outcome(status: Mapping[str, Any], constraint_id: str) -> dict[str, Any]:
-    for item in cast("Sequence[Any]", status["constraints"]):
-        row = cast("dict[str, Any]", item)
-        if row["id"] == constraint_id:
-            return row
-    raise AssertionError(f"no constraint {constraint_id!r} in {json.dumps(dict(status))}")
+    return make_dispatch_project(root, name="gantry", globals_source=GLOBALS_SRC, parts=parts)

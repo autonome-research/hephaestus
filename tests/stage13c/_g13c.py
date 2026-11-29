@@ -71,20 +71,17 @@ rather than as whatever the solver produced.
 
 from __future__ import annotations
 
-import ast
-import shutil
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from hephaestus.core.executor.runner import BuildRequest, run_build
-from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
+from _shared.projects import open_built_project, write_project
+from _shared.solver import kappa_reads_outside_the_pin, proposal_document
 from hephaestus.core.project_store.constraints import ConstraintProvenance, ConstraintSet
-from hephaestus.core.project_store.layout import ProjectLayout, load_project, open_store
-from hephaestus.core.project_store.publication import Publisher
+from hephaestus.core.project_store.layout import ProjectLayout
 from opstore.types import JSONValue
 
-from opstore import OpStore, canonical_json
+from opstore import OpStore
 
 __all__ = [
     "BENCH_PARTS",
@@ -96,7 +93,6 @@ __all__ = [
     "PARAM_MATCH_FACTOR",
     "SOLVE_TOL",
     "assumed",
-    "build_part",
     "kappa_reads_outside_the_pin",
     "make_project",
     "open_bench_project",
@@ -342,51 +338,26 @@ CONSTRAINTS: tuple[Mapping[str, JSONValue], ...] = (
 
 def make_project(root: Path, parts: Mapping[str, str], *, name: str = "bench") -> ProjectLayout:
     """Write a minimal real project tree under ``root`` and load its layout."""
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "hephaestus.toml").write_text(f'name = "{name}"\nunits = "mm"\n', encoding="utf-8")
-    (root / "globals.py").write_text(GLOBALS_SRC, encoding="utf-8")
-    parts_dir = root / "parts"
-    parts_dir.mkdir(exist_ok=True)
-    for part, script in parts.items():
-        (parts_dir / f"{part}.py").write_text(script, encoding="utf-8")
-    return load_project(root)
-
-
-def build_part(publisher: Publisher, layout: ProjectLayout, part: str) -> None:
-    """Freeze, build and publish one part through the ordinary pipeline.
-
-    The hc projection is synced from the worker's own ``hc_state``, exactly as
-    ``core/cli.py:195-208`` does: without it a part that READS ``hc.shelf_z``
-    publishes against a projection that never recorded the name, and
-    publication refuses it as a consumed name no longer defined. The parts here
-    are the first fixture in this repo whose geometry is a function of a
-    project parameter, so this is the first fixture that needs it.
-    """
-    frozen = publisher.freeze_inputs(part)
-    build = run_build(
-        BuildRequest(part=part, script=frozen.script, globals_source=frozen.globals_source),
-        backend=UnsafeLocalBackend(),
-        out_dir=layout.store_root / "builds" / f"{part}-seed",
-    )
-    assert build.result.status == "ok", build.result.error
-    hc_state = build.worker_result.get("hc_state")
-    if isinstance(hc_state, dict):
-        live = publisher.projections.state().hc_state
-        if canonical_json(dict(live)) != canonical_json(dict(hc_state)):
-            publisher.projections.apply_hc_state(
-                hc_state, reason="globals.py or project parameters changed"
-            )
-    outcome = publisher.publish_build(build, op_id=f"build-{part}-{build.result.artifact_ref}")
-    assert outcome.kind == "current", outcome.details
+    return write_project(root, parts, name=name, globals_source=GLOBALS_SRC)
 
 
 def open_bench_project(root: Path) -> tuple[ProjectLayout, OpStore]:
-    """The whole cast built and published, with the declared constraints."""
-    layout = make_project(root, BENCH_PARTS)
-    store = open_store(layout)
-    publisher = Publisher(layout, store)
-    for part in BENCH_PARTS:
-        build_part(publisher, layout, part)
+    """The whole cast built and published, with the declared constraints.
+
+    Built with the hc projection synced from each worker's own ``hc_state``
+    (``sync_hc_state``), exactly as ``core/cli.py`` does: the parts here are the
+    first fixture in this repo whose geometry is a function of a project
+    parameter, so without it a part that READS ``hc.shelf_z`` publishes against
+    a projection that never recorded the name, and publication refuses it.
+    """
+    layout, store = open_built_project(
+        root,
+        BENCH_PARTS,
+        name="bench",
+        globals_source=GLOBALS_SRC,
+        build_dir="seed",
+        sync_hc_state=True,
+    )
     constraints = ConstraintSet(layout, store)
     for entry in CONSTRAINTS:
         constraints.declare(entry)
@@ -422,65 +393,3 @@ def param_values(record: Any, solution: int = 0) -> dict[str, float]:
         str(entry["name"]): float(entry["value"])
         for entry in placement["parameters"]  # pyright: ignore[reportUnknownVariableType]
     }
-
-
-def kappa_reads_outside_the_pin(suite: Path) -> list[str]:
-    """Every ``["kappa"]`` subscript in ``suite`` not inside a ``KAPPA_MATCH_REL`` function.
-
-    The durable half of the 2026-09-01 repair, and the 13B twin of it
-    (``tests/stage13b/_g13b.py``). ``PARAM_MATCH_EPS`` is
-    ``tol * PARAM_MATCH_FACTOR * kappa``, so whoever supplies ``kappa`` sets the
-    accuracy budget clause 44 grades against; the Gates preamble says the
-    *fixture* supplies it. Fixing the one call site that read the solver's own
-    number would leave the next one free to regress, so the rule is asserted
-    over this suite's source: the solver's reported ``kappa`` may be read only
-    where it is being **held to** :data:`FIXTURE_KAPPA`.
-
-    Copied rather than imported from 13B, for the reason every fixture in this
-    file is scaffolded rather than shared: a gate assertion must not be
-    satisfiable by a change made in another sub-stage's directory — and
-    ``uv run pytest tests/stage13c`` must pass on its own, which an import of
-    another suite's private module would not survive.
-
-    Matched by AST, never by substring, so that prose about the rule cannot
-    trip it.
-    """
-    offenders: list[str] = []
-    for path in sorted(suite.glob("*.py")):
-        source = path.read_text(encoding="utf-8")
-        lines = source.splitlines()
-        tree = ast.parse(source)
-        functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Subscript) or not isinstance(node.slice, ast.Constant):
-                continue
-            if node.slice.value != "kappa":
-                continue
-            enclosing = [
-                function
-                for function in functions
-                if function.lineno <= node.lineno <= (function.end_lineno or function.lineno)
-            ]
-            innermost = max(enclosing, key=lambda function: function.lineno, default=None)
-            scope = (
-                "\n".join(lines[innermost.lineno - 1 : innermost.end_lineno])
-                if innermost is not None and innermost.end_lineno is not None
-                else source
-            )
-            if "KAPPA_MATCH_REL" not in scope:
-                offenders.append(f"{path.name}:{node.lineno}: {lines[node.lineno - 1].strip()}")
-    return offenders
-
-
-def proposal_document(layout: ProjectLayout, store: OpStore, record: Any) -> Mapping[str, Any]:
-    """The stored proposal document a record's ``proposal_id`` names."""
-    from hephaestus.core.project_store.proposals import ProposalSet
-
-    return ProposalSet(layout, store).document(record.proposal_id)
-
-
-def copy_project(source: Path, target: Path) -> tuple[ProjectLayout, OpStore]:
-    """A byte copy of a built project, for a test that must mutate one."""
-    shutil.copytree(source, target)
-    layout = load_project(target)
-    return layout, open_store(layout)

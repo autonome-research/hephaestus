@@ -25,11 +25,11 @@ change to somebody else's fixture.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
 import trimesh
+from _shared.tools import build_ok, install_import, write_script
 from hephaestus.testing.tools_fixture import Project
 
 __all__ = [
@@ -274,29 +274,7 @@ def _pathological() -> tuple[np.ndarray, np.ndarray]:
 
 
 # --------------------------------------------------------------------------
-# project helpers (the same shape tests/stage12a and 12b use, so all three read
-# alike)
-
-
-def install_import(root: Path, name: str, data: bytes) -> Path:
-    """Put a file in the project's ``imports/`` the way an operator would."""
-    target = root / "imports" / name
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
-    return target
-
-
-def write_script(project: Project, name: str, script: str) -> None:
-    """Author a part through the model's own tools (create_part + write_part)."""
-    created = cast("dict[str, Any]", project.call("create_part", {"name": name}))
-    applied = cast(
-        "dict[str, Any]",
-        project.call(
-            "write_part",
-            {"name": name, "expected_hash": created["content_hash"], "script": script},
-        ),
-    )
-    assert applied["applied"] is True, applied
+# project helpers (install_import / write_script / build_ok come from _shared.tools)
 
 
 def rewrite_script(project: Project, name: str, script: str) -> None:
@@ -310,15 +288,6 @@ def rewrite_script(project: Project, name: str, script: str) -> None:
         ),
     )
     assert applied["applied"] is True, applied
-
-
-def build_ok(project: Project, name: str, script: str | None = None) -> dict[str, Any]:
-    """Author (optionally) and build a part that must have succeeded."""
-    if script is not None:
-        write_script(project, name, script)
-    result = cast("dict[str, Any]", project.call("build_part", {"name": name}))
-    assert result["status"] == "ok", result
-    return result
 
 
 def scan_check(project: Project, part: str, scan: str, **extra: Any) -> dict[str, Any]:

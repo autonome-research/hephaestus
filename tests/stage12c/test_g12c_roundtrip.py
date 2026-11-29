@@ -227,6 +227,7 @@ def test_the_field_is_named_tessellated_volume_not_volume(meshes: Fixtures) -> N
 _HASH_CHILD = """
 import hashlib, sys
 sys.path.insert(0, {tests!r})
+sys.path.insert(0, {tests_root!r})  # tests/, so _g12c can import _shared
 from _g12c import make_fixtures
 from hephaestus.geom.mesh import canonicalize_mesh
 
@@ -243,7 +244,10 @@ def test_the_canonical_hash_is_identical_in_a_second_independent_process(
 
     _v, _t, canonical = canonical_arrays(meshes.sphere_stl, path="sphere.stl")
     here = hashlib.sha256(canonical.blob).hexdigest()
-    source = _HASH_CHILD.format(tests=str(Path(__file__).resolve().parent))
+    source = _HASH_CHILD.format(
+        tests=str(Path(__file__).resolve().parent),
+        tests_root=str(Path(__file__).resolve().parents[1]),
+    )
     completed = subprocess.run(
         [sys.executable, "-c", source],
         check=True,

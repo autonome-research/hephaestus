@@ -36,7 +36,6 @@ measures exactly 15.0 mm, and the plug's interference is
 
 from __future__ import annotations
 
-import json
 import math
 import subprocess
 import sys
@@ -44,11 +43,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
-from hephaestus.agent_bridge.cad_ops import CadOps
-from hephaestus.agent_bridge.dispatch import Principal, ToolDispatcher
-from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
-from hephaestus.core.project_store.layout import load_project, open_store
-from hephaestus.core.project_store.store import ProjectStore
+from _shared.constraints import assumed, check, declare, outcome
+from _shared.projects import make_dispatch_project
+from _shared.tools import build_all, rewrite
+from _shared.tools import write_script as write_part
+from hephaestus.agent_bridge.dispatch import Principal
 from hephaestus.testing.tools_fixture import Project
 
 __all__ = [
@@ -180,104 +179,24 @@ def lid_src(clearance: float) -> str:
 def make_assembly_project(root: Path, *, parts: Sequence[str] | None = None) -> Project:
     """A real project + dispatcher carrying the register-fit cast.
 
-    Scaffolded here rather than through ``hephaestus.testing.tools_fixture`` so a
-    gate assertion cannot be satisfied by a change to another suite's fixture
-    parts. The minimal ledger is seeded because ``VALIDATION.md`` §2 refuses
-    ``build_part`` without one — a precondition of these clauses, never their
-    subject; the review clauses record the entries they actually mean to judge.
+    Scaffolded with this suite's own part scripts rather than
+    ``hephaestus.testing.tools_fixture``'s, so a gate assertion cannot be
+    satisfied by a change to another suite's fixture parts. The minimal ledger
+    is seeded because ``VALIDATION.md`` §2 refuses ``build_part`` without one —
+    a precondition of these clauses, never their subject; the review clauses
+    record the entries they actually mean to judge.
     """
-    from hephaestus.testing.ledger import seed_minimal_ledger
-
     wanted = tuple(parts) if parts is not None else tuple(PARTS)
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "parts").mkdir(exist_ok=True)
-    (root / "checks").mkdir(exist_ok=True)
-    (root / "hephaestus.toml").write_text('[project]\nname = "enclosure"\n', encoding="utf-8")
-    (root / "globals.py").write_text(GLOBALS_SRC, encoding="utf-8")
-    for name in wanted:
-        (root / "parts" / f"{name}.py").write_text(PARTS[name], encoding="utf-8")
-    layout = load_project(root)
-    store = open_store(layout)
-    cad = CadOps(layout, store, backend=UnsafeLocalBackend())
-    dispatcher = ToolDispatcher(ProjectStore(layout, store), cad=cad)
-    seed_minimal_ledger(cad)
-    return Project(root=root, layout=layout, store=store, cad=cad, dispatcher=dispatcher, _n=[0])
-
-
-def build_all(project: Project, *names: str) -> None:
-    """``build_part`` every named part, each of which must have succeeded."""
-    for name in names:
-        result = cast("dict[str, Any]", project.call("build_part", {"name": name}))
-        assert result["status"] == "ok", result
-
-
-def rewrite(project: Project, part: str, script: str) -> None:
-    """Edit one part's script on disk, the way an operator or a quick edit would."""
-    (project.root / "parts" / f"{part}.py").write_text(script, encoding="utf-8")
-
-
-def write_part(project: Project, name: str, script: str) -> None:
-    """Author a new part through the model's own tools (create_part + write_part)."""
-    created = cast("dict[str, Any]", project.call("create_part", {"name": name}))
-    applied = cast(
-        "dict[str, Any]",
-        project.call(
-            "write_part",
-            {"name": name, "expected_hash": created["content_hash"], "script": script},
-        ),
+    return make_dispatch_project(
+        root,
+        name="enclosure",
+        globals_source=GLOBALS_SRC,
+        parts={name: PARTS[name] for name in wanted},
     )
-    assert applied["applied"] is True, applied
 
 
 # --------------------------------------------------------------------------
 # the constraint surface, as a model reaches it
-
-
-def assumed(reason: str = "no requirement covers this interface yet") -> dict[str, Any]:
-    """The ``assumed`` provenance an entry that cites no requirement must carry."""
-    return {"assumed": True, "reason": reason}
-
-
-def declare(
-    project: Project,
-    constraint_id: str,
-    kind: str,
-    a: str,
-    b: str,
-    *,
-    principal: Principal = ORCH,
-    provenance: Mapping[str, Any] | None = None,
-    **values: Any,
-) -> dict[str, Any]:
-    """``declare_constraint`` through the dispatcher; returns the tool result."""
-    entry: dict[str, Any] = {
-        "id": constraint_id,
-        "kind": kind,
-        "a": a,
-        "b": b,
-        "provenance": dict(provenance) if provenance is not None else assumed(),
-    }
-    entry.update(values)
-    return cast("dict[str, Any]", project.call("declare_constraint", entry, principal=principal))
-
-
-def check(
-    project: Project, ids: Sequence[str] | None = None, *, principal: Principal = ORCH
-) -> dict[str, Any]:
-    """``check_assembly`` through the dispatcher; returns the ``AssemblyStatus`` JSON."""
-    arguments: dict[str, Any] = {} if ids is None else {"ids": list(ids)}
-    result = cast("dict[str, Any]", project.call("check_assembly", arguments, principal=principal))
-    assert result["status"] == "ok", result
-    return cast("dict[str, Any]", result["assembly"])
-
-
-def outcome(status: Mapping[str, Any], constraint_id: str) -> dict[str, Any]:
-    """One constraint's row out of an ``AssemblyStatus`` document."""
-    for item in cast("Sequence[Any]", status["constraints"]):
-        row = cast("dict[str, Any]", item)
-        if row["id"] == constraint_id:
-            return row
-    raise AssertionError(f"no constraint {constraint_id!r} in {json.dumps(dict(status))}")
 
 
 def states(status: Mapping[str, Any]) -> dict[str, str]:

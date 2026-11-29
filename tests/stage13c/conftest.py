@@ -25,7 +25,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from _g13c import copy_project, open_bench_project, param_request
+from _g13c import open_bench_project, param_request
+from _shared.projects import copy_project, open_handle
 
 if TYPE_CHECKING:
     from hephaestus.core.project_store.layout import ProjectLayout
@@ -81,14 +82,8 @@ def bench_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture
 def bench(bench_root: Path) -> Iterator[tuple[ProjectLayout, OpStore]]:
     """A fresh handle on the session project (the store is not shared)."""
-    from hephaestus.core.project_store.layout import load_project, open_store
-
-    layout = load_project(bench_root)
-    store = open_store(layout)
-    try:
-        yield layout, store
-    finally:
-        store.close()
+    with open_handle(bench_root) as handle:
+        yield handle
 
 
 @pytest.fixture

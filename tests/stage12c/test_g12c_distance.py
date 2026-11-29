@@ -538,6 +538,7 @@ _CHILD = """
 import json, sys
 import numpy as np
 sys.path.insert(0, {tests!r})
+sys.path.insert(0, {tests_root!r})  # tests/, so _g12c can import _shared
 from _g12c import make_fixtures
 from build123d import Box
 from hephaestus.geom.compare import scan_distance
@@ -557,7 +558,10 @@ print(json.dumps(record.to_json(), sort_keys=True))
 
 def _in_a_fresh_interpreter() -> dict[str, Any]:
     """One ``ScanDistance``, computed in a process that shares nothing with this one."""
-    source = _CHILD.format(tests=str(Path(__file__).resolve().parent))
+    source = _CHILD.format(
+        tests=str(Path(__file__).resolve().parent),
+        tests_root=str(Path(__file__).resolve().parents[1]),
+    )
     completed = subprocess.run(
         [sys.executable, "-c", source],
         check=True,
