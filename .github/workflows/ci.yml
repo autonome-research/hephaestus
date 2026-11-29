@@ -95,16 +95,36 @@ env:
 jobs:
   # ------------------------------------------------------------- changes --
   # Path filter (2026-11-28). The org's Free plan runs at most 20 jobs at once
-  # and a full run is 21, so every job a PR does not need delays every other
-  # PR. A pull request that touches ONLY web/ skips the Python/CAD jobs; any
-  # other change, and every push to main, runs everything. Docs are NOT treated
-  # as web-only: stage tests still pin documentation text and line numbers.
+  # and a full run is 22, so every job a PR does not need delays every other
+  # PR. Two outputs decide which jobs run:
+  #
+  #   changed files (pull request)        python   doc_tests
+  #   ---------------------------------   ------   ---------
+  #   only web/**                         false    false
+  #   only docs                           false    true
+  #   only docs + web/**                  false    true
+  #   anything else (code, CI, config)    true     false
+  #   push to main (any change)           true     true
+  #
+  # "Docs" means `*.md` anywhere, `docs/**` and `projectdocumentation/**`.
+  # python=true runs every Python/CAD job (lint + type, opstore, contract, core,
+  # stage0b, the stage gates, server, agent, stage7h, stage12 measurements).
+  # Stage tests no longer pin documentation line numbers (#141), but some still
+  # assert documentation PROSE (anchor registers, the legal review, the docs
+  # set), so a docs-only PR is not free: `doc tests` runs exactly the test
+  # files that read repository Markdown, and `docs + license headers` always
+  # runs. When python=true those same files already run inside their own stage
+  # jobs, so doc_tests is false rather than running them twice; on main it is
+  # true because release.yml's prior-gates requires every ci.yml check to have
+  # succeeded on the release SHA. web (node), render goldens and bootstrap are
+  # not filtered.
   changes:
     name: changed paths
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       python: ${{ steps.filter.outputs.python }}
+      doc_tests: ${{ steps.filter.outputs.doc_tests }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -117,14 +137,26 @@ jobs:
           set -euo pipefail
           if [ "$EVENT" != "pull_request" ]; then
             echo "python=true" >> "$GITHUB_OUTPUT"
+            echo "doc_tests=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed=$(git diff --name-only "$BASE"...HEAD)
           printf '%s\n' "$changed"
-          if [ -z "$changed" ] || printf '%s\n' "$changed" | grep -qv '^web/'; then
+          docs_re='(\.md$|^docs/|^projectdocumentation/)'
+          # `|| true`: grep exits 1 on an empty selection, which pipefail
+          # would otherwise turn into a failed step.
+          other=$(printf '%s\n' "$changed" | grep -Ev '^web/' | grep -Ev "$docs_re" || true)
+          if [ -z "$changed" ] || [ -n "$other" ]; then
+            # Something outside web/ and the docs changed: run everything. The
+            # doc-reading tests run inside their own stage jobs.
             echo "python=true" >> "$GITHUB_OUTPUT"
+            echo "doc_tests=false" >> "$GITHUB_OUTPUT"
+          elif printf '%s\n' "$changed" | grep -Eq "$docs_re"; then
+            echo "python=false" >> "$GITHUB_OUTPUT"
+            echo "doc_tests=true" >> "$GITHUB_OUTPUT"
           else
             echo "python=false" >> "$GITHUB_OUTPUT"
+            echo "doc_tests=false" >> "$GITHUB_OUTPUT"
           fi
   # ---------------------------------------------------------------- static --
   lint-type:
@@ -183,6 +215,60 @@ jobs:
       # build steps, which is where the "fully built checkout" claim lives.
       - name: the documented bootstrap's prerequisite table is intact
         run: ./scripts/bootstrap.sh --check
+
+  # ------------------------------------------------------------- doc tests --
+  # The light path for a docs-only pull request (see `changes` above): every
+  # test file that reads a repository Markdown file, and nothing else. A test
+  # that starts reading a .md file belongs in this list, or a docs-only PR can
+  # break it unseen until the next push to main. The files are run whole (some
+  # build parts in the sandbox), so the job installs the same sandbox + renderer
+  # prerequisites as the stage jobs; no sidecar is staged, so the few
+  # sidecar-backed tests in these files skip here and run in their stage jobs
+  # whenever code changes.
+  doc-tests:
+    needs: changes
+    if: needs.changes.outputs.doc_tests == 'true'
+    name: doc tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HEPHAESTUS_REQUIRE_BWRAP: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: sandbox + renderer prerequisites
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap libegl1 libgl1 libgl1-mesa-dri libglx-mesa0
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: uv sync --dev
+      - run: >
+          uv run pytest -q -m "not slow and not pinned_image"
+          contract/tests/test_toolgen.py
+          core/tests/test_registry_content.py
+          server/tests/test_dispatch_registry.py
+          server/tests/test_http_boundary.py
+          tests/stage0a/test_readme_examples.py
+          tests/stage2/test_g2_contract_drift.py
+          tests/stage7h/test_ci_only_map.py
+          tests/stage7h/test_docs_build.py
+          tests/stage7h/test_docs_checker_unit.py
+          tests/stage7h/test_docs_examples.py
+          tests/stage7h/test_docs_set.py
+          tests/stage7h/test_leaderboard.py
+          tests/stage7h/test_register_freshness.py
+          tests/stage7h/test_release_lanes.py
+          tests/stage7h/test_tooling_config.py
+          tests/stage11a/test_g11a_contract_and_protocol.py
+          tests/stage11b/test_g11b_contract.py
+          tests/stage11c/test_g11c_corpus.py
+          tests/stage11c/test_g11c_legal_review.py
+          tests/stage12c/test_g12c_roundtrip.py
+          tests/stage12c/test_g12c_surface.py
+          tests/stage13a/test_g13a_amendments.py
+          tests/stage13b/test_g13b_surface.py
+          tests/stage13c/test_g13c_amendments.py
+          tests/stage13c/test_g13c_surface.py
 
   # ------------------------------------------------------------ opstore/0a --
   opstore:
