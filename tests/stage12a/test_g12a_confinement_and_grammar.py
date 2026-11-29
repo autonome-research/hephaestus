@@ -33,6 +33,7 @@ from hephaestus.core.executor.imports import (
     static_import_declarations,
 )
 from hephaestus.geom.mesh import mesh_max_bytes
+from hephaestus.testing.bwrap import bwrap_unavailable
 from hephaestus.testing.tools_fixture import Project
 
 # ==========================================================================
@@ -159,7 +160,7 @@ def test_the_secure_sandbox_builds_a_mesh_import_without_reaching_the_project(
 
     bwrap = find_bwrap()
     if bwrap is None:
-        pytest.skip("no bwrap on this machine: the OS-sandbox clause cannot be evidenced")
+        bwrap_unavailable("no bwrap on this machine: the OS-sandbox clause cannot be evidenced")
 
     project_root = tmp_path / "project"
     imports_dir = project_root / "imports"

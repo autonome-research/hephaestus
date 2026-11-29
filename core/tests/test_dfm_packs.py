@@ -23,7 +23,6 @@ namespace half of the denial is asserted everywhere.
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -41,7 +40,7 @@ from hephaestus.core.executor.sandbox.base import (
     ExecOutcome,
     SandboxSpec,
 )
-from hephaestus.core.executor.sandbox.bwrap import BwrapBackend, find_bwrap
+from hephaestus.core.executor.sandbox.bwrap import BwrapBackend
 from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
 from hephaestus.core.registry import (
     DfmIndex,
@@ -52,15 +51,15 @@ from hephaestus.core.registry import (
     load_pack,
     load_registry,
 )
+from hephaestus.testing.bwrap import needs_bwrap
 from opstore.types import JSONValue
 
 REPO = Path(__file__).resolve().parents[2]
 REGISTRIES = REPO / "registries"
 DFM_ROOT = REGISTRIES / "dfm"
 
-requires_bwrap = pytest.mark.skipif(
-    sys.platform != "linux" or find_bwrap() is None,
-    reason="DFM predicates execute only under a probed secure sandbox (bubblewrap)",
+requires_bwrap = needs_bwrap(
+    "DFM predicates execute only under a probed secure sandbox (bubblewrap)"
 )
 
 

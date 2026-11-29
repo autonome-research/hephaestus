@@ -19,7 +19,6 @@ need a sandbox and always run.
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -27,7 +26,7 @@ from pathlib import Path
 import pytest
 from hephaestus.core.errors import ValidationError
 from hephaestus.core.executor.runner import BuildRequest, run_build
-from hephaestus.core.executor.sandbox.bwrap import BwrapBackend, find_bwrap
+from hephaestus.core.executor.sandbox.bwrap import BwrapBackend
 from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
 from hephaestus.core.registry import (
     MANIFEST_FILENAME,
@@ -37,15 +36,15 @@ from hephaestus.core.registry import (
     load_registry,
     parse_generator,
 )
+from hephaestus.testing.bwrap import needs_bwrap
 
 from opstore import OpStore
 
 REPO = Path(__file__).resolve().parents[2]
 REGISTRIES = REPO / "registries"
 
-requires_bwrap = pytest.mark.skipif(
-    sys.platform != "linux" or find_bwrap() is None,
-    reason="registry generators execute only under a probed secure sandbox (bubblewrap)",
+requires_bwrap = needs_bwrap(
+    "registry generators execute only under a probed secure sandbox (bubblewrap)"
 )
 
 HOSTILE_MANIFEST = """\

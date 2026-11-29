@@ -249,7 +249,8 @@ def test_the_explode_help_still_advertises_a_bound_the_engine_does_not_enforce()
         "`cli_render.py`'s `--explode` help no longer claims the [0, 1] bound, so "
         "J-cli-robustness-19's explode half has landed. Delete this test, and in "
         "the SAME change re-record tests/stage0a/goldens/help_render.txt, which "
-        "pins the old string byte-for-byte, and re-read docs/cli.md:383 so all "
+        "pins the old string byte-for-byte, and re-read the `heph render` section "
+        "of docs/cli.md so all "
         "three layers state one contract."
     )
 

@@ -266,7 +266,7 @@ def test_a_spent_build_budget_is_refused_with_the_best_iterate(bench_copy: Any) 
     """``build_budget_exhausted``, carrying the best iterate and its residuals.
 
     ``SOLVER.md`` §10: a 2C solve is otherwise an unbounded number of kernel
-    evaluations, which is the shape ``COMPARE.md:152-176`` measured at ~19 h on
+    evaluations, which is the shape ``COMPARE.md`` §5 measured at ~19 h on
     one pathological boolean. The budget is spent on the ITERATION's builds; the
     §7 verification pass has its own wall-clock bound, which is why the refusal
     can still afford to re-measure what it carries.

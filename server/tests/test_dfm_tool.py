@@ -21,24 +21,23 @@ resolution and mode-off cases need no sandbox and always run.
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from hephaestus.agent_bridge.cad_ops import CadOpError, CadOps, script_metadata
-from hephaestus.core.executor.sandbox.bwrap import BwrapBackend, find_bwrap
+from hephaestus.core.executor.sandbox.bwrap import BwrapBackend
 from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
 from hephaestus.core.project_store.layout import load_project, open_store
 from hephaestus.core.project_store.publication import Publisher
 from hephaestus.core.registry import RegistryError
+from hephaestus.testing.bwrap import needs_bwrap
 
 from opstore import OpStore
 
-requires_bwrap = pytest.mark.skipif(
-    sys.platform != "linux" or find_bwrap() is None,
-    reason="DFM predicates execute only under a probed secure sandbox (bubblewrap)",
+requires_bwrap = needs_bwrap(
+    "DFM predicates execute only under a probed secure sandbox (bubblewrap)"
 )
 
 # -- fixture parts ----------------------------------------------------------

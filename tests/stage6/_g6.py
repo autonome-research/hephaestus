@@ -19,20 +19,19 @@ The fixture geometry is authored here rather than imported from
 
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import pytest
 from hephaestus.agent_bridge.cad_ops import CadOps
 from hephaestus.agent_bridge.dispatch import Principal, ToolDispatcher
 from hephaestus.core.executor.artifact_geometry import load_brep_shape
-from hephaestus.core.executor.sandbox.bwrap import BwrapBackend, find_bwrap
+from hephaestus.core.executor.sandbox.bwrap import BwrapBackend
 from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
 from hephaestus.core.project_store.layout import ProjectLayout, load_project, open_store
 from hephaestus.core.project_store.store import ProjectStore
 from hephaestus.core.registry import RegistryOps, RegistrySet
+from hephaestus.testing.bwrap import needs_bwrap
 from hephaestus.testing.ledger import seed_minimal_ledger
 
 from opstore import OpStore
@@ -41,9 +40,8 @@ REPO = Path(__file__).resolve().parents[2]
 
 #: Registry content executes only under a probed OS sandbox; a machine without
 #: one cannot produce the DFM half of the gate evidence (and must not fake it).
-requires_bwrap = pytest.mark.skipif(
-    sys.platform != "linux" or find_bwrap() is None,
-    reason="registry content (DFM predicates, store generators) needs a probed bwrap sandbox",
+requires_bwrap = needs_bwrap(
+    "registry content (DFM predicates, store generators) needs a probed bwrap sandbox"
 )
 
 ORCH = Principal(session_id="g6", profile="orchestrator", part=None)

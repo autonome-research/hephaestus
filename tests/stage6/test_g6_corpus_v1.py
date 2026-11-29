@@ -26,7 +26,6 @@ grade a clause they cannot evaluate.
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
@@ -49,7 +48,7 @@ from hephaestus.bench.scoring import (
     score_records,
     task_family,
 )
-from hephaestus.core.executor.sandbox.bwrap import find_bwrap
+from hephaestus.testing.bwrap import bwrap_available, bwrap_unavailable
 
 #: The public corpus as it stands: the twelve tasks corpus v1 is
 #: (mission_plan.md Stage 6 — what the G6 clause was measured over) plus the
@@ -167,8 +166,8 @@ def test_every_reference_solution_passes_its_own_task(
     task_id: str, tasks: Mapping[str, BenchTask], tmp_path: Path
 ) -> None:
     task = tasks[task_id]
-    if task.dfm and (sys.platform != "linux" or find_bwrap() is None):
-        pytest.skip("DFM acceptance re-runs registry content, which needs a probed sandbox")
+    if task.dfm and not bwrap_available():
+        bwrap_unavailable("DFM acceptance re-runs registry content, which needs a probed sandbox")
 
     report = grade_reference_solution(task, tmp_path / "project")
 

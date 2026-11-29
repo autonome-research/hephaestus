@@ -33,18 +33,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final, cast
 
-import pytest
 from hephaestus.agent_bridge.cad_ops import CadOps
-from hephaestus.core.executor.sandbox.bwrap import find_bwrap
 from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
 from hephaestus.core.project_store.layout import ProjectLayout, load_project, open_store
 from hephaestus.core.project_store.references import ReferenceEntry, ReferenceRegistry
 from hephaestus.core.registry import MANIFEST_FILENAME, RegistryOps, RegistrySet, load_registry
+from hephaestus.testing.bwrap import needs_bwrap
 
 from opstore import OpStore
 
@@ -75,10 +73,7 @@ SHIPPED_PARTS: Final[Path] = Path(__file__).resolve().parents[2] / "registries" 
 #: one cannot produce the instantiation half of the evidence, and must not fake
 #: it (the rule ``tests/stage11a/_g11a.py`` and ``tests/stage11b/_g11b.py``
 #: state, and G11C inherits rather than restates).
-requires_bwrap = pytest.mark.skipif(
-    sys.platform != "linux" or find_bwrap() is None,
-    reason="store generators execute only under a probed bwrap sandbox",
-)
+requires_bwrap = needs_bwrap("store generators execute only under a probed bwrap sandbox")
 
 #: The fixture datasheet's own bytes. Written here so its digest is a fact this
 #: suite can compute rather than a constant it has to trust — which is exactly

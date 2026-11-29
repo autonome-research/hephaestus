@@ -23,6 +23,7 @@ from hephaestus.agent_bridge import cli as agent_cli
 from hephaestus.agent_bridge.app import AuthLinkError, PromptResult, link_auth_source
 from hephaestus.agent_bridge.client_mode import ClientModeError
 from hephaestus.core.cli import build_parser
+from hephaestus.testing.bwrap import bwrap_unavailable
 from hephaestus.testing.stream_assertions import text, tool_call
 from test_e2e_fake_model import Harness
 
@@ -749,7 +750,7 @@ def test_the_agent_verb_injects_the_backend_it_selected(
     assert unsafe["backend"].name == "unsafe-local"
 
     if not _bwrap_probes_clean(project):
-        pytest.skip("no working bubblewrap sandbox on this host")
+        bwrap_unavailable("no working bubblewrap sandbox on this host")
     safe = _run_agent_capturing_the_backend(project, monkeypatch, unsafe=False)
     assert getattr(safe["backend"], "unsafe", False) is False
     assert safe["backend"].name == "bwrap"

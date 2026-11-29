@@ -38,15 +38,12 @@ unchanged.
 from __future__ import annotations
 
 import json
-import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, cast
 
-import pytest
 from hephaestus.agent_bridge.cad_ops import CadOps
 from hephaestus.agent_bridge.dispatch import Principal, ToolDispatcher
-from hephaestus.core.executor.sandbox.bwrap import find_bwrap
 from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
 from hephaestus.core.project_store.layout import load_project, open_store
 from hephaestus.core.project_store.store import ProjectStore
@@ -57,6 +54,7 @@ from hephaestus.core.registry import (
     RegistrySet,
     load_registry,
 )
+from hephaestus.testing.bwrap import needs_bwrap
 from hephaestus.testing.tools_fixture import Project
 
 from opstore import OpStore
@@ -85,10 +83,7 @@ __all__ = [
 #: Registry content executes only under a probed OS sandbox; a machine without
 #: one cannot produce the instantiation half of the evidence, and must not fake
 #: it (the rule ``tests/stage6/_g6.py`` and ``tests/stage11a/_g11a.py`` state).
-requires_bwrap = pytest.mark.skipif(
-    sys.platform != "linux" or find_bwrap() is None,
-    reason="store generators execute only under a probed bwrap sandbox",
-)
+requires_bwrap = needs_bwrap("store generators execute only under a probed bwrap sandbox")
 
 #: The plate bottom: 30 x 20, the unique largest planar face of the rig.
 MOUNT_FACE_AREA_MM2: Final[float] = 600.0

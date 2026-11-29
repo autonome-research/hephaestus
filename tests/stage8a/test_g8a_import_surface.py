@@ -27,6 +27,7 @@ from typing import Any, cast
 
 import pytest
 from _g8a import PLATE_VOLUME_MM3, StepFixtures, build_ok, install_import, write_script
+from hephaestus.testing.bwrap import bwrap_unavailable
 from hephaestus.testing.tools_fixture import Project
 
 # A plate with a Ø6 through hole and a native boss stood on top of it: an
@@ -303,7 +304,7 @@ def test_the_secure_sandbox_builds_an_import_without_reaching_the_project(
 
     bwrap = find_bwrap()
     if bwrap is None:
-        pytest.skip("no bwrap on this machine: the OS-sandbox clause cannot be evidenced")
+        bwrap_unavailable("no bwrap on this machine: the OS-sandbox clause cannot be evidenced")
 
     project = tmp_path / "project"
     imports_dir = project / "imports"

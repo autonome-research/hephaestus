@@ -23,19 +23,17 @@ Two helper shapes carry most of the suite:
 from __future__ import annotations
 
 import json
-import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, cast
 
-import pytest
-from hephaestus.core.executor.sandbox.bwrap import find_bwrap
 from hephaestus.core.registry import (
     MANIFEST_FILENAME,
     PartsIndex,
     Registry,
     load_registry,
 )
+from hephaestus.testing.bwrap import needs_bwrap
 
 REPO: Final[Path] = Path(__file__).resolve().parents[2]
 REGISTRIES: Final[Path] = REPO / "registries"
@@ -50,10 +48,7 @@ GOLDENS: Final[Path] = Path(__file__).resolve().parent / "goldens"
 #: Registry content executes only under a probed OS sandbox; a machine without
 #: one cannot produce the instantiation half of the evidence, and must not fake
 #: it (the same rule ``tests/stage6/_g6.py`` states).
-requires_bwrap = pytest.mark.skipif(
-    sys.platform != "linux" or find_bwrap() is None,
-    reason="store generators execute only under a probed bwrap sandbox",
-)
+requires_bwrap = needs_bwrap("store generators execute only under a probed bwrap sandbox")
 
 #: The header line whose digest §1 elides, replaced by a fixed sentinel.
 DIGEST_SENTINEL: Final[str] = "# registry: <elided: the tree's Merkle root>"

@@ -26,6 +26,7 @@ from hephaestus.core.errors import UnsafeRefusedError
 from hephaestus.core.executor.runner import BuildRequest, run_build
 from hephaestus.core.executor.sandbox.base import ExecBackend, Rlimits, SandboxSpec
 from hephaestus.core.executor.sandbox.unsafe import UnsafeLocalBackend
+from hephaestus.testing.bwrap import bwrap_unavailable
 
 # Introspection preamble: recover a real builtins mapping from a class whose
 # __init__ globals carry it, defeating the injected safe-builtins whitelist —
@@ -71,7 +72,7 @@ ESCAPES: dict[str, str] = {
 def backend() -> ExecBackend:
     secure = secure_backend()
     if secure is None:
-        pytest.skip("secure bwrap sandbox is not provable on this host")
+        bwrap_unavailable("secure bwrap sandbox is not provable on this host")
     return secure
 
 

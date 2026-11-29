@@ -18,6 +18,8 @@ What lives here is exactly what more than one suite needs:
 * :mod:`~hephaestus.testing.sidecar` — locating and building the staged
   sidecar, resolving pnpm the way ``scripts/bootstrap.sh`` does, and refusing a
   stale stage on the build-skip path;
+* :mod:`~hephaestus.testing.bwrap` — skip a sandbox suite where bubblewrap is
+  missing, or fail by name under ``HEPHAESTUS_REQUIRE_BWRAP=1``;
 * :mod:`~hephaestus.testing.doubles` — deterministic clock/liveness oracles;
 * :mod:`~hephaestus.testing.stream_assertions` — turn scripting plus the public
   event-stream invariants.
@@ -33,6 +35,14 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover - typing only; the runtime path is lazy
+    from .bwrap import (
+        REQUIRE_BWRAP_ENV,
+        BwrapUnavailable,
+        bwrap_available,
+        bwrap_unavailable,
+        needs_bwrap,
+        skip_without_bwrap,
+    )
     from .doubles import FakeClock, FakeLiveness, owner
     from .fake_openai import FakeOpenAI, RequestInfo, Turn, TurnResolver, start_fake_openai
     from .projects import scaffold_project
@@ -63,7 +73,9 @@ __all__ = [
     "ORCH",
     "PART_WIDGET",
     "QUICK_WIDGET",
+    "REQUIRE_BWRAP_ENV",
     "REQUIRE_SIDECAR_ENV",
+    "BwrapUnavailable",
     "FakeClock",
     "FakeLiveness",
     "FakeOpenAI",
@@ -75,10 +87,13 @@ __all__ = [
     "agent_dir",
     "assert_stream_shape",
     "build_agent_dist",
+    "bwrap_available",
+    "bwrap_unavailable",
     "events_of",
     "kinds_of",
     "last_tool_result",
     "make_project",
+    "needs_bwrap",
     "node_available",
     "node_executable",
     "owner",
@@ -89,6 +104,7 @@ __all__ = [
     "scaffold_project",
     "sidecar_main",
     "sidecar_source_digest",
+    "skip_without_bwrap",
     "start_fake_openai",
     "text",
     "tool_call",
@@ -104,6 +120,12 @@ __all__ = [
 # `hephaestus.testing` consumer in them (`contract/tests` is a ~3.5 s lane).
 # The `TYPE_CHECKING` block above keeps pyright and editors seeing real symbols.
 _EXPORTS: dict[str, str] = {
+    "REQUIRE_BWRAP_ENV": "bwrap",
+    "BwrapUnavailable": "bwrap",
+    "bwrap_available": "bwrap",
+    "bwrap_unavailable": "bwrap",
+    "needs_bwrap": "bwrap",
+    "skip_without_bwrap": "bwrap",
     "FakeClock": "doubles",
     "FakeLiveness": "doubles",
     "owner": "doubles",

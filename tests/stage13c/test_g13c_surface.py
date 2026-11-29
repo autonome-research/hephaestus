@@ -149,7 +149,7 @@ def test_the_tool_document_carries_the_parameters_subsection() -> None:
     """``tool_schema.md`` gains the heading with the sub-stage that ships it.
 
     A normative tool document that declared the enum value without saying what
-    it does would be the drift ``KINEMATICS.md:25-29`` names, from the other
+    it does would be the drift the ``KINEMATICS.md`` preamble names, from the other
     direction: a surface with no description.
     """
     document = (REPO / "tool_schema.md").read_text(encoding="utf-8")

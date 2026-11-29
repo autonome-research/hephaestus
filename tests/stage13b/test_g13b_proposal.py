@@ -147,7 +147,7 @@ def test_the_reviewer_still_blocks_on_a_constraint_a_proposal_would_fix(
     report as a blocking ``fail`` with ``harness=True`` — measured by the
     engine, never solicited from the reviewer. A converged proposal against
     that constraint changes nothing about it, and there is **no model-facing
-    write** that clears it: the ``VALIDATION.md:285-296`` clearing rule adopted
+    write** that clears it: the ``VALIDATION.md`` §4 clearing rule adopted
     verbatim, a violated row clears by a later successful build that measures
     otherwise or by an explicit operator dismissal, and by nothing else.
     """
@@ -239,7 +239,7 @@ def test_a_proposal_binds_every_source_ref_the_generations_and_the_toolchain(
     """Clause 34: the document binds what it was computed from.
 
     A solve is an interpretation of intent for the same reason a constraint is
-    (``ASSEMBLY.md:52-54``), so the provenance rides the same taxonomy — and
+    (``ASSEMBLY.md`` §1), so the provenance rides the same taxonomy — and
     everything the answer depends on is bound in the document: each source
     part's ``artifact_ref`` at solve time, the constraint and joint
     generations, the toolchain hash, the solver version, and the full request.

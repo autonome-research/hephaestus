@@ -530,11 +530,16 @@ def test_bridge_bounds_cad_build_budget_actually_kills_a_slow_build(
     The ledger asks for a build driven past the ordinary deadline "through the
     limits-file override with a tiny tool timeout and a small CAD timeout, so
     it is affordable in CI". That is exactly this: the document says two
-    seconds, a part script that sleeps far past it is run for real, and the
+    seconds, a part script that grinds far past it is run for real, and the
     result is the executor's own named wall-clock refusal quoting the
     OVERRIDDEN number. Without the read, the same build would grind for the
     hardcoded 300 s and this test would time out rather than fail — which is
     why it asserts the message text, not merely that something was raised.
+
+    The script is a pure-Python loop because the script contract refuses
+    ``import``: a ``time.sleep`` script fails at line 1 the moment the worker
+    starts, so it only "timed out" on a runner whose worker took longer than
+    two seconds to import the kernel, and returned a failed build otherwise.
     """
     from hephaestus.core.errors import ValidationError
     from hephaestus.core.executor.runner import BuildRequest, run_build
@@ -545,7 +550,7 @@ def test_bridge_bounds_cad_build_budget_actually_kills_a_slow_build(
     scratch.write_text(json.dumps(document), encoding="utf-8")
     monkeypatch.setenv("HEPHAESTUS_BRIDGE_LIMITS", str(scratch))
 
-    request = BuildRequest(part="slow", script="import time\ntime.sleep(120)\n")
+    request = BuildRequest(part="slow", script="n = 0\nwhile True:\n    n = n + 1\n")
     assert request.wall_clock_s == 2.0
     with pytest.raises(ValidationError) as excinfo:
         run_build(request, backend=UnsafeLocalBackend(), out_dir=tmp_path / "out")
