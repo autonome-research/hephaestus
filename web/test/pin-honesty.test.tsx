@@ -485,6 +485,9 @@ describe("PinSplitMarker — the marking is words, per region (J-web-viewport-9)
     // does not say that the other region is showing something else.
     const stage = mount(<PinSplitMarker split={split} region="stage" />);
     const stageNode = stage.querySelector('[data-pin-split="stage"]');
+    // The label only reaches assistive tech on a role that may be named; ARIA
+    // prohibits naming a bare paragraph, which is what this marker used to be.
+    expect(stageNode?.getAttribute("role")).toBe("note");
     expect(stageNode?.getAttribute("aria-label") ?? "").toContain("bracket");
     expect(stageNode?.getAttribute("aria-label") ?? "").toContain("kerf_card");
     act(() => {
@@ -494,6 +497,7 @@ describe("PinSplitMarker — the marking is words, per region (J-web-viewport-9)
     mounted = null;
     const inspector = mount(<PinSplitMarker split={split} region="inspector" />);
     const inspectorNode = inspector.querySelector('[data-pin-split="inspector"]');
+    expect(inspectorNode?.getAttribute("role")).toBe("note");
     expect(inspectorNode?.getAttribute("aria-label") ?? "").toContain("bracket");
     expect(inspectorNode?.getAttribute("aria-label") ?? "").toContain("kerf_card");
   });

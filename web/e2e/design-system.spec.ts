@@ -629,16 +629,14 @@ test("the split-pin markers name each region's own part, and mount only while th
   // tooltip-only statement).
   await expect(stage).toContainText(PART);
   await expect(inspector).toContainText(SPLIT_PART);
-  // Each region's accessible text carries BOTH names, since a screen-reader
-  // user meets one region at a time.
-  //
-  // This reads `aria-label` rather than `toHaveAccessibleName` on purpose: the
-  // marker is a `<p>`, and ARIA prohibits naming the paragraph role, so the
-  // computed name is empty and the label may never reach a screen reader.
-  // That is a product follow-up; this check still pins what the markup says.
+  // Each region's accessible NAME carries BOTH names, since a screen-reader
+  // user meets one region at a time. The computed name, not the attribute: a
+  // label on a role that cannot be named (the bare `<p>` this marker used to
+  // be) computes to an empty name, which is the defect this guards.
   for (const region of [stage, inspector]) {
-    await expect(region).toHaveAttribute("aria-label", literal(PART));
-    await expect(region).toHaveAttribute("aria-label", literal(SPLIT_PART));
+    await expect(region).toHaveRole("note");
+    await expect(region).toHaveAccessibleName(literal(PART));
+    await expect(region).toHaveAccessibleName(literal(SPLIT_PART));
   }
 
   // The drawer-height parity sweep, rerun with the markers mounted: the fix

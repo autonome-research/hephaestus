@@ -49,6 +49,13 @@ export function PinSplitMarker({
       // The accessible text carries BOTH part names: a screen-reader user meets
       // one region at a time and "showing bracket" alone does not say that the
       // other region is showing something else.
+      //
+      // `role="note"` because ARIA prohibits naming the paragraph role: on a
+      // bare `<p>` this `aria-label` computed to an empty name and never
+      // reached a screen reader. The marker IS a note (ancillary words about
+      // the region it heads), and a note may be named. The element stays a
+      // `<p>`, so nothing about how it is drawn changes.
+      role="note"
       aria-label={copy.header.pinSplitMarkerFull(split.heldPart, split.selectedPart)}
     >
       <Badge status="info">{copy.header.pinSplitMarkerLabel[region]}</Badge>{" "}
