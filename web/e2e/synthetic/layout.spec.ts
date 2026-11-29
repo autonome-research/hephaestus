@@ -4,14 +4,18 @@ import { expect, test, type Page } from "@playwright/test";
 import { input, setup, SID } from "./fixture";
 
 async function budget(page: Page, width: number) {
-  const box = (await page.locator("#chat-column").boundingBox())!;
-  expect(box.width).toBeGreaterThanOrEqual(360);
-  expect(width - (width < 1280 ? 0 : 280) - box.width).toBeGreaterThanOrEqual(359);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-  expect(await page.evaluate(() => document.body.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-  const field = (await input(page).boundingBox())!;
-  expect(field.width).toBeGreaterThan(250);
-  expect(field.x + field.width).toBeLessThanOrEqual(width);
+  // Measured right after a resize or first render: retry the whole snapshot
+  // so a layout that has not settled yet is re-read, not failed.
+  await expect(async () => {
+    const box = (await page.locator("#chat-column").boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(360);
+    expect(width - (width < 1280 ? 0 : 280) - box.width).toBeGreaterThanOrEqual(359);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    expect(await page.evaluate(() => document.body.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    const field = (await input(page).boundingBox())!;
+    expect(field.width).toBeGreaterThan(250);
+    expect(field.x + field.width).toBeLessThanOrEqual(width);
+  }).toPass({ timeout: 10_000 });
 }
 for (const width of [843, 1000, 1024, 1279, 1440]) {
   test(`pointer and keyboard divider, compact header/composer, no overflow at ${width}px`, async ({ page }, info) => {

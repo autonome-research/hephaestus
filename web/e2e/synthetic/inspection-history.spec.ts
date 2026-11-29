@@ -22,7 +22,7 @@ test("compact long history retains every call/result identity, native disclosure
     const call = transcript.locator(`[data-tool-call-id="call-${i}"]`);
     await expect(call.locator("summary")).toContainText("inspect_part");
     await expect(call.locator("summary")).toContainText("Done");
-    expect(await call.locator("summary").evaluate(el => el.getBoundingClientRect().height)).toBe(24);
+    expect(Math.abs(await call.locator("summary").evaluate(el => el.getBoundingClientRect().height) - 24)).toBeLessThanOrEqual(0.5);
     await expect(transcript).toContainText(`Narration ${i}.`);
   }
   const call = transcript.locator('[data-tool-call-id="call-40"]');

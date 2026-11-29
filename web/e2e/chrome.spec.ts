@@ -210,19 +210,27 @@ test("no inspector tab's first grid track eats the value column (B-8, the seven-
   await open(page, route(PART, { tab: "viewport" }));
   // `provenance` left the strip (2026-09-20): the tab is filtered out of
   // `inspectorTabsFor`, so clicking it here would wait on nothing.
-  const tabs = ["properties", "checks", "sourcing"] as const;
+  // Which tabs draw DataTable/Field rows is a fact about the panels, not about
+  // render timing: `ChecksPanel` draws none, the other two always do. Naming it
+  // here means a slow render waits for the rows instead of skipping the tab.
+  const tabs = [
+    { tab: "properties", hasRows: true },
+    { tab: "checks", hasRows: false },
+    { tab: "sourcing", hasRows: true },
+  ] as const;
   const rows: string[] = [];
-  let checkedAny = false;
 
-  for (const tab of tabs) {
+  for (const { tab, hasRows } of tabs) {
     await page.locator(`[data-inspector-tab="${tab}"]`).click();
     const panel = page.locator(`[data-panel="${tab}"]`);
     await expect(panel).toBeVisible();
     const panelBox = await requireBox(panel);
     const labels = panel.locator("[data-field] > *:first-child, [data-metric] > *:first-child");
-    const labelCount = await labels.count();
-    if (labelCount === 0) continue; // no DataTable/Field rows on this tab — nothing to measure
-    checkedAny = true;
+    if (!hasRows) {
+      await expect(labels, `${tab}: expected no DataTable/Field rows`).toHaveCount(0);
+      continue;
+    }
+    await expect(labels.first(), `${tab}: no DataTable/Field rows to measure`).toBeVisible();
     const labelBox = await requireBox(labels.first());
     const fraction = labelBox.width / panelBox.width;
     rows.push(`${tab}: label track ${(fraction * 100).toFixed(1)}% of ${panelBox.width.toFixed(0)}px`);
@@ -235,7 +243,6 @@ test("no inspector tab's first grid track eats the value column (B-8, the seven-
       expect(box.width, `${tab}: value cell ${String(i)} is zero-width`).toBeGreaterThan(0);
     }
   }
-  expect(checkedAny, "no inspector tab had any DataTable/Field rows to measure").toBe(true);
   testInfo.annotations.push({ type: "b8-inspector-tracks", description: rows.join(" | ") });
 });
 
