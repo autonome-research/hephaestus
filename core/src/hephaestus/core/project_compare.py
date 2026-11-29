@@ -35,7 +35,7 @@ from typing import Any, Final, Literal, cast
 from hephaestus.core.checks.facade import KernelOps, default_kernel_ops
 from hephaestus.core.errors import AddressingError, ValidationError
 from hephaestus.core.executor.bounded_pass import run_bounded_pass
-from hephaestus.core.project_store.layout import ProjectLayout
+from hephaestus.core.project_store.layout import PARTS_DIRNAME, ProjectLayout
 from hephaestus.core.project_store.publication import Publisher
 from hephaestus.core.project_store.store import blob_hash_of_ref
 from opstore.types import JSONValue
@@ -348,6 +348,17 @@ class ProjectComparer:
         """One part's current successful build artifact, as a shape plus its ref."""
         from hephaestus.core.executor.artifact_geometry import load_brep_shape
 
+        # A part that does not exist and a part that exists and was never built
+        # are separate reasons because the fix differs (`assembly.py`'s
+        # vocabulary, ASSEMBLY.md); ask about existence first, in the same
+        # wording `render/inspect.py` uses (ledger J-cli-robustness-10).
+        part_names = self._layout.part_names()
+        if name not in part_names:
+            raise AddressingError(
+                f"part {name!r} does not exist under {PARTS_DIRNAME}/",
+                selector=name,
+                candidates=part_names,
+            )
         result = self._publisher.current_result(name)
         if result is None or result.artifact_ref is None:
             raise AddressingError(

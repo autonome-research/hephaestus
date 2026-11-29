@@ -290,15 +290,6 @@ def test_diff_on_an_unknown_part_is_exit_2_with_candidates(
     assert "bracket" in err  # candidate listing, never a guess
 
 
-@pytest.mark.xfail(
-    reason=(
-        "J-cli-robustness-10's message half lives in "
-        "core/src/hephaestus/core/project_compare.py, which this lane does not own: "
-        "part_operand() still tests build state without first asking whether the part "
-        "exists. The exit-code half (above) is fixed here."
-    ),
-    strict=True,
-)
 def test_diff_on_an_unknown_part_says_it_does_not_exist(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -307,9 +298,8 @@ def test_diff_on_an_unknown_part_says_it_does_not_exist(
     "has no current successful build" is true only of a part that *exists* and
     was never built; `assembly.py`'s vocabulary keeps the two apart because the
     fix differs, and ASSEMBLY.md forbids conflating them.
-    `core/src/hephaestus/core/project_compare.py:288-296` asks about build state
-    without first asking about existence — the same conflation
-    `core/src/hephaestus/core/render/inspect.py` no longer has.
+    ``ProjectComparer.part_operand`` asks about existence before build state,
+    as ``core/src/hephaestus/core/render/inspect.py`` does.
     """
     root = tmp_path / "proj"
     (root / "parts").mkdir(parents=True)
