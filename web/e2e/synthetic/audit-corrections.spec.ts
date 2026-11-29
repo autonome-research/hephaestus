@@ -21,24 +21,26 @@ for (const width of [1440, 1280, 1024, 843]) test(`refinement: a grown composer 
   const draft = Array.from({ length: 8 }, (_, n) => `Line ${n + 1}: inspect the evidence; do not change the design.`).join("\n");
   await input(page).fill(draft);
   const checkCore = async () => {
-    const form = (await page.locator("[data-composer]").boundingBox())!;
-    // `[data-composer-hint]` is NOT in this list, and that is a finding rather
-    // than an omission. It is screen-reader-only now — `.hint` is the 1px
-    // clipped box `.srOnly` is — so `bounded()`'s "its text is not clipped
-    // inside it" check can never pass for it. The sentence is not lost: Send
-    // carries the same string on `title`. It is asserted below as what it is.
-    for (const selector of ["[data-model-button]", "[data-composer-input-row]", "[data-composer-send]"]) {
-      await bounded(page.locator(selector), width, width === 1440 ? 1000 : 800);
-      const box = (await page.locator(selector).boundingBox())!;
-      expect(box.y).toBeGreaterThanOrEqual(form.y);
-      expect(box.y + box.height).toBeLessThanOrEqual(form.y + form.height + 1);
-    }
-    expect((await input(page).boundingBox())!.height).toBeGreaterThan(65);
-    expect((await page.locator("[data-transcript-scroll]").boundingBox())!.height).toBeGreaterThan(120);
+    await expect(async () => {
+      const form = (await page.locator("[data-composer]").boundingBox())!;
+      // `[data-composer-hint]` is NOT in this list, and that is a finding rather
+      // than an omission. It is screen-reader-only now — `.hint` is the 1px
+      // clipped box `.srOnly` is — so `bounded()`'s "its text is not clipped
+      // inside it" check can never pass for it. The sentence is not lost: Send
+      // carries the same string on `title`. It is asserted below as what it is.
+      for (const selector of ["[data-model-button]", "[data-composer-input-row]", "[data-composer-send]"]) {
+        await bounded(page.locator(selector), width, width === 1440 ? 1000 : 800);
+        const box = (await page.locator(selector).boundingBox())!;
+        expect(box.y).toBeGreaterThanOrEqual(form.y);
+        expect(box.y + box.height).toBeLessThanOrEqual(form.y + form.height + 1);
+      }
+      expect((await input(page).boundingBox())!.height).toBeGreaterThan(65);
+      expect((await page.locator("[data-transcript-scroll]").boundingBox())!.height).toBeGreaterThan(120);
+    }).toPass({ timeout: 10_000 });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     // The hint is present and reachable, and its sentence is on Send too.
     await expect(page.locator("[data-composer-hint]")).toHaveCount(1);
-    expect(await page.locator("[data-composer-hint]").evaluate((el) => el.clientWidth)).toBeLessThan(4);
+    await expect.poll(() => page.locator("[data-composer-hint]").evaluate((el) => el.clientWidth)).toBeLessThan(4);
     await expect(page.locator("[data-composer-send]")).toHaveAttribute("title", /./);
   };
   await checkCore();
@@ -72,14 +74,18 @@ async function switchTo(page: Page, sid: string) {
   await expect(page.locator("[data-composer]")).toHaveAttribute("data-session-id", sid);
 }
 async function bounded(target: Locator, width: number, height: number) {
-  const box = await target.boundingBox();
-  expect(box).not.toBeNull();
-  expect(box!.x).toBeGreaterThanOrEqual(0);
-  expect(box!.y).toBeGreaterThanOrEqual(0);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(width);
-  expect(box!.y + box!.height).toBeLessThanOrEqual(height);
-  // A bounded wrapper is not sufficient if its text is still clipped inside it.
-  expect(await target.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // One retried snapshot: the box and its clipping are read together, after
+  // whatever resize or open preceded the call has settled.
+  await expect(async () => {
+    const box = await target.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.y).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(height);
+    // A bounded wrapper is not sufficient if its text is still clipped inside it.
+    expect(await target.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }).toPass({ timeout: 10_000 });
 }
 
 for (const width of [1440, 1024, 843]) test(`audit: complete scope choices and focus remain onscreen at ${width}`, async ({ page }) => {

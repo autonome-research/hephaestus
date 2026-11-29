@@ -202,8 +202,12 @@ async function awaitCanvasBox(page: Page, size: { width: number; height: number 
  */
 async function withRenderProjection(page: Page): Promise<void> {
   const ortho = page.locator('[data-appearance-control="ortho"]');
-  await expect(ortho).toBeVisible();
-  if ((await ortho.getAttribute("aria-pressed")) !== "true") await ortho.click();
+  // A fresh page starts from the authored default, perspective (`ortho: false`
+  // in `state/appearance.ts`, not persisted). Asserting that state before the
+  // click, rather than branching on a one-off read, keeps a slow first render
+  // from turning the click into a toggle back off.
+  await expect(ortho).toHaveAttribute("aria-pressed", "false");
+  await ortho.click();
   await expect(ortho).toHaveAttribute("aria-pressed", "true");
 }
 
@@ -562,16 +566,40 @@ const OVERLAY_SURFACES = [
   "[data-plate-header]",
 ] as const;
 
-async function overlayBoxes(page: Page): Promise<{ selector: string; box: Box }[]> {
+/**
+ * Measure the named overlay surfaces. Every surface the caller names in
+ * `expected` must be visible — a missing one FAILS rather than silently
+ * shrinking the sweep — and is waited for, so a slow render cannot skip it.
+ * The remaining `OVERLAY_SURFACES` are measured only if present, and are not
+ * allowed to be half-mounted (present without a box).
+ */
+async function overlayBoxes(
+  page: Page,
+  expected: readonly (typeof OVERLAY_SURFACES)[number][],
+): Promise<{ selector: string; box: Box }[]> {
+  for (const selector of expected) {
+    await expect(page.locator(selector).first(), `${selector} is not mounted`).toBeVisible();
+  }
   const found: { selector: string; box: Box }[] = [];
   for (const selector of OVERLAY_SURFACES) {
     const locator = page.locator(selector).first();
-    if ((await locator.count()) === 0) continue;
+    if (!expected.includes(selector) && (await locator.count()) === 0) continue;
     const box = await locator.boundingBox();
+    expect(box, `${selector} is mounted but has no box`).not.toBeNull();
     if (box !== null) found.push({ selector, box });
   }
   return found;
 }
+
+// The resting set: every surface but the plate header, which only mounts
+// behind a rendered section.
+const RESTING_SURFACES = [
+  "[data-view-cube]",
+  "[data-appearance]",
+  "[data-explode-t]",
+  "[data-section-control]",
+] as const;
+const YIELD_SURFACES = RESTING_SURFACES;
 
 function assertPairwiseDisjoint(boxes: readonly { selector: string; box: Box }[]): void {
   for (let i = 0; i < boxes.length; i += 1) {
@@ -614,7 +642,7 @@ test("viewport overlays are pairwise non-intersecting at 1280x800 and at the yie
     await expect(page.getByRole("button", { name: axis, exact: true })).toHaveCount(0);
   }
 
-  const steady = await overlayBoxes(page);
+  const steady = await overlayBoxes(page, RESTING_SURFACES);
   // FOUR, not five, since 2026-09-20: `GridReadout` is struck (§4.2) and the
   // plate header only mounts behind a rendered section. The floor moves with
   // the inventory rather than being left where a passing count used to be —
@@ -648,7 +676,7 @@ test("viewport overlays are pairwise non-intersecting at 1280x800 and at the yie
   // Explode left the band for the stage rail (2026-11-28), so it no longer
   // takes part in C18's yield order; the band must simply stay disjoint.
   await expect(page.locator("[data-viewport-band] [data-explode-t]")).toHaveCount(0);
-  assertPairwiseDisjoint(await overlayBoxes(page));
+  assertPairwiseDisjoint(await overlayBoxes(page, YIELD_SURFACES));
 });
 
 // --------------------------------------------------------------------------
@@ -695,7 +723,7 @@ test("with a rendered plate the plate owns the well, and the header is readable 
   }
   await expect(page.locator("[data-section-control]")).toHaveCount(1);
 
-  const boxes = await overlayBoxes(page);
+  const boxes = await overlayBoxes(page, ["[data-plate-header]", "[data-section-control]"]);
   expect(
     boxes.map((entry) => entry.selector),
     "the plate header must be in the measured set — a plate that did not mount must FAIL, not shrink the sweep",

@@ -9,15 +9,19 @@ async function resize(page: Page, width: number) {
   await expect.poll(() => page.evaluate(() => document.body.scrollWidth <= document.body.clientWidth)).toBe(true);
 }
 async function reachable(page: Page, selector: string) {
-  const box = await page.locator(selector).boundingBox();
-  expect(box).not.toBeNull();
-  expect(box!.x).toBeGreaterThanOrEqual(0); expect(box!.y).toBeGreaterThanOrEqual(0);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
-  expect(box!.y + box!.height).toBeLessThanOrEqual(800);
-  expect(await page.locator(selector).evaluate(el => {
-    const r = el.getBoundingClientRect();
-    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-  })).toBe(true);
+  // Retried as one snapshot: right after a resize the box and the hit test
+  // can briefly disagree with the settled layout.
+  await expect(async () => {
+    const box = await page.locator(selector).boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0); expect(box!.y).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(800);
+    expect(await page.locator(selector).evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    })).toBe(true);
+  }).toPass({ timeout: 10_000 });
 }
 
 test('active question, attempt, next draft and historical disclosure survive full capacity/intent transitions', async ({ page }) => {

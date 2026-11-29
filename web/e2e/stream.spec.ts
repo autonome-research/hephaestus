@@ -388,11 +388,13 @@ test("repeated calls remain individual collapsed tools and keep every identity (
   // Consecutive calls fold into one run line: open the run, not the call.
   const run = page.locator("[data-tool-run]")
     .filter({ has: page.locator(`[data-tool-call-id="${callIds[0] ?? ""}"]`) });
-  if ((await run.count()) > 0) {
-    await run.locator(":scope > summary").click();
-    await expect(run).toHaveAttribute("open", "");
-    await expect(page.locator("[data-chip-detail][open]")).toHaveCount(0);
-  }
+  // The fixture's first repeated call sits among consecutive calls, so it is
+  // always inside a run; asserting that (rather than branching on a one-off
+  // count) means a slow render waits instead of skipping the run's disclosure.
+  await expect(run).toHaveCount(1);
+  await run.locator(":scope > summary").click();
+  await expect(run).toHaveAttribute("open", "");
+  await expect(page.locator("[data-chip-detail][open]")).toHaveCount(0);
   await first.locator("[data-chip-detail] > summary").click();
   await expect(first.locator("[data-chip-detail]")).toHaveAttribute("open", "");
   await expect(first.locator("[data-field]").first()).toBeVisible();
@@ -601,18 +603,21 @@ test("the composer sits at the column's bottom edge, and the panel fills the asi
   await openSession(page, ORCHESTRATOR);
   await expect(page.locator('[data-testid="transcript"] [data-row]').first()).toBeVisible();
 
-  const withTranscript = await asideGeometry(page);
   // Within a pixel: the reproduction measured a 780px void from a
   // content-sized first row; the fix makes the row the aside's own height, so
-  // the panel and the aside must agree to within rounding.
-  expect(
-    Math.abs(withTranscript.panelHeight - withTranscript.asideHeight),
-    `panel ${String(withTranscript.panelHeight)} vs aside ${String(withTranscript.asideHeight)}`,
-  ).toBeLessThanOrEqual(1);
-  expect(
-    Math.abs(withTranscript.composerBottom - withTranscript.asideBottom),
-    `composer bottom ${String(withTranscript.composerBottom)} vs aside bottom ${String(withTranscript.asideBottom)}`,
-  ).toBeLessThanOrEqual(1);
+  // the panel and the aside must agree to within rounding. Read as one retried
+  // snapshot, since it follows a resize and the first render directly.
+  await expect(async () => {
+    const withTranscript = await asideGeometry(page);
+    expect(
+      Math.abs(withTranscript.panelHeight - withTranscript.asideHeight),
+      `panel ${String(withTranscript.panelHeight)} vs aside ${String(withTranscript.asideHeight)}`,
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(withTranscript.composerBottom - withTranscript.asideBottom),
+      `composer bottom ${String(withTranscript.composerBottom)} vs aside bottom ${String(withTranscript.asideBottom)}`,
+    ).toBeLessThanOrEqual(1);
+  }).toPass({ timeout: 10_000 });
 
   await archive(page, testInfo, "stream-aside-parity-transcript");
 });
@@ -624,8 +629,7 @@ test("the composer still sits at the column's bottom edge for an EMPTY session (
   await open(page, route(PART));
   await expect(page.locator('[data-testid="stream-panel"]')).toBeVisible();
 
-  const menuButton = page.locator("[data-session-create-menu]");
-  if ((await menuButton.count()) > 0) await menuButton.click();
+  await page.locator("[data-session-create-menu]").click();
   await page.locator("[data-session-create]").first().click();
   const creation = page.getByRole("dialog", { name: "New conversation · Project", exact: true });
   await expect(creation).toContainText("Proposed default");
@@ -737,8 +741,7 @@ test("creating a session keeps every session in the dropdown, and the new one su
   const beforeSet = new Set(before);
   await page.keyboard.press("Escape");
 
-  const menuButton = page.locator("[data-session-create-menu]");
-  if ((await menuButton.count()) > 0) await menuButton.click();
+  await page.locator("[data-session-create-menu]").click();
   await page.locator("[data-session-create]").first().click();
   const creation = page.getByRole("dialog", { name: "New conversation · Project", exact: true });
   await expect(creation).toContainText("Proposed default");
@@ -873,11 +876,15 @@ test("a session started by `heph agent` streams live into the panel (G4.8)", asy
     // The new session is the one this process created; the panel is pointed at
     // it BEFORE the prompt runs, so the socket is subscribed when the first
     // event is minted. A panel attached afterwards would be reading history.
-    const live = await waitFor(async () => {
+    // `toPass` rather than `expect.poll`: the failure message must carry the
+    // agent's output as of the last attempt, which a poll's fixed message
+    // cannot.
+    let live: string | undefined;
+    await expect(async () => {
       const now = await api<SessionsDocument>("/sessions");
-      return now.sessions.map((row) => row.session_id).find((id) => !before.has(id)) ?? null;
-    }, 120_000);
-    expect(live, `heph agent created no session. Output:\n${transcript.join("")}`).toBeTruthy();
+      live = now.sessions.map((row) => row.session_id).find((id) => !before.has(id));
+      expect(live, `heph agent created no session. Output:\n${transcript.join("")}`).toBeTruthy();
+    }).toPass({ timeout: 120_000, intervals: [500] });
 
     await openSession(page, live ?? "");
     // §7.4(b), amended 2026-09-01: the socket's own answer is on the panel root
@@ -943,16 +950,6 @@ test("a session started by `heph agent` streams live into the panel (G4.8)", asy
 
 interface SessionsDocument {
   readonly sessions: readonly { readonly session_id: string }[];
-}
-
-async function waitFor<T>(probe: () => Promise<T | null>, timeoutMs: number): Promise<T | null> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const value = await probe();
-    if (value !== null) return value;
-    await new Promise((done) => setTimeout(done, 500));
-  }
-  return null;
 }
 
 function parseResult(text: string): Record<string, unknown> | null {
